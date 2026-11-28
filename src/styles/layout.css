@@ -33,6 +33,21 @@
   display: none !important;
 }
 
+.accountIconBtn {
+  display: none;
+}
+
+.chatGlowInput {
+  border-color: rgba(34, 211, 238, 0.55) !important;
+  box-shadow: 0 0 0 1px rgba(34, 211, 238, 0.5), 0 0 22px rgba(34, 211, 238, 0.32), inset 0 0 26px rgba(34, 211, 238, 0.06);
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.chatGlowInput:focus {
+  border-color: rgba(34, 211, 238, 0.85) !important;
+  box-shadow: 0 0 0 1.5px rgba(34, 211, 238, 0.8), 0 0 30px rgba(34, 211, 238, 0.42), inset 0 0 30px rgba(34, 211, 238, 0.09);
+}
+
 .rightBar {
   display: flex;
 }
@@ -82,6 +97,13 @@
   }
   .hideOnSmall {
     display: none !important;
+  }
+  .accountIconBtn {
+    display: grid !important;
+  }
+  .wsNav {
+    gap: 0 !important;
+    padding: 6px 4px !important;
   }
   .rightBar {
     display: none !important;
