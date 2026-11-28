@@ -48,6 +48,17 @@
   box-shadow: 0 0 0 1.5px rgba(34, 211, 238, 0.8), 0 0 30px rgba(34, 211, 238, 0.42), inset 0 0 30px rgba(34, 211, 238, 0.09);
 }
 
+.glowCard {
+  border-color: rgba(124, 58, 237, 0.22) !important;
+  box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.16), 0 8px 24px rgba(124, 58, 237, 0.14) !important;
+  transition: border-color 0.25s ease, box-shadow 0.25s ease;
+}
+
+.glowCard:hover {
+  border-color: rgba(124, 58, 237, 0.4) !important;
+  box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.3), 0 10px 30px rgba(124, 58, 237, 0.24) !important;
+}
+
 .rightBar {
   display: flex;
 }
