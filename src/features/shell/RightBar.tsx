@@ -5,6 +5,7 @@ export type RightBarProps = {
   sideBg: string;
   sideBorder: string;
   isSun: boolean;
+  isCanvasSun: boolean;
   isLight: boolean;
   rightActive: string | null;
   setRightActive: (key: string | null) => void;
@@ -32,7 +33,7 @@ export type RightBarProps = {
 
 export function RightBar(props: RightBarProps) {
   const {
-    sideBg, sideBorder, isSun, isLight, rightActive, setRightActive, rightHover, setRightHover, setTheme,
+    sideBg, sideBorder, isSun, isCanvasSun, isLight, rightActive, setRightActive, rightHover, setRightHover, setTheme,
     setShowSettingsPopup, setShowHelpPopup, setUserMenuOpen, copiedEmail, setCopiedEmail,
     settingsLang, setSettingsLang, settingsNotifications, setSettingsNotifications,
     middleCard, middleCardBorder, middleBg, middleText, middleMuted,
@@ -41,7 +42,7 @@ export function RightBar(props: RightBarProps) {
 
   const rightSidebarStyle: React.CSSProperties = { width: "56px", background: sideBg, borderLeft: `1px solid ${sideBorder}`, flexDirection: "column", alignItems: "center", padding: "12px 0", justifyContent: "space-between", height: "100vh", position: "fixed", top: 0, right: 0, bottom: 0, zIndex: 90, flexShrink: 0 };
 
-  const rightMuted = isSun ? "#64748B" : "#94A3B8";
+  const rightMuted = isSun ? "#64748B" : "#A1A1AA";
   const rightIconStyle = (key: string, accent: string, active: boolean): React.CSSProperties => ({
     width: "44px",
     height: "36px",
@@ -72,7 +73,7 @@ export function RightBar(props: RightBarProps) {
           <button onClick={() => { setTheme(themeForToggle(isSun)); setRightActive(isSun ? 'moon' : 'sun'); }} title={isSun ? "Moon mode" : "Sun mode"} style={rightIconStyle(isSun ? 'moon' : 'sun', isSun ? "#4F46E5" : "#F59E0B", true)}>
             {isSun ? (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg>) : (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></svg>)}
           </button>
-          <span style={rightLabelStyle(isSun ? 'moon' : 'sun', isSun ? "#4F46E5" : "#F59E0B", true)}>{isSun ? "Moon" : "Sun"}</span>
+          <span style={rightLabelStyle(isSun ? 'moon' : 'sun', isSun ? "#4F46E5" : "#FBBF24", true)}>{isSun ? "Moon" : "Sun"}</span>
         </div>
         <div style={{ width: "20px", height: "1px", background: "#BFDBFE", margin: "4px 0" }} />
         <div style={rightItemWrap} onMouseEnter={() => setRightHover('private')} onMouseLeave={() => setRightHover(null)}>
@@ -123,8 +124,8 @@ export function RightBar(props: RightBarProps) {
             <div style={{ fontSize: "13px", fontWeight: 700, color: middleText }}>Contact support</div>
             <div style={{ fontSize: "12px", color: middleMuted, marginTop: "6px", lineHeight: 1.6 }}>For questions or feedback about the product, your account, or payment, please contact our support at</div>
             <div style={{ marginTop: "12px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-              <span style={{ fontSize: "12px", fontWeight: 600, color: middleText, background: isSun ? "#EFF6FF" : "rgba(59,130,246,0.15)", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "7px 12px", wordBreak: "break-all" }}>support@pdflexi.com</span>
-              <button onClick={() => { navigator.clipboard?.writeText("support@pdflexi.com"); setCopiedEmail("support"); setTimeout(() => setCopiedEmail(null), 2000); }} style={{ fontSize: "12px", fontWeight: 600, background: isSun ? "#111" : "white", color: isSun ? "white" : "black", border: "none", borderRadius: "999px", padding: "7px 14px", cursor: "pointer" }}>{copiedEmail === "support" ? "Copied ✓" : "Copy"}</button>
+              <span style={{ fontSize: "12px", fontWeight: 600, color: middleText, background: isCanvasSun ? "#EFF6FF" : "rgba(59,130,246,0.15)", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "7px 12px", wordBreak: "break-all" }}>support@pdflexi.com</span>
+              <button onClick={() => { navigator.clipboard?.writeText("support@pdflexi.com"); setCopiedEmail("support"); setTimeout(() => setCopiedEmail(null), 2000); }} style={{ fontSize: "12px", fontWeight: 600, background: isCanvasSun ? "#111" : "white", color: isCanvasSun ? "white" : "black", border: "none", borderRadius: "999px", padding: "7px 14px", cursor: "pointer" }}>{copiedEmail === "support" ? "Copied ✓" : "Copy"}</button>
               <a href="mailto:support@pdflexi.com" style={{ fontSize: "12px", fontWeight: 600, color: "#2563EB", textDecoration: "none" }}>Email →</a>
             </div>
           </div>
@@ -132,8 +133,8 @@ export function RightBar(props: RightBarProps) {
             <div style={{ fontSize: "13px", fontWeight: 700, color: middleText }}>Business inquiries</div>
             <div style={{ fontSize: "12px", color: middleMuted, marginTop: "6px", lineHeight: 1.6 }}>For business inquiries, please reach out to our founders at</div>
             <div style={{ marginTop: "12px", display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
-              <span style={{ fontSize: "12px", fontWeight: 600, color: middleText, background: isSun ? "#F5F3FF" : "rgba(124,58,237,0.15)", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "7px 12px", wordBreak: "break-all" }}>founders@pdflexi.com</span>
-              <button onClick={() => { navigator.clipboard?.writeText("founders@pdflexi.com"); setCopiedEmail("founders"); setTimeout(() => setCopiedEmail(null), 2000); }} style={{ fontSize: "12px", fontWeight: 600, background: isSun ? "#111" : "white", color: isSun ? "white" : "black", border: "none", borderRadius: "999px", padding: "7px 14px", cursor: "pointer" }}>{copiedEmail === "founders" ? "Copied ✓" : "Copy"}</button>
+              <span style={{ fontSize: "12px", fontWeight: 600, color: middleText, background: isCanvasSun ? "#F5F3FF" : "rgba(124,58,237,0.15)", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "7px 12px", wordBreak: "break-all" }}>founders@pdflexi.com</span>
+              <button onClick={() => { navigator.clipboard?.writeText("founders@pdflexi.com"); setCopiedEmail("founders"); setTimeout(() => setCopiedEmail(null), 2000); }} style={{ fontSize: "12px", fontWeight: 600, background: isCanvasSun ? "#111" : "white", color: isCanvasSun ? "white" : "black", border: "none", borderRadius: "999px", padding: "7px 14px", cursor: "pointer" }}>{copiedEmail === "founders" ? "Copied ✓" : "Copy"}</button>
               <a href="mailto:founders@pdflexi.com" style={{ fontSize: "12px", fontWeight: 600, color: "#7C3AED", textDecoration: "none" }}>Email →</a>
             </div>
           </div>

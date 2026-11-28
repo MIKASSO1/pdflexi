@@ -138,6 +138,8 @@ export function useWorkspace(
           if (cancelled) return;
           const u = await renderOne(i);
           if (u) firstUrls.push(u);
+          // Show page 1 as soon as it exists instead of waiting for the whole batch.
+          if (i === 1 && firstUrls.length) { setPdfPages([...firstUrls]); setPdfLoading(false); }
         }
         if (cancelled) return;
         setPdfPages(firstUrls);
@@ -191,6 +193,7 @@ export function useWorkspace(
   }, [wsMsgs]);
   const loadFileForEdit = (f: any) => {
     const name = f.name || "";
+    if (wsNarrow) setWsMobileTab("lexi");
     setFileName(name);
     setSelectedPage(0); setSelectedPara(0); setTextSelected(false); setEditingLine(null); setOverlayDraft(null);
     if (name.toLowerCase().endsWith(".pdf")) {
@@ -206,6 +209,7 @@ export function useWorkspace(
 
   useImperativeHandle(ref, () => ({
     goWorkspace: (name: string, msg?: string) => {
+      if (wsNarrow) setWsMobileTab("lexi");
       setFileName(name);
       setWsMsgs([
         { role: "lexi", text: `File ${name} loaded - Ready to edit.` },

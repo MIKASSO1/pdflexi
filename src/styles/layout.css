@@ -59,6 +59,18 @@
   box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.3), 0 10px 30px rgba(124, 58, 237, 0.24) !important;
 }
 
+.hoverGlow {
+  border-radius: 10px;
+  transition: box-shadow 0.22s ease, border-color 0.22s ease;
+}
+
+@media (hover: hover) {
+  .hoverGlow:hover {
+    border-color: rgba(124, 58, 237, 0.45) !important;
+    box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.4), 0 8px 22px rgba(124, 58, 237, 0.28);
+  }
+}
+
 .rightBar {
   display: flex;
 }

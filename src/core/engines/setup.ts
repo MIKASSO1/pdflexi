@@ -2,11 +2,17 @@ import registryJson from "../../data/capabilities.json";
 import { CONTRACT_VERSION, buildMenu, runTicket } from "../capabilities/contract.mjs";
 import type { RunStatus } from "../capabilities/contract.mjs";
 import { listEngines, registerEngine, resolveEngine } from "./registry";
-import { pdfEngine } from "./pdfEngine";
 
 export const capabilityMenu = buildMenu(registryJson).menu;
 
-if (!listEngines().includes(pdfEngine.id)) registerEngine(pdfEngine);
+// PERF: pdf-lib is heavy and only needed when a capability actually runs, so the
+// engine is loaded on first use instead of at page load (keeps pdf-lib out of
+// the initial bundle).
+let engineReady: Promise<void> | null = null;
+const ensureEngine = (): Promise<void> =>
+  engineReady ??= import("./pdfEngine").then(({ pdfEngine }) => {
+    if (!listEngines().includes(pdfEngine.id)) registerEngine(pdfEngine);
+  });
 
 export type CapabilityOutcome = {
   status: RunStatus;
@@ -20,6 +26,7 @@ export async function runCapability(
   params: Record<string, unknown>,
   provenance: string,
 ): Promise<CapabilityOutcome> {
+  await ensureEngine();
   const ticket = {
     schemaVersion: CONTRACT_VERSION,
     goal: provenance,

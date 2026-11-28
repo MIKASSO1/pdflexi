@@ -1,7 +1,11 @@
 // MOBILE-UX: arrow controls for the phone card carousels (CSS hides them on desktop).
 export const carouselScroll = (id: string, dir: number) => {
   const el = document.getElementById(id);
-  if (el) el.scrollBy({ left: dir * (el.clientWidth * 0.85), behavior: "smooth" });
+  if (!el) return;
+  const card = el.firstElementChild as HTMLElement | null;
+  const gap = parseFloat(getComputedStyle(el).columnGap || "0") || 0;
+  const step = card ? card.getBoundingClientRect().width + gap : el.clientWidth;
+  el.scrollBy({ left: dir * step, behavior: "smooth" });
 };
 
 interface CarouselArrowsProps {

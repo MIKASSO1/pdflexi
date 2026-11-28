@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from "react";
-import { getDocument } from "pdfjs-dist";
 import type { PDFDocumentProxy } from "pdfjs-dist";
+
+// PERF: pdf.js (~1 MB with its worker) is only needed inside the Workspace, so
+// it is imported lazily here; the Workspace chunk no longer pulls it at load.
+let pdfjsPromise: Promise<typeof import("pdfjs-dist")> | null = null;
+const loadPdfjs = (): Promise<typeof import("pdfjs-dist")> =>
+  pdfjsPromise ??= import("pdfjs-dist");
 
 // PERF-FIX: parse the PDF once per file and share the document across pages —
 // previously every page called getDocument() again, re-parsing the whole file
@@ -10,9 +15,9 @@ function getCachedDoc(pdfFile: any): Promise<PDFDocumentProxy> {
   const key = `${pdfFile.name || "file"}:${pdfFile.size || 0}`;
   const cached = docCache.get(key);
   if (cached) return cached;
-  const p: Promise<PDFDocumentProxy> = pdfFile.__cachedBuf
+  const p: Promise<PDFDocumentProxy> = loadPdfjs().then(({ getDocument }) => pdfFile.__cachedBuf
     ? Promise.resolve(pdfFile.__cachedBuf as ArrayBuffer).then((buf: ArrayBuffer) => getDocument({ data: buf.slice(0) }).promise)
-    : pdfFile.arrayBuffer().then((buf: ArrayBuffer) => { pdfFile.__cachedBuf = buf; return getDocument({ data: buf.slice(0) }).promise; });
+    : pdfFile.arrayBuffer().then((buf: ArrayBuffer) => { pdfFile.__cachedBuf = buf; return getDocument({ data: buf.slice(0) }).promise; }));
   docCache.set(key, p);
   return p;
 }

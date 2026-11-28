@@ -26,7 +26,16 @@ export default function App() {
   const routerRef = useRef<ReturnType<typeof createRouter> | null>(null);
   if (routerRef.current === null) routerRef.current = createRouter();
   const router = routerRef.current;
-  const [view, setView] = useState<'homepage' | 'workspace' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private'>(() => (router.allowed(router.current()) ? router.current() : 'homepage'));
+  // Landing: the homepage always opens first. A leftover #/workspace (e.g. after a
+  // refresh while editing) would otherwise restore the workspace instead of the home page.
+  const [view, setView] = useState<'homepage' | 'workspace' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private'>(() => {
+    const initial = router.allowed(router.current()) ? router.current() : 'homepage';
+    if (initial === 'workspace') {
+      router.navigate('homepage', { replace: true });
+      return 'homepage';
+    }
+    return initial;
+  });
   useEffect(() => router.subscribe((next) => setView(next)), [router]);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [chat, setChat] = useState("");
@@ -66,7 +75,7 @@ export default function App() {
 
   const isLight = theme === 'light';
   const {
-    isSun, headerBg, outerBg, headerBorder, sideBg, sideBorder, sideText, sideMuted, sideFaint,
+    isSun, isCanvasSun, headerBg, outerBg, headerBorder, sideBg, sideBorder, sideText, sideMuted, sideFaint,
     sideCard, sideCardBorder, middleBg, middleText, middleMuted, middleCard, middleCardBorder, middleFaint,
   } = getPalette(theme === 'light' ? 'light' : 'dark');
   const hasFiles = fileName !== "No file selected yet";
@@ -81,6 +90,9 @@ export default function App() {
     setFileName(f.name || "");
     setPendingFile(f);
     setPendingMsg(undefined);
+    // Prefetch the workspace chunk while the user is still on the homepage, so the
+    // editor (and its pdf.js dependency) is already downloaded when they open it.
+    import("./features/workspace/Workspace").catch(() => {});
   };
   const goWorkspace = (name: string, msg?: string) => {
     setFileName(name);
@@ -131,9 +143,17 @@ export default function App() {
 
   const userMenu = <UserMenu userMenuOpen={userMenuOpen} setUserMenuOpen={setUserMenuOpen} menuRecentOpen={menuRecentOpen} setMenuRecentOpen={setMenuRecentOpen} menuProjectsOpen={menuProjectsOpen} setMenuProjectsOpen={setMenuProjectsOpen} accountType={accountType} isSun={isSun} sideText={sideText} sideMuted={sideMuted} sideCard={sideCard} sideCardBorder={sideCardBorder} navTo={navTo} />;
 
-  const sidebarContent = <Sidebar isSun={isSun} sideText={sideText} sideMuted={sideMuted} sideFaint={sideFaint} sideCard={sideCard} sideCardBorder={sideCardBorder} setMobileMenuOpen={setMobileMenuOpen} accountType={accountType} setAccountType={setAccountType} setChat={setChat} freeOpen={freeOpen} setFreeOpen={setFreeOpen} proOpen={proOpen} setProOpen={setProOpen} handleToolClick={handleToolClick} goWorkspace={goWorkspace} navTo={navTo} sidebarRecentOpen={sidebarRecentOpen} setSidebarRecentOpen={setSidebarRecentOpen} activeTool={activeTool} />;
+  const sidebarContent = <Sidebar isSun={true} sideText={sideText} sideMuted={sideMuted} sideFaint={sideFaint} sideCard={sideCard} sideCardBorder={sideCardBorder} setMobileMenuOpen={setMobileMenuOpen} accountType={accountType} setAccountType={setAccountType} setChat={setChat} freeOpen={freeOpen} setFreeOpen={setFreeOpen} proOpen={proOpen} setProOpen={setProOpen} handleToolClick={handleToolClick} goWorkspace={goWorkspace} navTo={navTo} sidebarRecentOpen={sidebarRecentOpen} setSidebarRecentOpen={setSidebarRecentOpen} activeTool={activeTool} />;
 
-  const header = <Header isSun={isSun} setTheme={setTheme} headerBg={headerBg} headerBorder={headerBorder} sideBg={sideBg} sideBorder={sideBorder} sideText={sideText} sideMuted={sideMuted} isLoggedIn={isLoggedIn} view={view} handleUserClick={handleUserClick} navTo={navTo} setUserMenuOpen={setUserMenuOpen} setMobileMenuOpen={setMobileMenuOpen} circleOpen={circleOpen} setCircleOpen={setCircleOpen} rightActive={rightActive} setRightActive={setRightActive} rightHover={rightHover} setRightHover={setRightHover} setShowHelpPopup={setShowHelpPopup} setShowSettingsPopup={setShowSettingsPopup} />;
+  // Mobile drawers (left menu and Tools menu) invert the side panel: Sun = dark, Moon = light.
+  // The desktop panels keep the palette above; only the phone versions read these.
+  const mobileSideBg = isCanvasSun ? "#0F0F14" : "#FFFFFF";
+  const mobileSideBorder = isCanvasSun ? "rgba(255,255,255,0.12)" : "#E5E7EB";
+  const mobileSideText = isCanvasSun ? "#F9FAFB" : "#111111";
+  const mobileSideMuted = isCanvasSun ? "#9CA3AF" : "#4B5563";
+  const mobileSidebarContent = <Sidebar isSun={!isCanvasSun} sideText={mobileSideText} sideMuted={mobileSideMuted} sideFaint={isCanvasSun ? "#6B7280" : "#6B7280"} sideCard={isCanvasSun ? "#1C1C22" : "#F3F4F6"} sideCardBorder={mobileSideBorder} setMobileMenuOpen={setMobileMenuOpen} accountType={accountType} setAccountType={setAccountType} setChat={setChat} freeOpen={freeOpen} setFreeOpen={setFreeOpen} proOpen={proOpen} setProOpen={setProOpen} handleToolClick={handleToolClick} goWorkspace={goWorkspace} navTo={navTo} sidebarRecentOpen={sidebarRecentOpen} setSidebarRecentOpen={setSidebarRecentOpen} activeTool={activeTool} />;
+
+  const header = <Header isSun={isSun} isCanvasSun={isCanvasSun} setTheme={setTheme} headerBg={headerBg} headerBorder={headerBorder} sideBg={mobileSideBg} sideBorder={mobileSideBorder} sideText={mobileSideText} sideMuted={mobileSideMuted} isLoggedIn={isLoggedIn} view={view} handleUserClick={handleUserClick} navTo={navTo} setUserMenuOpen={setUserMenuOpen} setMobileMenuOpen={setMobileMenuOpen} circleOpen={circleOpen} setCircleOpen={setCircleOpen} rightActive={rightActive} setRightActive={setRightActive} rightHover={rightHover} setRightHover={setRightHover} setShowHelpPopup={setShowHelpPopup} setShowSettingsPopup={setShowSettingsPopup} />;
 
   const footer = (
     <div style={{ textAlign: "center", padding: "0 0 16px", fontSize: "11px", color: middleMuted }}>
@@ -147,6 +167,7 @@ export default function App() {
       sideBg={sideBg}
       sideBorder={sideBorder}
       isSun={isSun}
+      isCanvasSun={isCanvasSun}
       isLight={isLight}
       rightActive={rightActive}
       setRightActive={setRightActive}
@@ -180,7 +201,7 @@ export default function App() {
     );
   }
 
-  const pageProps = { view, isSun, isLight, outerBg, middleBg, middleText, middleMuted, middleCard, middleCardBorder, sideBg, header, sidebarContent, rightBar, userMenu, leftSidebarStyle, mobileMenuOpen, setMobileMenuOpen, navTo, setRightActive, setShowHelpPopup };
+  const pageProps = { view, isSun: isCanvasSun, isLight, outerBg, middleBg, middleText, middleMuted, middleCard, middleCardBorder, sideBg, header, sidebarContent, rightBar, userMenu, leftSidebarStyle, mobileMenuOpen, setMobileMenuOpen, navTo, setRightActive, setShowHelpPopup };
   if (view === 'why-private') return <WhyPrivatePage {...pageProps} />;
   if (view === 'privacy' || view === 'terms') return <LegalPage {...pageProps} />;
   if (view === 'how') return <HowPage {...pageProps} />;
@@ -191,7 +212,7 @@ export default function App() {
   // ===== HOMEPAGE =====
   return (
     <HomePage
-      isSun={isSun}
+      isSun={isCanvasSun}
       isLight={isLight}
       outerBg={outerBg}
       middleBg={middleBg}
@@ -203,6 +224,8 @@ export default function App() {
       sideBg={sideBg}
       header={header}
       sidebarContent={sidebarContent}
+      mobileSidebarContent={mobileSidebarContent}
+      mobileSideBg={mobileSideBg}
       rightBar={rightBar}
       userMenu={userMenu}
       footer={footer}

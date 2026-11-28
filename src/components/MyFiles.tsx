@@ -15,7 +15,7 @@ interface MyFilesProps {
 export default function MyFiles({ sidebarRecentOpen, setSidebarRecentOpen, goWorkspace, isSun, sideText, sideMuted, accountType, sideCard, sideCardBorder }: MyFilesProps) {
   return (
       <div style={{ marginTop: "16px" }}>
-        <div onClick={() => setSidebarRecentOpen(!sidebarRecentOpen)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 4px", cursor: "pointer", color: sideText, fontSize: "13px", fontWeight: 500 }}><span>{accountType === 'company' ? "COMPANY FILES (3)" : accountType === 'professional' ? "CLIENT FILES (3)" : "RECENT FILES (3)"}</span><span style={{ fontSize: "13px", color: sideText, fontWeight: 700, background: sideCard, padding: "2px 7px", borderRadius: "6px" }}>{sidebarRecentOpen ? "▾" : "▸"}</span></div>
+        <div className="hoverGlow" onClick={() => setSidebarRecentOpen(!sidebarRecentOpen)} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "8px 4px", cursor: "pointer", color: sideText, fontSize: "13px", fontWeight: 500 }}><span>{accountType === 'company' ? "COMPANY FILES (3)" : accountType === 'professional' ? "CLIENT FILES (3)" : "RECENT FILES (3)"}</span><span style={{ fontSize: "13px", color: sideText, fontWeight: 700, background: sideCard, padding: "2px 7px", borderRadius: "6px" }}>{sidebarRecentOpen ? "▾" : "▸"}</span></div>
         {sidebarRecentOpen && (
           <div style={{ display: "flex", flexDirection: "column", marginBottom: "4px" }}>
             {recentFiles.map(f => (

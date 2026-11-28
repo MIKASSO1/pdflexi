@@ -15,17 +15,17 @@ export function WhyPrivatePage(props: StaticPageProps) {
             <h1 className="pageTitle" style={{ fontSize: "32px", fontWeight: 700, color: isSun ? "#111" : "white", marginTop: "16px", lineHeight: 1.2 }}>Why 100% Private matters.<br />Your files stay on your device by default.</h1>
             <p style={{ fontSize: "15px", color: isSun ? "#6B7280" : "rgba(255,255,255,0.6)", marginTop: "12px", lineHeight: 1.7 }}>Most PDF tools ask you to upload your file to their server before they do anything. PDFlexi does the opposite. By default, everything happens in your browser, on your device. No upload. No storage. No one else can see your documents — not even us. The only exception: if Lexi needs advanced processing that your device cannot do, it will ask for your prior consent first. If you refuse, no upload happens.</p>
             <div className="twoColGrid" style={{ marginTop: "28px", display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px" }}>
-              <div style={{ background: middleBg, border: "1px solid rgba(34,197,94,0.25)", borderRadius: "16px", padding: "20px" }}>
+              <div className="glowCard" style={{ background: middleBg, border: "1px solid rgba(34,197,94,0.25)", borderRadius: "16px", padding: "20px" }}>
                 <div style={{ fontSize: "22px" }}>✅</div>
                 <div style={{ fontWeight: 700, marginTop: "10px", color: middleText }}>PDFlexi • LOCAL</div>
                 <div style={{ fontSize: "13px", color: middleMuted, marginTop: "8px", lineHeight: 1.6 }}>Your device → Your browser → Done.<br />By default, your file stays in your browser memory. When you close the tab, it is gone. No copy exists anywhere else.</div>
-                <div style={{ marginTop: "12px", display: "flex", gap: "6px", flexWrap: "wrap" }}>{["No upload", "No storage", "Works offline"].map(t => <span key={t} style={{ fontSize: "11px", background: "rgba(34,197,94,0.12)", color: "#22C55E", padding: "4px 8px", borderRadius: "999px", fontWeight: 600 }}>{t}</span>)}</div>
+                <div style={{ marginTop: "12px", display: "flex", gap: "6px", flexWrap: "wrap" }}>{["No upload", "No storage", "Works offline"].map(t => <span key={t} style={{ fontSize: "11px", background: "rgba(34,197,94,0.12)", color: isSun ? "#15803D" : "#22C55E", padding: "4px 8px", borderRadius: "999px", fontWeight: 600 }}>{t}</span>)}</div>
               </div>
-              <div style={{ background: middleBg, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "20px", opacity: 0.85 }}>
+              <div className="glowCard" style={{ background: middleBg, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "20px", opacity: 0.85 }}>
                 <div style={{ fontSize: "22px" }}>☁</div>
                 <div style={{ fontWeight: 700, marginTop: "10px", color: middleText }}>Other tools • CLOUD</div>
                 <div style={{ fontSize: "13px", color: middleMuted, marginTop: "8px", lineHeight: 1.6 }}>Your device → Their server → Stored → Processed.<br />Your contract, invoice or CV is copied to a server you do not control. You must trust their “we delete after 1 hour” promise.</div>
-                <div style={{ marginTop: "12px", display: "flex", gap: "6px", flexWrap: "wrap" }}>{["Upload required", "Stored on server", "Can be read"].map(t => <span key={t} style={{ fontSize: "11px", background: "rgba(239,68,68,0.1)", color: "#F87171", padding: "4px 8px", borderRadius: "999px", fontWeight: 600 }}>{t}</span>)}</div>
+                <div style={{ marginTop: "12px", display: "flex", gap: "6px", flexWrap: "wrap" }}>{["Upload required", "Stored on server", "Can be read"].map(t => <span key={t} style={{ fontSize: "11px", background: "rgba(239,68,68,0.1)", color: isSun ? "#B91C1C" : "#F87171", padding: "4px 8px", borderRadius: "999px", fontWeight: 600 }}>{t}</span>)}</div>
               </div>
             </div>
             <h2 style={{ fontSize: "20px", fontWeight: 700, color: isSun ? "#111" : "white", marginTop: "32px" }}>What does 100% Private really mean?</h2>
@@ -43,7 +43,7 @@ export function WhyPrivatePage(props: StaticPageProps) {
               <p style={{ fontSize: "13px", color: middleMuted }}>See our <span onClick={() => navTo('privacy')} style={{ color: "#2563EB", cursor: "pointer", fontWeight: 600 }}>Privacy Policy</span> and <span onClick={() => navTo('terms')} style={{ color: "#2563EB", cursor: "pointer", fontWeight: 600 }}>Terms of Service</span> for full details.</p>
             </div>
             <h2 style={{ fontSize: "20px", fontWeight: 700, color: isSun ? "#111" : "white", marginTop: "32px" }}>PDFlexi vs ChatPDF and other tools</h2>
-            <div style={{ marginTop: "16px", background: middleBg, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", overflow: "hidden" }}>
+            <div className="glowCard" style={{ marginTop: "16px", background: middleBg, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", overflow: "hidden" }}>
               {[
                 { f: "File uploaded to server?", p: "By default, never - only with your prior consent", o: "Always" },
                 { f: "File stored on server?", p: "No - by default, never stored", o: "Yes, then “deleted”" },
@@ -53,7 +53,7 @@ export function WhyPrivatePage(props: StaticPageProps) {
               ].map((row, i) => (
                 <div key={row.f} className="compareGrid" style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr 1fr", padding: "12px 16px", background: i % 2 === 0 ? (isSun ? "#FFFFFF" : "rgba(255,255,255,0.02)") : "transparent", borderBottom: `1px solid ${middleCardBorder}`, fontSize: "13px" }}>
                   <span style={{ color: middleText, fontWeight: 600 }}>{row.f}</span>
-                  <span style={{ color: "#22C55E", fontWeight: 600 }}>✓ {row.p}</span>
+                  <span style={{ color: isSun ? "#15803D" : "#22C55E", fontWeight: 600 }}>✓ {row.p}</span>
                   <span style={{ color: middleMuted }}>{row.o}</span>
                 </div>
               ))}
@@ -66,7 +66,7 @@ export function WhyPrivatePage(props: StaticPageProps) {
                 { t: "Freelancers & Agencies", d: "Invoices, quotes and client work stay confidential." },
                 { t: "Everyone", d: "CVs, IDs, bank statements and personal docs deserve the same protection." },
               ].map(c => (
-                <div key={c.t} style={{ background: middleBg, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "16px" }}>
+                <div key={c.t} className="glowCard" style={{ background: middleBg, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "16px" }}>
                   <div style={{ fontWeight: 700, fontSize: "14px", color: middleText }}>{c.t}</div>
                   <div style={{ fontSize: "13px", color: middleMuted, marginTop: "6px", lineHeight: 1.6 }}>{c.d}</div>
                 </div>

@@ -3,6 +3,7 @@ import { themeForToggle } from "../ui/themeToggle.mjs";
 
 interface HeaderProps {
   isSun: boolean;
+  isCanvasSun: boolean;
   setTheme: (v: 'light' | 'dark') => void;
   headerBg: string;
   headerBorder: string;
@@ -26,9 +27,9 @@ interface HeaderProps {
   setShowSettingsPopup: (v: boolean) => void;
 }
 
-export default function Header({ isSun, setTheme, headerBg, headerBorder, sideBg, sideBorder, sideText, sideMuted, isLoggedIn, view, handleUserClick, navTo, setUserMenuOpen, setMobileMenuOpen, circleOpen, setCircleOpen, rightActive, setRightActive, rightHover, setRightHover, setShowHelpPopup, setShowSettingsPopup }: HeaderProps) {
-  const headerText = isSun ? '#1D4ED8' : '#93C5FD';
-  const headerSubText = isSun ? 'rgba(255,255,255,0.7)' : '#3B82F6';
+export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerBorder, sideBg, sideBorder, sideText, sideMuted, isLoggedIn, view, handleUserClick, navTo, setUserMenuOpen, setMobileMenuOpen, circleOpen, setCircleOpen, rightActive, setRightActive, rightHover, setRightHover, setShowHelpPopup, setShowSettingsPopup }: HeaderProps) {
+  const headerText = isCanvasSun ? '#FFFFFF' : '#1D4ED8';
+  const headerSubText = isCanvasSun ? 'rgba(255,255,255,0.75)' : '#475569';
   const [bellOpen, setBellOpen] = useState(false);
   const [notifications, setNotifications] = useState<{ id: number; title: string; time: string; read: boolean }[]>([]);
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -39,14 +40,14 @@ export default function Header({ isSun, setTheme, headerBg, headerBorder, sideBg
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke={headerText} strokeWidth="1.5" strokeLinecap="round"><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></svg>
         </button>
       </div>
-      <div style={{ display: "flex", gap: "28px", alignItems: "center", whiteSpace: "nowrap", flexShrink: 0, margin: "0 auto" }}>
+      <header style={{ display: "flex", gap: "28px", alignItems: "center", whiteSpace: "nowrap", flexShrink: 0, margin: "0 auto" }}>
         <span className="wsNav" onClick={() => navTo('homepage')} style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "13.5px", fontWeight: 600, color: headerText, cursor: "pointer", padding: "6px 0", borderBottom: view === 'homepage' || view === 'workspace' ? `2px solid ${headerText}` : "2px solid transparent" }}>
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>
           <span className="hideOnSmall">Workspace</span>
         </span>
         <span onClick={() => navTo('how')} style={{ fontSize: "13.5px", fontWeight: 500, color: headerText, cursor: "pointer", padding: "6px 0", borderBottom: view === 'how' ? `2px solid ${headerText}` : "2px solid transparent" }} className="hideOnSmall">How it works</span>
         <span onClick={() => navTo('plans')} style={{ fontSize: "13.5px", fontWeight: 500, color: headerText, cursor: "pointer", padding: "6px 0", borderBottom: view === 'plans' ? `2px solid ${headerText}` : "2px solid transparent" }} className="hideOnSmall">Plans</span>
-      </div>
+      </header>
       <div style={{ display: "flex", gap: "20px", alignItems: "center", flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: "7px", cursor: "pointer", whiteSpace: "nowrap" }} className="hideOnSmall">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke={headerText} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M2 12h20" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" /></svg>
@@ -63,16 +64,16 @@ export default function Header({ isSun, setTheme, headerBg, headerBorder, sideBg
               {bellOpen && (
                 <div style={{ position: "absolute", top: "40px", right: 0, width: "300px", background: "white", border: `1px solid ${headerBorder}`, borderRadius: "12px", padding: "8px", zIndex: 210, boxShadow: "0 20px 40px rgba(0,0,0,0.15)" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", padding: "6px 8px" }}>
-                    <span style={{ fontSize: "13px", fontWeight: 700, color: headerText }}>Notifications</span>
+                    <span style={{ fontSize: "13px", fontWeight: 700, color: '#111827' }}>Notifications</span>
                     {unreadCount > 0 && (<span onClick={() => setNotifications((list) => list.map((n) => ({ ...n, read: true })))} style={{ fontSize: "11px", fontWeight: 600, color: "#2563EB", cursor: "pointer" }}>Mark all read</span>)}
                   </div>
                   {notifications.length === 0 ? (
-                    <div style={{ padding: "18px 8px", fontSize: "12px", color: headerSubText, textAlign: "center" }}>No notifications yet</div>
+                    <div style={{ padding: "18px 8px", fontSize: "12px", color: '#6B7280', textAlign: "center" }}>No notifications yet</div>
                   ) : (
                     notifications.map((n) => (
-                      <div key={n.id} style={{ padding: "8px", fontSize: "12px", color: headerText, borderRadius: "8px", background: n.read ? "transparent" : "rgba(37,99,235,0.08)" }}>
+                      <div key={n.id} style={{ padding: "8px", fontSize: "12px", color: '#111827', borderRadius: "8px", background: n.read ? "transparent" : "rgba(37,99,235,0.08)" }}>
                         <div style={{ fontWeight: 600 }}>{n.title}</div>
-                        <div style={{ fontSize: "11px", color: headerSubText, marginTop: "2px" }}>{n.time}</div>
+                        <div style={{ fontSize: "11px", color: '#6B7280', marginTop: "2px" }}>{n.time}</div>
                       </div>
                     ))
                   )}
@@ -90,7 +91,7 @@ export default function Header({ isSun, setTheme, headerBg, headerBorder, sideBg
           </>
         ) : (
           <>
-            <button className="accountIconBtn" aria-label="Sign In" title="Sign In" style={{ width: "38px", height: "38px", borderRadius: "999px", background: "transparent", border: "none", cursor: "pointer", placeItems: "center", color: "#2563EB", padding: 0 }}>
+            <button className="accountIconBtn" aria-label="Sign In" title="Sign In" style={{ width: "38px", height: "38px", borderRadius: "999px", background: "transparent", border: "none", cursor: "pointer", placeItems: "center", color: isCanvasSun ? "#FFFFFF" : "#2563EB", padding: 0 }}>
               <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" /></svg>
             </button>
             <span className="hideOnSmall" style={{ fontSize: "13.5px", fontWeight: 500, color: headerText, cursor: "pointer", whiteSpace: "nowrap" }}>Sign In</span>
