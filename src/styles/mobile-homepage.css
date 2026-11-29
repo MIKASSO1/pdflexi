@@ -1,4 +1,6 @@
         /* MOBILE-UX: horizontal card carousels (phone only) + scrollable pill row */
+        /* HERO: desktop keeps the full title; the phone shows the shortened version only */
+        .heroTitleShort, .heroDescShort { display: none; }
         .carouselArrows { display: none; }
         .mobileOnlyAd { display: none; }
         .pillFade { display: none; }
@@ -17,6 +19,14 @@
           .heroGrid { display: block !important; }
           .heroGrid > div:first-child { min-width: 0 !important; max-width: 100% !important; width: auto !important; }
           .heroPad { padding: 20px 16px !important; }
+          /* HERO (phone only): shortened copy and tighter spacing down to the chat box */
+          .heroTitleFull, .heroDescFull { display: none !important; }
+          .heroTitleShort, .heroDescShort { display: inline !important; }
+          .heroTitle { margin-top: 12px !important; }
+          .heroSub { margin-top: 8px !important; }
+          .heroDesc { margin-top: 6px !important; }
+          .heroAudience { margin-top: 12px !important; padding-top: 10px !important; }
+          .heroGrid { margin-top: 18px !important; }
           .heroGrid textarea { height: 120px !important; padding: 12px 56px 12px 56px !important; }
           .heroGrid textarea.chatGlowInputTyping { height: 188px !important; margin-top: -20px !important; transition: height 0.24s ease, margin-top 0.24s ease; }
           .pagePad, main.mainResponsive { max-width: 100vw !important; margin-left: 0 !important; margin-right: 0 !important; padding-left: 0 !important; padding-right: 0 !important; overflow-x: hidden !important; }
