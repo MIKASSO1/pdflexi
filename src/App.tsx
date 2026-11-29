@@ -39,7 +39,14 @@ export default function App() {
   useEffect(() => router.subscribe((next) => setView(next)), [router]);
   const [theme, setTheme] = useState<'light' | 'dark'>('light');
   const [chat, setChat] = useState("");
+  // BILLING: no subscription backend yet, so every visitor is on the free plan.
+  // Wire this to the account session (or plans checkout) to unlock Cloud/Local modes.
+  const isProPlan = false;
   const wsRef = useRef<import("./features/workspace/Workspace").WorkspaceHandle>(null);
+  const lastPageViewRef = useRef<'homepage' | 'how' | 'privacy' | 'terms' | 'why-private'>('homepage');
+  useEffect(() => {
+    if (view === 'homepage' || view === 'how' || view === 'privacy' || view === 'terms' || view === 'why-private') lastPageViewRef.current = view;
+  }, [view]);
   const [pendingFile, setPendingFile] = useState<any | null>(null);
   const [pendingMsg, setPendingMsg] = useState<string | undefined>(undefined);
   const [fileName, setFileName] = useState("No file selected yet");
@@ -195,22 +202,29 @@ export default function App() {
   );
   if (view === 'workspace') {
     return (
-      <Suspense fallback={null}>
+      <Suspense fallback={<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", background: middleBg, color: middleMuted, fontSize: 14 }}>Opening the workspace…</div>}>
         <Workspace ref={wsRef} activeTool={activeTool} fileName={fileName} setFileName={setFileName} setView={setView as (v: string) => void} initialFile={pendingFile} initialMsg={pendingMsg} onConsumed={() => setPendingMsg(undefined)} />
       </Suspense>
     );
   }
 
-  const pageProps = { view, isSun: isCanvasSun, isLight, outerBg, middleBg, middleText, middleMuted, middleCard, middleCardBorder, sideBg, header, sidebarContent, rightBar, userMenu, leftSidebarStyle, mobileMenuOpen, setMobileMenuOpen, navTo, setRightActive, setShowHelpPopup };
-  if (view === 'why-private') return <WhyPrivatePage {...pageProps} />;
-  if (view === 'privacy' || view === 'terms') return <LegalPage {...pageProps} />;
-  if (view === 'how') return <HowPage {...pageProps} />;
-  if (view === 'plans') return <PlansPage {...pageProps} />;
+  // Plans is a modal over the site: the page underneath stays mounted and visible
+  // at the edges, so closing it returns to the page the user came from.
+  const baseView = view === 'plans' ? lastPageViewRef.current : view;
+  const pageProps = { view: baseView as typeof view, isSun: isCanvasSun, isLight, outerBg, middleBg, middleText, middleMuted, middleCard, middleCardBorder, sideBg, header, sidebarContent, rightBar, userMenu, leftSidebarStyle, mobileMenuOpen, setMobileMenuOpen, navTo, setRightActive, setShowHelpPopup };
+  const plansModal = view === 'plans' ? <PlansPage {...pageProps} view="plans" onClosePlans={() => navTo(lastPageViewRef.current)} /> : null;
+  // The site behind the plans modal is decorative while it is open: no clicks, hidden from screen readers.
+  const behind = (node: React.ReactElement) => plansModal ? <div aria-hidden="true" style={{ pointerEvents: 'none' }}>{node}</div> : node;
+  if (baseView === 'why-private') return <>{behind(<WhyPrivatePage {...pageProps} />)}{plansModal}</>;
+  if (baseView === 'privacy' || baseView === 'terms') return <>{behind(<LegalPage {...pageProps} />)}{plansModal}</>;
+  if (baseView === 'how') return <>{behind(<HowPage {...pageProps} />)}{plansModal}</>;
 
 
 
   // ===== HOMEPAGE =====
   return (
+    <>
+    {behind(
     <HomePage
       isSun={isCanvasSun}
       isLight={isLight}
@@ -248,6 +262,7 @@ export default function App() {
       setChat={setChat}
       chatAttached={chatAttached}
       setChatAttached={setChatAttached}
+      isProPlan={isProPlan}
       typedText={typedText}
       handleSend={handleSend}
       handleToolClick={handleToolClick}
@@ -258,5 +273,8 @@ export default function App() {
       showAllPdfs={showAllPdfs}
       setShowAllPdfs={setShowAllPdfs}
     />
+    )}
+    {plansModal}
+    </>
   );
 }

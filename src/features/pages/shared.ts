@@ -2,13 +2,14 @@ import React from "react";
 import "../../styles/mobile-workspace.css";
 
 export const PRICING = {
-  pro: { monthly: 12, yearlyMonthly: 9 },
+  pro: { monthly: 12, yearlyMonthly: 9.6 },
   teams: { tiers: { 1000: 20, 2500: 45, 5000: 80, 10000: 150 } as Record<number, number> },
   enterprise: { tiers: { 20000: 280, 50000: 600, 100000: 1000 } as Record<number, number> },
   yearlyDiscount: 0.2,
 };
 
-export const usd = (amount: number) => `$${amount.toLocaleString("en-US")}`;
+export const usd = (amount: number) =>
+  `$${amount.toLocaleString("en-US", { minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2 })}`;
 
 const teamTiers = Object.entries(PRICING.teams.tiers)
   .map(([credits, monthly]) => ({ credits: Number(credits), monthly }))

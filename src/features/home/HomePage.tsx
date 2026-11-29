@@ -1,5 +1,8 @@
 import React from "react";
 import { GUTTER_CSS } from "../../data/tools";
+import { ChatModeSelect } from "../chat/ChatModeSelect";
+import { MicButton, SpeechError } from "../chat/MicButton";
+import { useSpeechToText } from "../chat/useSpeechToText";
 import CarouselArrows from "../../components/CarouselArrows";
 import { pdfs, quickPills, faqs } from "../../data/showcase";
 
@@ -47,6 +50,7 @@ export type HomePageProps = {
   setChat: (value: string) => void;
   chatAttached: string | null;
   setChatAttached: (value: string | null) => void;
+  isProPlan: boolean;
   typedText: string;
   handleSend: () => void;
   handleToolClick: (tool: any) => void;
@@ -66,9 +70,12 @@ export function HomePage(props: HomePageProps) {
     navTo,
     fileName, hasFiles, fileInfo, fileRef, chatFileRef, dragOver, setDragOver, homePickerLoading,
     openHomePicker, handleDrop, handleFile,
-    chat, setChat, chatAttached, setChatAttached, typedText, handleSend, handleToolClick, goWorkspace, mobileAdCard,
+    chat, setChat, chatAttached, setChatAttached, isProPlan, typedText, handleSend, handleToolClick, goWorkspace, mobileAdCard,
     faqOpen, setFaqOpen, showAllPdfs, setShowAllPdfs,
   } = props;
+
+  const chatBoxRef = React.useRef<HTMLTextAreaElement>(null);
+  const speech = useSpeechToText({ getText: () => chat, setText: setChat });
 
   return (
     <div style={{ minHeight: "100vh", width: "100%", background: outerBg, fontFamily: "'Inter',sans-serif", position: "relative" }}>
@@ -82,24 +89,30 @@ export function HomePage(props: HomePageProps) {
             <div className="heroGlow" style={{ position: "absolute", top: "-100px", left: "50%", transform: "translateX(-50%)", width: "600px", height: "400px", background: isLight ? "radial-gradient(ellipse at center, rgba(124,58,237,0.20), transparent 70%)" : "radial-gradient(ellipse at center, rgba(124,58,237,0.25), transparent 70%)", pointerEvents: "none" }} />
             <div className="heroPad" style={{ minHeight: "calc(100vh - 57px - 32px)", display: "flex", flexDirection: "column", justifyContent: "center", padding: "32px 32px 24px" }}>
               <div style={{ textAlign: "center" }}>
-                <div onClick={() => navTo('why-private')} style={{ display: "inline-flex", gap: "6px", background: isSun ? "#F0FDF4" : "rgba(34,197,94,0.08)", border: isSun ? "1px solid #BBF7D0" : "1px solid rgba(34,197,94,0.2)", borderRadius: "999px", padding: "6px 12px", fontSize: "11px", color: isSun ? "#15803D" : "rgba(255,255,255,0.7)", cursor: "pointer" }}>🔒 100% Private • Your files never leave your device ↗</div>
+                <div onClick={() => navTo('why-private')} style={{ display: "inline-flex", alignItems: "center", gap: "6px", background: isSun ? "#F0FDF4" : "rgba(34,197,94,0.08)", border: isSun ? "1px solid #BBF7D0" : "1px solid rgba(34,197,94,0.2)", borderRadius: "999px", padding: "6px 12px", fontSize: "11px", color: isSun ? "#15803D" : "rgba(255,255,255,0.7)", cursor: "pointer" }}><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" style={{ color: isSun ? "#15803D" : "#86EFAC", flexShrink: 0 }} aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg>100% Private • Your files never leave your device ↗</div>
                 <h1 className="heroTitle" style={{ fontSize: "38px", fontWeight: 700, marginTop: "20px", color: middleText, lineHeight: 1.2 }}><span className="heroTitleFull">More Than PDF Tools. A Smarter Way to Work.</span><span className="heroTitleShort">More Than PDF Tools.</span></h1>
                 <div className="heroSub" style={{ fontSize: "16px", fontWeight: 600, color: middleText, marginTop: "14px" }}>Your AI Assistant for Every Document Task.</div>
                 <div className="heroDesc" style={{ fontSize: "13px", color: middleMuted, marginTop: "8px", lineHeight: 1.6, maxWidth: "720px", marginLeft: "auto", marginRight: "auto" }}><span className="heroDescFull">Merge files, extract invoice data, detect document tampering, compare contracts, and much more.</span><span className="heroDescShort">Merge, analyze &amp; manage documents with AI.</span></div>
                 <div className="heroAudience" style={{ fontSize: "11px", color: middleFaint, marginTop: "18px", paddingTop: "12px", borderTop: `1px solid ${middleCardBorder}`, maxWidth: "720px", marginLeft: "auto", marginRight: "auto" }}>For Students • Professionals • Businesses</div>
               </div>
               <div className="heroGrid" style={{ display: "grid", gridTemplateColumns: "2.2fr 0.8fr", gap: "16px", marginTop: "32px", alignItems: "stretch" }}>
-                <div style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "22px", display: "flex", flexDirection: "column" }}>
+                <div className="chatCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "22px", display: "flex", flexDirection: "column" }}>
                   <div style={{ position: "relative", width: "100%" }}>
-                    {chatAttached && (<div style={{ display: "flex", alignItems: "center", gap: "8px", background: isSun ? "#EFF6FF" : "rgba(59,130,246,0.15)", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "6px 10px", fontSize: "12px", color: middleText, marginBottom: "8px" }}><span>📎</span><span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{chatAttached}</span><button onClick={() => setChatAttached(null)} aria-label="Remove attachment" style={{ border: "none", background: "transparent", color: middleMuted, cursor: "pointer", fontSize: "12px" }}>✕</button></div>)}<input type="file" ref={chatFileRef} style={{ display: "none" }} accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.mp4,.mov,.txt" onChange={e => { const f = e.target.files?.[0]; if (f) setChatAttached(f.name); }} /><textarea className={chat.trim() ? "chatGlowInput chatGlowInputTyping" : "chatGlowInput"} value={chat} onChange={e => setChat(e.target.value)} placeholder={typedText + "|"} style={{ width: "100%", height: "175px", background: isSun ? "#FFFFFF" : "#12121A", border: isSun ? "1px solid #E5E7EB" : "1px solid rgba(255,255,255,0.14)", borderRadius: "12px", padding: "16px 52px 16px 52px", fontSize: "16px", color: middleText, resize: "none", outline: "none", boxSizing: "border-box" }} />
-                    <button className="chatAttachBtn" onClick={() => { chatFileRef.current?.click(); }} title="Attach file" style={{ position: "absolute", left: "12px", bottom: "12px", width: "36px", height: "36px", borderRadius: "999px", background: "transparent", color: middleMuted, border: `1px solid ${middleCardBorder}`, cursor: "pointer", display: "grid", placeItems: "center", fontSize: "20px", fontWeight: 400 }}>+</button><button className="chatSendBtn" onClick={handleSend} title="Send" style={{ position: "absolute", right: "12px", bottom: "12px", width: "36px", height: "36px", borderRadius: "999px", background: chat.trim() ? "#2563EB" : (isSun ? "#E5E7EB" : "rgba(255,255,255,0.15)"), color: chat.trim() ? "white" : (isSun ? "#9CA3AF" : "rgba(255,255,255,0.4)"), border: "none", cursor: chat.trim() ? "pointer" : "default", display: "grid", placeItems: "center", boxShadow: chat.trim() ? "0 4px 12px rgba(37,99,235,0.35)" : "none" }}>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5" /><path d="m5 12 7-7 7 7" /></svg>
-                    </button>
+                    {chatAttached && (<div style={{ display: "flex", alignItems: "center", gap: "8px", background: isSun ? "#EFF6FF" : "rgba(59,130,246,0.15)", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "6px 10px", fontSize: "12px", color: middleText, marginBottom: "8px" }}><span>📎</span><span style={{ flex: 1, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{chatAttached}</span><button onClick={() => setChatAttached(null)} aria-label="Remove attachment" style={{ border: "none", background: "transparent", color: middleMuted, cursor: "pointer", fontSize: "12px" }}>✕</button></div>)}<input type="file" ref={chatFileRef} style={{ display: "none" }} accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.mp4,.mov,.txt" onChange={e => { const f = e.target.files?.[0]; if (f) setChatAttached(f.name); }} />{speech.error && (<div style={{ position: "absolute", top: "-44px", left: 0, right: 0, zIndex: 5 }}><SpeechError message={speech.error} onDismiss={speech.dismissError} light={isSun} /></div>)}{(<>
+                    <textarea ref={chatBoxRef} className={chat.trim() ? "chatGlowInput chatGlowInputTyping" : "chatGlowInput"} value={chat} onChange={e => { setChat(e.target.value); speech.noteEdit(e.target.value); }} placeholder={typedText + "|"} style={{ width: "100%", height: "175px", background: isSun ? "#FFFFFF" : "#12121A", border: isSun ? "1px solid #E5E7EB" : "1px solid rgba(255,255,255,0.14)", borderRadius: "12px", padding: "16px 52px 56px 52px", fontSize: "16px", color: middleText, resize: "none", outline: "none", boxSizing: "border-box" }} />
+                    <button className="chatAttachBtn" onClick={() => { chatFileRef.current?.click(); }} title="Attach file" style={{ position: "absolute", left: "12px", bottom: "12px", width: "36px", height: "36px", borderRadius: "999px", background: "transparent", color: middleMuted, border: `1px solid ${middleCardBorder}`, cursor: "pointer", display: "grid", placeItems: "center", fontSize: "20px", fontWeight: 400 }}>+</button>
+                    <div className="chatControls">
+                      <ChatModeSelect isSun={isSun} isProPlan={isProPlan} middleText={middleText} middleMuted={middleMuted} middleCard={middleCard} middleCardBorder={middleCardBorder} menuPlacement="center" />
+                      <MicButton recording={speech.recording} onClick={() => speech.toggle(chat)} color={middleMuted} />
+                      <button className="chatSendBtn" onClick={handleSend} title="Send" aria-label="Send" style={{ width: "36px", height: "36px", borderRadius: "999px", background: chat.trim() ? "#2563EB" : (isSun ? "#E5E7EB" : "rgba(255,255,255,0.15)"), color: chat.trim() ? "white" : (isSun ? "#9CA3AF" : "rgba(255,255,255,0.4)"), border: "none", cursor: chat.trim() ? "pointer" : "default", display: "grid", placeItems: "center", boxShadow: chat.trim() ? "0 4px 12px rgba(37,99,235,0.35)" : "none" }}>
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5" /><path d="m5 12 7-7 7 7" /></svg>
+                      </button>
+                    </div>
+                    </>)}
                   </div>
-                  <div style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "20px", fontSize: "11px", color: middleMuted }}><span style={{ width: "6px", height: "6px", borderRadius: "999px", background: "#22C55E" }} />Lexi is online - Try an example below</div>
-                  <div style={{ position: "relative", marginTop: "16px" }}>
-                    <div className="pillRowWrap" style={{ display: "flex", flexWrap: "wrap", gap: "6px", justifyContent: "center" }}>{quickPills.map(p => <button key={p} onClick={() => setChat(p)} style={{ fontSize: "11px", background: isSun ? "#FFFFFF" : "rgba(255,255,255,0.04)", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "7px 14px", color: isSun ? "#374151" : "rgba(255,255,255,0.75)", cursor: "pointer", whiteSpace: "normal", textAlign: "left" }}>{p}</button>)}</div>
-                    <div className="pillFade" style={{ position: "absolute", top: 0, right: 0, bottom: 0, width: "28px", pointerEvents: "none", background: `linear-gradient(to left, ${middleBg}, transparent)` }} />
+                  <div className="chatStatusLine" style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "20px", fontSize: "11px", color: middleMuted }}><span style={{ width: "6px", height: "6px", borderRadius: "999px", background: "#22C55E" }} />Lexi is online - Try an example below</div>
+                  <div className="pillWrap" style={{ marginTop: "16px" }}>
+                    <div className="pillRowWrap" style={{ display: "flex", flexWrap: "wrap", gap: "6px", justifyContent: "center" }}>{quickPills.map(p => <button key={p} onClick={() => setChat(p)} className="pillBtn" style={{ fontSize: "11px", background: isSun ? "#FFFFFF" : "rgba(255,255,255,0.04)", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "7px 14px", color: isSun ? "#374151" : "rgba(255,255,255,0.75)", cursor: "pointer", whiteSpace: "nowrap" }}>{p}</button>)}</div>
                   </div>
                 </div>
                 <div style={{ background: middleCard, border: `1px ${dragOver ? 'dashed' : 'solid'} ${dragOver ? '#7C3AED' : middleCardBorder}`, borderRadius: "16px", padding: "14px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", cursor: "pointer" }} onClick={openHomePicker} onDragOver={e => { e.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)} onDrop={handleDrop}>
@@ -117,7 +130,7 @@ export function HomePage(props: HomePageProps) {
                           <div style={{ height: "6px", background: "#E5E7EB", borderRadius: "999px", width: "88%" }} />
                           <div style={{ height: "6px", background: "#E5E7EB", borderRadius: "999px", width: "60%" }} />
                         </div>
-                        <div style={{ marginTop: "12px", fontSize: "9px", color: "#22C55E", fontWeight: 600 }}>● Ready to edit with Lexi</div>
+                        <div style={{ marginTop: "12px", fontSize: "9px", color: isSun ? "#15803D" : "#4ADE80", fontWeight: 600 }}>● Ready to edit with Lexi</div>
                       </div>
                     ) : (
                       <div style={{ marginTop: "10px", flex: 1, display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", textAlign: "center" }}>
@@ -231,7 +244,7 @@ export function HomePage(props: HomePageProps) {
                 <div className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "20px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><span style={{ fontSize: "22px", color: isSun ? "#111" : "#F1F5F9" }}>📁</span><span style={{ fontSize: "11px", fontWeight: 700, color: isSun ? "#7C3AED" : "#A78BFA" }}>01</span></div>
                   <div style={{ fontSize: "14px", fontWeight: 700, color: middleText, marginTop: "12px" }}>Add your files</div>
-                  <div style={{ fontSize: "12px", color: middleMuted, marginTop: "6px", lineHeight: 1.6 }}>Choose a PDF from your device or drop it into the workspace.</div>
+                  <div style={{ fontSize: "12px", color: middleMuted, marginTop: "6px", lineHeight: 1.6 }}>Choose a PDF from your device or drop it into the editor.</div>
                 </div>
                 <div className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "20px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><span style={{ fontSize: "22px", color: isSun ? "#111" : "#F1F5F9" }}>💬</span><span style={{ fontSize: "11px", fontWeight: 700, color: isSun ? "#7C3AED" : "#A78BFA" }}>02</span></div>
@@ -281,7 +294,7 @@ export function HomePage(props: HomePageProps) {
               </div>
             </div>
 <div style={{ marginTop: "48px", padding: "64px 24px 0", borderTop: `1px solid ${middleCardBorder}` }}>
-              <div style={{ fontSize: "10px", letterSpacing: "0.12em", color: "#22C55E" }}>SECTION 6 • SECURITY & PRIVACY</div>
+              <div style={{ fontSize: "10px", letterSpacing: "0.12em", color: isSun ? "#15803D" : "#4ADE80" }}>SECTION 6 • SECURITY & PRIVACY</div>
               <div style={{ display: "grid", gridTemplateColumns: "1.2fr 1fr", gap: "20px", marginTop: "12px", alignItems: "start" }} className="pdfGrid splitGrid">
                 <div>
                   <h2 style={{ fontSize: "22px", fontWeight: 700, color: middleText, marginTop: "0" }}>Your documents deserve careful handling</h2>
@@ -289,14 +302,14 @@ export function HomePage(props: HomePageProps) {
                   <button onClick={() => navTo('why-private')} style={{ marginTop: "16px", background: "transparent", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "8px 16px", fontSize: "12px", color: middleText, cursor: "pointer" }}>Explore privacy & security →</button>
                 </div>
                 <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
-                  <div className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "12px", padding: "14px", display: "flex", gap: "10px" }}><span style={{ fontSize: "16px" }}>🔒</span><div><div style={{ fontSize: "12px", fontWeight: 700, color: middleText }}>100% Private • LOCAL</div><div style={{ fontSize: "11px", color: middleMuted, marginTop: "3px", lineHeight: 1.5 }}>Your files never leave your device. No upload, no cloud, no storage.</div></div></div>
-                  <div className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "12px", padding: "14px", display: "flex", gap: "10px" }}><span style={{ fontSize: "16px", color: "#334155", filter: isSun ? "brightness(0.25) saturate(1.4)" : "none", flexShrink: 0 }}>👁</span><div><div style={{ fontSize: "12px", fontWeight: 700, color: middleText }}>Clear & transparent</div><div style={{ fontSize: "11px", color: middleMuted, marginTop: "3px", lineHeight: 1.5 }}>You always know what Lexi is doing with your PDF before you download it.</div></div></div>
-                  <div className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "12px", padding: "14px", display: "flex", gap: "10px" }}><span style={{ fontSize: "16px", color: "#334155", filter: isSun ? "brightness(0.25) saturate(1.4)" : "none", flexShrink: 0 }}>🛡</span><div><div style={{ fontSize: "12px", fontWeight: 700, color: middleText }}>Your control</div><div style={{ fontSize: "11px", color: middleMuted, marginTop: "3px", lineHeight: 1.5 }}>Review what Lexi will do before proceeding. You decide, Lexi executes.</div></div></div>
+                  <div className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "12px", padding: "14px", display: "flex", gap: "10px" }}><span className="sec6Badge" aria-hidden="true"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg></span><div><div style={{ fontSize: "12px", fontWeight: 700, color: middleText }}>100% Private • LOCAL</div><div style={{ fontSize: "11px", color: middleMuted, marginTop: "3px", lineHeight: 1.5 }}>Your files never leave your device. No upload, no cloud, no storage.</div></div></div>
+                  <div className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "12px", padding: "14px", display: "flex", gap: "10px" }}><span className="sec6Badge" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z" /><circle cx="12" cy="12" r="3" /></svg></span><div><div style={{ fontSize: "12px", fontWeight: 700, color: middleText }}>Clear & transparent</div><div style={{ fontSize: "11px", color: middleMuted, marginTop: "3px", lineHeight: 1.5 }}>You always know what Lexi is doing with your PDF before you download it.</div></div></div>
+                  <div className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "12px", padding: "14px", display: "flex", gap: "10px" }}><span className="sec6Badge" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z" /><path d="m9 12 2 2 4-4" /></svg></span><div><div style={{ fontSize: "12px", fontWeight: 700, color: middleText }}>Your control</div><div style={{ fontSize: "11px", color: middleMuted, marginTop: "3px", lineHeight: 1.5 }}>Review what Lexi will do before proceeding. You decide, Lexi executes.</div></div></div>
                 </div>
               </div>
             </div>
 <div style={{ marginTop: "48px", padding: "64px 24px 0", borderTop: `1px solid ${middleCardBorder}` }}>
-              <div style={{ fontSize: "10px", letterSpacing: "0.12em", color: "#22C55E" }}>SECTION 7 • ABOUT PDFLEXI</div>
+              <div style={{ fontSize: "10px", letterSpacing: "0.12em", color: isSun ? "#15803D" : "#4ADE80" }}>SECTION 7 • ABOUT PDFLEXI</div>
               <h2 style={{ fontSize: "22px", fontWeight: 700, color: middleText, marginTop: "8px" }}>Everything you need to know about PDFlexi</h2>
               <div style={{ fontSize: "13px", color: middleMuted, marginTop: "6px" }}>Click a question to see the answer.</div>
               <div style={{ marginTop: "20px", display: "flex", flexDirection: "column", gap: "10px" }}>

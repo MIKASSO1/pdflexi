@@ -41,12 +41,12 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
         </button>
       </div>
       <header style={{ display: "flex", gap: "28px", alignItems: "center", whiteSpace: "nowrap", flexShrink: 0, margin: "0 auto" }}>
-        <span className="wsNav" onClick={() => navTo('homepage')} style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "13.5px", fontWeight: 600, color: headerText, cursor: "pointer", padding: "6px 0", borderBottom: view === 'homepage' || view === 'workspace' ? `2px solid ${headerText}` : "2px solid transparent" }}>
+        <button type="button" className="wsNav" onClick={() => navTo('homepage')} style={{ display: "flex", alignItems: "center", gap: "7px", fontSize: "13.5px", fontWeight: 600, fontFamily: "inherit", color: headerText, background: "none", border: "none", borderBottom: view === 'homepage' || view === 'workspace' ? `2px solid ${headerText}` : "2px solid transparent", cursor: "pointer", padding: "6px 0" }}>
           <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><rect x="3" y="3" width="7" height="7" rx="1" /><rect x="14" y="3" width="7" height="7" rx="1" /><rect x="3" y="14" width="7" height="7" rx="1" /><rect x="14" y="14" width="7" height="7" rx="1" /></svg>
           <span className="hideOnSmall">Workspace</span>
-        </span>
-        <span onClick={() => navTo('how')} style={{ fontSize: "13.5px", fontWeight: 500, color: headerText, cursor: "pointer", padding: "6px 0", borderBottom: view === 'how' ? `2px solid ${headerText}` : "2px solid transparent" }} className="hideOnSmall">How it works</span>
-        <span onClick={() => navTo('plans')} style={{ fontSize: "13.5px", fontWeight: 500, color: headerText, cursor: "pointer", padding: "6px 0", borderBottom: view === 'plans' ? `2px solid ${headerText}` : "2px solid transparent" }} className="hideOnSmall">Plans</span>
+        </button>
+        <button type="button" onClick={() => navTo('how')} className="hideOnSmall" style={{ fontSize: "13.5px", fontWeight: 500, fontFamily: "inherit", color: headerText, background: "none", border: "none", borderBottom: view === 'how' ? `2px solid ${headerText}` : "2px solid transparent", cursor: "pointer", padding: "6px 0" }}>How it works</button>
+        <button type="button" onClick={() => navTo('plans')} className="hideOnSmall" style={{ fontSize: "13.5px", fontWeight: 500, fontFamily: "inherit", color: headerText, background: "none", border: "none", borderBottom: view === 'plans' ? `2px solid ${headerText}` : "2px solid transparent", cursor: "pointer", padding: "6px 0" }}>Plans</button>
       </header>
       <div style={{ display: "flex", gap: "20px", alignItems: "center", flexShrink: 0 }}>
         <div style={{ display: "flex", alignItems: "center", gap: "7px", cursor: "pointer", whiteSpace: "nowrap" }} className="hideOnSmall">

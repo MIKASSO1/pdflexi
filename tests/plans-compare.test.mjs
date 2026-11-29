@@ -32,12 +32,15 @@ test("cards keep the summarized feature lists and the Core / Enterprise rules", 
   assert.ok(starter.includes('"200 credits/month"'));
   assert.ok(starter.includes('"No card required"'));
   assert.ok(core.includes('"500 credits/month + 1,000 bonus once"'));
-  assert.ok(core.includes('price: `$${corePrice}`'));
-  // The Pro card now carries a credit slider that drives the monthly credit line,
-  // so the line is built from the chosen credit count instead of a fixed 2,500.
+  assert.ok(core.includes('price: usd(corePrice)'));
+  // The Pro card now carries a credit dropdown above its button that drives the
+  // monthly credit line, so the line is built from the chosen credit count.
   assert.ok(pro.includes("credits/month, shared by the team"));
   assert.match(plans, /const \[proCredits, setProCredits\] = useState\(2500\)/);
-  assert.ok(pro.includes('price: `$${proPrice}`'));
+  assert.match(plans, /const PRO_CREDIT_OPTIONS = \[1000,/);
+  assert.match(plans, /<select[\s\S]*?className="planCreditSelect"/);
+  assert.doesNotMatch(plans, /type="range"/);
+  assert.ok(pro.includes('price: usd(proPrice)'));
   assert.ok(enterprise.includes('price: "Custom"'));
   assert.ok(enterprise.includes('"Custom contracts & invoicing"'));
   assert.doesNotMatch(enterprise, /credits\/month|\$\{/);
@@ -49,10 +52,10 @@ test("cards keep the summarized feature lists and the Core / Enterprise rules", 
 // The page keeps its copy and its billing logic; only the layout and labels changed.
 test("pricing copy and billing toggle are kept", () => {
   assert.match(plans, /Compare plans/);
-  assert.match(plans, /Pricing that is honest\./);
+  assert.doesNotMatch(plans, /Pricing that is honest\./);
   assert.match(plans, /setBillingPeriod\('monthly'\)/);
   assert.match(plans, /setBillingPeriod\('yearly'\)/);
-  assert.match(plans, /Save up to 25% with yearly/);
+  assert.match(plans, /Save up to 20% with yearly/);
   assert.match(plans, /How credits work — in 3 steps/);
   assert.doesNotMatch(plans, /rightBar/);
 });
@@ -72,6 +75,16 @@ test("faq keeps the five billing questions only", () => {
   for (const q of ["How do credits work?", "Do credits expire?", "Can I cancel?", "Do my files stay private on paid plans?", "What happens when my credits run out?"]) {
     assert.ok(faq.includes(`{ q: "${q}"`), `${q} is present`);
   }
+});
+
+// The credit dropdown must start at 1,000 credits = $20 and use a 20% yearly discount,
+// and every card action (button or mailto link) must share one box so they line up.
+test("credit tiers start at 1,000 = $20 with a 20% yearly discount, and actions align", () => {
+  const shared = read("src/features/pages/shared.ts");
+  assert.match(shared, /tiers: \{ 1000: 20, 2500: 45,/);
+  assert.match(shared, /yearlyDiscount: 0\.2/);
+  assert.match(plans, /\.planAction \{ width: 100%; height: 42px; padding: 0 16px; display: flex;/);
+  assert.match(plans, /className="planCreditNote"[\s\S]*?credits · \{usd\(proPrice\)\}\/month/);
 });
 
 // Four across on desktop, one per line on a phone, with no fixed width to overflow.

@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import type { StaticPageProps } from "./shared";
-import { PRICING, creditsPrice } from "./shared";
+import { PRICING, creditsPrice, usd } from "./shared";
 import { GUTTER_CSS } from "../../data/tools";
+
+const PRO_CREDIT_OPTIONS = [1000, 1500, 2000, 2500, 3000, 5000, 7500, 10000, 15000, 20000, 25000, 30000];
 
 const PLANS_CSS = `
 .plansOverlay { position: fixed; inset: 0; z-index: 300; background: rgba(3,4,10,0.66); display: flex; align-items: center; justify-content: center; padding: clamp(10px, 2.5vw, 34px); }
@@ -15,37 +17,31 @@ const PLANS_CSS = `
 .plansToggleBtn { padding: 7px 16px; border-radius: 8px; border: none; background: transparent; color: #A1A1AA; font-size: 13px; font-weight: 600; cursor: pointer; }
 .plansToggleBtn.isOn { background: #2A2A36; color: #FFFFFF; box-shadow: 0 1px 3px rgba(0,0,0,0.4); }
 .plansSave { text-align: center; font-size: 11px; color: #8B8B98; margin-top: 6px; }
-.plansLead { color: #A1A1AA; margin: 14px auto 0; font-size: 14px; line-height: 1.6; max-width: 720px; text-align: center; }
-.plansLeadAccent { font-weight: 700; background: linear-gradient(90deg,#A78BFA,#60A5FA); -webkit-background-clip: text; background-clip: text; -webkit-text-fill-color: transparent; }
-.plansGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; align-items: stretch; margin-top: 22px; }
-.planCard { min-width: 0; background: #16161D; border: 1px solid #2A2A36; border-radius: 18px; padding: 24px 22px; display: flex; flex-direction: column; box-shadow: 0 1px 3px rgba(0,0,0,0.35); }
-.planCard.isFeatured { border: 2px solid #7C3AED; background: #171226; box-shadow: 0 18px 44px rgba(124,58,237,0.28); padding: 23px 21px; }
+.plansGrid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px; align-items: stretch; margin-top: 18px; }
+.planCard { min-width: 0; background: #16161D; border: 1px solid #2A2A36; border-radius: 18px; padding: 22px 20px; display: flex; flex-direction: column; box-shadow: 0 1px 3px rgba(0,0,0,0.35); }
+.planCard.isFeatured { border: 2px solid #7C3AED; background: #171226; box-shadow: 0 18px 44px rgba(124,58,237,0.28); padding: 21px 19px; }
 .planName { font-size: 24px; font-weight: 800; color: #F5F5F7; letter-spacing: -0.01em; display: flex; align-items: center; gap: 8px; margin: 0; }
 .planBadge { font-size: 9px; font-weight: 800; letter-spacing: 0.05em; color: white; background: #7C3AED; border-radius: 999px; padding: 3px 8px; }
 .planPrice { margin-top: 10px; font-size: 24px; font-weight: 700; color: #FFFFFF; letter-spacing: -0.02em; line-height: 1.15; }
 .planPrice small { font-size: 13px; font-weight: 500; color: #A1A1AA; letter-spacing: 0; }
 .planNote { font-size: 12px; color: #9CA3AF; margin-top: 6px; min-height: 18px; }
-.planCredits { margin-top: 14px; padding: 12px; border: 1px solid #2E2E3E; background: #101017; border-radius: 12px; }
-.planCreditsLabel { font-size: 12px; font-weight: 700; color: #E5E7EB; }
-.planCreditsRow { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
-.planCreditStep { flex-shrink: 0; width: 26px; height: 26px; border-radius: 8px; border: 1px solid #34344A; background: #1B1B24; color: #F5F5F7; font-size: 15px; line-height: 1; cursor: pointer; display: grid; place-items: center; padding: 0; }
-.planCreditStep:hover { background: #24242F; }
-.planCreditRange { flex: 1 1 auto; min-width: 0; -webkit-appearance: none; appearance: none; height: 4px; border-radius: 999px; background: #2E2E3C; accent-color: #7C3AED; cursor: pointer; }
-.planCreditRange::-webkit-slider-thumb { -webkit-appearance: none; appearance: none; width: 16px; height: 16px; border-radius: 50%; background: #7C3AED; border: 2px solid #EDE9FE; cursor: pointer; }
-.planCreditRange::-moz-range-thumb { width: 14px; height: 14px; border-radius: 50%; background: #7C3AED; border: 2px solid #EDE9FE; cursor: pointer; }
-.planCreditValue { margin-top: 8px; text-align: center; font-size: 13px; font-weight: 700; color: #FFFFFF; }
-.planCreditHint { margin-top: 6px; font-size: 11px; line-height: 1.5; color: #9CA3AF; }
-.planFeaturesLabel { font-size: 12px; font-weight: 700; color: #E5E7EB; margin-top: 22px; }
-.planFeatures { list-style: none; margin: 10px 0 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.planCreditPick { position: relative; margin-bottom: 10px; }
+.planCreditNote { margin-top: 6px; font-size: 11px; color: #A1A1B2; text-align: center; letter-spacing: 0.01em; }
+.planCreditSelect { width: 100%; box-sizing: border-box; appearance: none; -webkit-appearance: none; border: 1px solid #2E2E3E; background: #101017; border-radius: 10px; color: #F5F5F7; font-family: inherit; font-size: 12px; font-weight: 600; padding: 9px 30px 9px 11px; cursor: pointer; }
+.planCreditSelect:hover { border-color: #3E3E52; }
+.planCreditSelect:focus-visible { outline: 2px solid #7C3AED; outline-offset: 1px; }
+.planCreditChev { position: absolute; right: 11px; top: 50%; transform: translateY(-50%); font-size: 11px; color: #A1A1AA; pointer-events: none; }
+.planFeaturesLabel { font-size: 12px; font-weight: 700; color: #E5E7EB; margin-top: 16px; }
+.planFeatures { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 7px; }
 .planFeatures li { display: flex; gap: 10px; align-items: flex-start; font-size: 13px; line-height: 1.45; color: #C7C7D1; }
 .planCheck { flex-shrink: 0; width: 18px; height: 18px; border-radius: 999px; display: grid; place-items: center; font-size: 10px; background: #232330; color: #A1A1AA; margin-top: 1px; }
 .isFeatured .planCheck { background: #2A1B4D; color: #C4B5FD; }
-.planAction { width: 100%; padding: 12px 16px; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; box-sizing: border-box; }
+.planAction { width: 100%; height: 42px; padding: 0 16px; display: flex; align-items: center; justify-content: center; border-radius: 10px; font-size: 14px; font-weight: 600; cursor: pointer; text-align: center; text-decoration: none; box-sizing: border-box; }
 .planAction.starter { background: transparent; border: 1px solid #3A3A48; color: #F5F5F7; }
 .planAction.core { border: none; background: linear-gradient(90deg,#7C3AED,#2563EB); color: white; box-shadow: 0 8px 20px rgba(124,58,237,0.28); }
 .planAction.pro { background: #2563EB; border: none; color: white; }
 .planAction.enterprise { background: transparent; border: 1px solid #6B6B7B; color: #F5F5F7; }
-.planActions { margin-top: auto; padding-top: 24px; }
+.planActions { margin-top: auto; padding-top: 18px; }
 .plansSection { margin-top: 26px; }
 .plansSectionTitle { font-size: 16px; font-weight: 800; color: #F5F5F7; text-align: center; }
 .plansSectionLead { font-size: 12px; color: #9CA3AF; text-align: center; margin-top: 6px; }
@@ -108,14 +104,21 @@ export function PlansPage(props: StaticPageProps) {
     if (props.onClosePlans) props.onClosePlans();
     else navTo('homepage');
   };
+  const round2 = (n: number) => Math.round(n * 100) / 100;
   const coreMonthly = PRICING.pro.monthly;
   const corePrice = billingPeriod === 'monthly' ? coreMonthly : PRICING.pro.yearlyMonthly;
+  const creditsFor = (credits: number) =>
+    billingPeriod === 'monthly'
+      ? creditsPrice(credits)
+      : round2(creditsPrice(credits) * (1 - PRICING.yearlyDiscount));
   const proMonthly = creditsPrice(proCredits);
-  const proPrice = billingPeriod === 'monthly' ? proMonthly : Math.round(proMonthly * (1 - PRICING.yearlyDiscount));
-  const proYearlyTotal = proPrice * 12;
-  const proYearlySaving = proMonthly * 12 - proYearlyTotal;
+  const proPrice = creditsFor(proCredits);
+  const proYearlyTotal = round2(proPrice * 12);
+  const proYearlySaving = round2(proMonthly * 12 - proYearlyTotal);
+  const coreYearlyTotal = round2(corePrice * 12);
+  const coreYearlySaving = round2(coreMonthly * 12 - corePrice * 12);
   const priceNote = (yearlyTotal: number, saving: number) =>
-    billingPeriod === 'monthly' ? "Billed monthly • Cancel anytime" : `Billed $${yearlyTotal} / year • Save $${saving} / year`;
+    billingPeriod === 'monthly' ? "Billed monthly • Cancel anytime" : `Billed ${usd(yearlyTotal)} / year • Save ${usd(saving)} / year`;
   const cards: PlanCard[] = [
     {
       id: "starter",
@@ -136,9 +139,9 @@ export function PlansPage(props: StaticPageProps) {
     {
       id: "core",
       name: "Core",
-      price: `$${corePrice}`,
+      price: usd(corePrice),
       per: "/ month",
-      note: priceNote(corePrice * 12, coreMonthly * 12 - corePrice * 12),
+      note: priceNote(coreYearlyTotal, coreYearlySaving),
       label: "Everything in Starter, plus:",
       features: [
         "500 credits/month + 1,000 bonus once",
@@ -152,7 +155,7 @@ export function PlansPage(props: StaticPageProps) {
     {
       id: "pro",
       name: "Pro",
-      price: `$${proPrice}`,
+      price: usd(proPrice),
       per: "/ month",
       note: priceNote(proYearlyTotal, proYearlySaving),
       label: "Everything in Core, plus:",
@@ -206,8 +209,7 @@ export function PlansPage(props: StaticPageProps) {
                 <button onClick={() => setBillingPeriod('yearly')} className={`plansToggleBtn${billingPeriod === 'yearly' ? " isOn" : ""}`}>Yearly</button>
               </div>
             </div>
-            <div className="plansSave">Save up to 25% with yearly</div>
-            <p className="plansLead"><span className="plansLeadAccent">Pricing that is honest.</span> Start for free and pay only for the credits you use — free tools cost 0, advanced tools cost credits, and your balance is always visible.</p>
+            <div className="plansSave">Save up to 20% with yearly</div>
             <div className="plansGrid comparePlans">
               {cards.map((card) => (
                 <div key={card.id} className={`planCard${card.id === "core" ? " isFeatured" : ""}`}>
@@ -217,27 +219,6 @@ export function PlansPage(props: StaticPageProps) {
                   </div>
                   <div className={`planPrice${card.id === "enterprise" ? " planPriceCustom" : ""}`}>{card.price}{card.per && <small> {card.per}</small>}</div>
                   <div className="planNote">{card.note}</div>
-                  {card.id === "pro" && (
-                    <div className="planCredits">
-                      <div className="planCreditsLabel">How many credits do you need?</div>
-                      <div className="planCreditsRow">
-                        <button type="button" className="planCreditStep" aria-label="Decrease credits" onClick={() => setProCredits((c) => Math.max(100, c - 100))}>−</button>
-                        <input
-                          className="planCreditRange"
-                          type="range"
-                          min={100}
-                          max={30000}
-                          step={100}
-                          value={proCredits}
-                          aria-label="Credits per month"
-                          onChange={(e) => setProCredits(Number(e.target.value))}
-                        />
-                        <button type="button" className="planCreditStep" aria-label="Increase credits" onClick={() => setProCredits((c) => Math.min(30000, c + 100))}>+</button>
-                      </div>
-                      <div className="planCreditValue">{proCredits.toLocaleString("en-US")} credits</div>
-                      <div className="planCreditHint">One credit covers one file to convert, merge, or compress. AI chat and summaries may use more.</div>
-                    </div>
-                  )}
                   <div className="planFeaturesLabel">{card.label}</div>
                   <ul className="planFeatures">
                     {card.features.map((feature) => (
@@ -245,6 +226,26 @@ export function PlansPage(props: StaticPageProps) {
                     ))}
                   </ul>
                   <div className="planActions">
+                    {card.id === "pro" && (
+                      <div className="planCreditPick">
+                        <select
+                          className="planCreditSelect"
+                          aria-label="How many credits do you need?"
+                          value={proCredits}
+                          onChange={(e) => setProCredits(Number(e.target.value))}
+                        >
+                          {PRO_CREDIT_OPTIONS.map((credits) => (
+                            <option key={credits} value={credits}>
+                              {credits.toLocaleString("en-US")} credits
+                            </option>
+                          ))}
+                        </select>
+                        <span className="planCreditChev" aria-hidden="true">▾</span>
+                        <div className="planCreditNote">
+                          {proCredits.toLocaleString("en-US")} credits · {usd(proPrice)}/month
+                        </div>
+                      </div>
+                    )}
                     {card.href ? (
                       <a className={`planAction ${card.id}`} href={card.href}>{card.action}</a>
                     ) : card.id === "starter" ? (

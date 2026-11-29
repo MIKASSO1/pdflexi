@@ -18,6 +18,9 @@ export function useWorkspace(
   const [queueFileObjs, setQueueFileObjs] = useState<Record<string, any>>({});
   const [queueMenuOpen, setQueueMenuOpen] = useState<any>(null);
   const [wsMobileTab, setWsMobileTab] = useState<'doc' | 'lexi' | 'queue'>('doc'); // phone only: which panel is visible
+  // Phone detection that does not wait for the resize effect: a file handed over from
+  // the homepage lands while wsNarrow is still false, so the chat panel must win by width.
+  const isPhoneWidth = () => window.innerWidth < 900;
   const [panMode, setPanMode] = useState(false);
   const [overlays, setOverlays] = useState<{ id: number, page: number, text: string, bold: boolean, italic: boolean, underline: boolean, size: number, color: string, x: number, y: number, font: string, align: string, highlight: string }[]>([]);
   const [overlayText, setOverlayText] = useState("");
@@ -193,7 +196,7 @@ export function useWorkspace(
   }, [wsMsgs]);
   const loadFileForEdit = (f: any) => {
     const name = f.name || "";
-    if (wsNarrow) setWsMobileTab("lexi");
+    if (wsNarrow || isPhoneWidth()) setWsMobileTab("lexi");
     setFileName(name);
     setSelectedPage(0); setSelectedPara(0); setTextSelected(false); setEditingLine(null); setOverlayDraft(null);
     if (name.toLowerCase().endsWith(".pdf")) {
@@ -209,7 +212,7 @@ export function useWorkspace(
 
   useImperativeHandle(ref, () => ({
     goWorkspace: (name: string, msg?: string) => {
-      if (wsNarrow) setWsMobileTab("lexi");
+      if (wsNarrow || isPhoneWidth()) setWsMobileTab("lexi");
       setFileName(name);
       setWsMsgs([
         { role: "lexi", text: `File ${name} loaded - Ready to edit.` },
@@ -244,6 +247,7 @@ export function useWorkspace(
       loadFileForEdit(initialFile);
       if (initialMsg) setWsMsgs(p => [...p, { role: "user" as const, text: initialMsg }]);
     } else if (initialMsg !== undefined) {
+      if (isPhoneWidth()) setWsMobileTab("lexi");
       setWsMsgs([
         { role: "lexi", text: `File ${fileName} loaded - Ready to edit.` },
         { role: "lexi", text: `Ready to edit — ask me to sign, compress, merge or split this file.` },
