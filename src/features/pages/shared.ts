@@ -9,6 +9,31 @@ export const PRICING = {
 };
 
 export const usd = (amount: number) => `$${amount.toLocaleString("en-US")}`;
+
+const teamTiers = Object.entries(PRICING.teams.tiers)
+  .map(([credits, monthly]) => ({ credits: Number(credits), monthly }))
+  .sort((a, b) => a.credits - b.credits);
+
+// Price for an arbitrary credit count, read off the existing team tiers: exact at
+// every published tier, linear between tiers, and extended at the edge rates.
+export const creditsPrice = (credits: number) => {
+  const first = teamTiers[0];
+  const last = teamTiers[teamTiers.length - 1];
+  if (credits <= first.credits) return Math.round((credits * first.monthly) / first.credits);
+  if (credits >= last.credits) {
+    const prev = teamTiers[teamTiers.length - 2];
+    const perCredit = (last.monthly - prev.monthly) / (last.credits - prev.credits);
+    return Math.round(last.monthly + (credits - last.credits) * perCredit);
+  }
+  for (let i = 1; i < teamTiers.length; i += 1) {
+    const hi = teamTiers[i];
+    if (credits <= hi.credits) {
+      const lo = teamTiers[i - 1];
+      return Math.round(lo.monthly + ((credits - lo.credits) * (hi.monthly - lo.monthly)) / (hi.credits - lo.credits));
+    }
+  }
+  return last.monthly;
+};
 export const perYear = (monthly: number) => Math.round(monthly * (1 - PRICING.yearlyDiscount));
 export const tierExamples = (tiers: Record<number, number>) =>
   Object.entries(tiers)
@@ -35,4 +60,5 @@ export interface StaticPageProps {
   navTo: (v: 'homepage' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private') => void;
   setRightActive: (v: string | null) => void;
   setShowHelpPopup: (v: boolean) => void;
+  onClosePlans?: () => void;
 }
