@@ -11,4 +11,5 @@ export type WorkspaceProps = {
   initialFile?: any;
   initialMsg?: string;
   onConsumed?: () => void;
+  onLogout?: () => void;
 };

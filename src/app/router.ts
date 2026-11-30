@@ -32,9 +32,15 @@ const VIEW_TO_PATH: Record<ViewName, string> = {
   "why-private": "/why-private",
 };
 
-// Routes that require a signed-in user. Auth is not implemented yet, so
-// `requireAuth` stays empty; the guard structure is already in place.
-const REQUIRE_AUTH: ReadonlySet<ViewName> = new Set([]);
+// Routes that require a signed-in user. The router itself cannot read the
+// Supabase session, so the auth provider reports it through setRouterAuthenticated.
+const REQUIRE_AUTH: ReadonlySet<ViewName> = new Set<ViewName>(["workspace"]);
+
+let authenticated = false;
+
+export function setRouterAuthenticated(value: boolean) {
+  authenticated = value;
+}
 
 export function viewFromLocation(): ViewName {
   const raw = window.location.hash.replace(/^#/, "");
@@ -76,6 +82,6 @@ export function createRouter(): Router {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
-    allowed: (view) => !REQUIRE_AUTH.has(view),
+    allowed: (view) => !REQUIRE_AUTH.has(view) || authenticated,
   };
 }

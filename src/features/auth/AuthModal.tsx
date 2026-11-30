@@ -1,0 +1,499 @@
+import { useRef, useState } from "react";
+import { createPortal } from "react-dom";
+import "../../styles/auth.css";
+import { useAuth } from "./AuthProvider";
+import { useModalA11y } from "./useModalA11y";
+import AccountTypeStep from "./AccountTypeStep";
+import PersonalPurposeStep from "./PersonalPurposeStep";
+import EnterpriseIndustryStep from "./EnterpriseIndustryStep";
+import InterestsStep from "./InterestsStep";
+
+export type AuthMode = "login" | "signup";
+
+type Props = {
+  initialMode: AuthMode;
+  onClose: () => void;
+};
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+export function authErrorMessage(error: unknown): string {
+  const raw = error instanceof Error ? error.message : String(error ?? "");
+  if (/invalid api key/i.test(raw)) {
+    return "Sign-in is unavailable: the Supabase key in this build was rejected. Save a valid anon key in Vault and rebuild.";
+  }
+  if (/provider is not enabled|unsupported provider/i.test(raw)) {
+    return "That sign-in provider is not enabled on this Supabase project yet. Turn it on under Authentication → Providers in Supabase, then try again.";
+  }
+  if (/invalid login credentials/i.test(raw)) return "That email and password do not match an account.";
+  if (/email not confirmed/i.test(raw)) return "Confirm your email first — check the inbox we sent the link to.";
+  if (/user already registered/i.test(raw)) return "An account already exists for that email. Sign in instead.";
+  if (/password should be at least/i.test(raw)) return "Passwords need at least 6 characters.";
+  if (/rate limit|too many/i.test(raw)) return "Too many attempts. Wait a minute and try again.";
+  if (/failed to fetch|network/i.test(raw)) return "Could not reach the server. Check your connection and try again.";
+  return raw || "Something went wrong. Try again.";
+}
+
+function GoogleMark() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">
+      <path fill="#4285F4" d="M17.6 9.2c0-.6-.1-1.2-.2-1.8H9v3.4h4.8a4.1 4.1 0 0 1-1.8 2.7v2.2h2.9c1.7-1.6 2.7-3.9 2.7-6.5Z" />
+      <path fill="#34A853" d="M9 18c2.4 0 4.5-.8 6-2.2l-2.9-2.2c-.8.5-1.9.9-3.1.9a5.4 5.4 0 0 1-5.1-3.7H.9v2.3A9 9 0 0 0 9 18Z" />
+      <path fill="#FBBC05" d="M3.9 10.8a5.4 5.4 0 0 1 0-3.5V5H.9a9 9 0 0 0 0 8l3-2.2Z" />
+      <path fill="#EA4335" d="M9 3.6c1.3 0 2.5.5 3.4 1.3l2.6-2.6A9 9 0 0 0 .9 5l3 2.3A5.4 5.4 0 0 1 9 3.6Z" />
+    </svg>
+  );
+}
+
+function MicrosoftMark() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 18 18" aria-hidden="true">
+      <path fill="#F25022" d="M0 0h8.5v8.5H0z" />
+      <path fill="#7FBA00" d="M9.5 0H18v8.5H9.5z" />
+      <path fill="#00A4EF" d="M0 9.5h8.5V18H0z" />
+      <path fill="#FFB900" d="M9.5 9.5H18V18H9.5z" />
+    </svg>
+  );
+}
+
+type Screen = "providers" | "email" | "checkEmail";
+type ObStage = "accountType" | "details" | "interests";
+
+export default function AuthModal({ initialMode, onClose }: Props) {
+  const { configured, session, needsOnboarding, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, saveOnboarding } = useAuth();
+  const sheetRef = useRef<HTMLDivElement>(null);
+
+  // Auth half
+  const [screen, setScreen] = useState<Screen>("providers");
+  const [mode, setMode] = useState<AuthMode>(initialMode);
+  const [name, setName] = useState("");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
+  const [fieldErrors, setFieldErrors] = useState<{ name?: string; email?: string; password?: string }>({});
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [busy, setBusy] = useState<null | "email" | "google" | "azure" | "reset">(null);
+
+  // Onboarding half (same sheet, later stages)
+  const [stage, setStage] = useState<ObStage>("accountType");
+  const [accountType, setAccountType] = useState<"personal" | "enterprise" | null>(null);
+  const [workspaceName, setWorkspaceName] = useState("");
+  const [companyName, setCompanyName] = useState("");
+  const [purpose, setPurpose] = useState("work");
+  const [remember, setRemember] = useState(true);
+  const [industry, setIndustry] = useState("");
+  const [interests, setInterests] = useState<string[]>([]);
+  const [interestOther, setInterestOther] = useState("");
+  const [otherActive, setOtherActive] = useState(false);
+  const [obError, setObError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useModalA11y(sheetRef, onClose);
+
+  const switchMode = (next: AuthMode) => {
+    setMode(next);
+    setError(null);
+    setNotice(null);
+    setFieldErrors({});
+  };
+
+  const runOAuth = async (provider: "google" | "azure") => {
+    setError(null);
+    setNotice(null);
+    setBusy(provider);
+    try {
+      await signInWithOAuth(provider);
+      // The browser leaves for the provider; keep the spinner until it does.
+    } catch (err) {
+      setError(authErrorMessage(err));
+      setBusy(null);
+    }
+  };
+
+  const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setError(null);
+    setNotice(null);
+
+    const next: { name?: string; email?: string; password?: string } = {};
+    if (mode === "signup" && name.trim().length < 2) next.name = "Tell us your name (2 characters or more).";
+    if (!EMAIL_RE.test(email.trim())) next.email = "Enter a valid email address.";
+    if (mode === "signup" && password.length < 8) next.password = "Use at least 8 characters.";
+    if (mode === "login" && password.length === 0) next.password = "Enter your password.";
+    setFieldErrors(next);
+    if (Object.keys(next).length > 0) return;
+
+    setBusy("email");
+    try {
+      if (mode === "login") {
+        await signInWithPassword(email.trim(), password);
+        // The App-level effect closes the sheet once the session lands.
+      } else {
+        const { needsEmailConfirmation } = await signUpWithPassword(email.trim(), password, name.trim());
+        if (needsEmailConfirmation) setScreen("checkEmail");
+      }
+    } catch (err) {
+      setError(authErrorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const onForgot = async () => {
+    setError(null);
+    setNotice(null);
+    if (!EMAIL_RE.test(email.trim())) {
+      setNotice("Type your email above first, then press “Forgot password?”.");
+      return;
+    }
+    setBusy("reset");
+    try {
+      await resetPassword(email.trim());
+      setScreen("checkEmail");
+    } catch (err) {
+      setError(authErrorMessage(err));
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const totalStages = 3;
+  const stageIndex = stage === "accountType" ? 1 : stage === "details" ? 2 : 3;
+
+  const saveDetails = async () => {
+    if (accountType === "enterprise" && companyName.trim().length < 2) {
+      setObError("Tell us the company name.");
+      return;
+    }
+    if (otherActive && interestOther.trim().length < 2) {
+      setObError("Write your field, or tap Other again to hide the box.");
+      return;
+    }
+    setObError(null);
+    setSaving(true);
+    try {
+      await saveOnboarding({
+        accountType: accountType!,
+        workspaceName: workspaceName.trim() || undefined,
+        companyName: accountType === "enterprise" ? companyName.trim() : undefined,
+        purpose: accountType === "personal" ? purpose : undefined,
+        industry: accountType === "enterprise" ? industry || undefined : undefined,
+        remember,
+        interests,
+        interestOther: otherActive ? interestOther : undefined,
+      });
+      // App closes the sheet and opens the workspace once onboarding_completed lands.
+    } catch (err) {
+      setObError(authErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // The same sheet continues into onboarding once the session exists.
+  if (session && needsOnboarding) {
+    return createPortal(
+      <div
+        className="authOverlay"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) onClose();
+        }}
+      >
+        <div className="authSheet authSheet--wide" role="dialog" aria-modal="true" aria-labelledby="auth-title" ref={sheetRef}>
+          <button type="button" className="authClose" onClick={onClose} aria-label="Close sign in">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+
+          <div className="authRail" aria-hidden="true">
+            {Array.from({ length: totalStages }, (_, i) => (
+              <span key={i} className={i + 1 <= stageIndex ? "authRailDot is-done" : "authRailDot"} />
+            ))}
+            <span className="authRailCount">
+              {stageIndex} of {totalStages}
+            </span>
+          </div>
+
+          {stage === "accountType" && (
+            <>
+              <h2 className="authTitle" id="auth-title">How will you use PDFlexi?</h2>
+              <p className="authSub">Pick the account type that fits. You can change this later.</p>
+              <AccountTypeStep value={accountType} onChange={setAccountType} workspaceName={workspaceName} onWorkspaceName={setWorkspaceName} />
+              <button type="button" className="authPrimary" disabled={!accountType} onClick={() => setStage("details")} style={{ marginTop: 18 }}>
+                Continue
+              </button>
+            </>
+          )}
+
+          {stage === "details" && (
+            <>
+              <h2 className="authTitle" id="auth-title">
+                {accountType === "enterprise" ? "About your company" : "What brings you here?"}
+              </h2>
+              <p className="authSub">{accountType === "enterprise" ? "This shapes your shared workspace." : "We tailor Lexi's help to your goal."}</p>
+              {accountType === "personal" ? (
+                <PersonalPurposeStep purpose={purpose} onChange={setPurpose} remember={remember} onRemember={setRemember} />
+              ) : (
+                <EnterpriseIndustryStep companyName={companyName} onCompanyName={setCompanyName} industry={industry} onIndustry={setIndustry} />
+              )}
+              {obError && (
+                <p className="authError" role="alert">
+                  {obError}
+                </p>
+              )}
+              <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
+                <button type="button" className="authGhost" onClick={() => setStage("accountType")}>
+                  Back
+                </button>
+                <button type="button" className="authPrimary" onClick={() => setStage("interests")} disabled={saving}>
+                  Continue
+                </button>
+              </div>
+            </>
+          )}
+
+          {stage === "interests" && (
+            <>
+              <h2 className="authTitle" id="auth-title">Fields of interest</h2>
+              <p className="authSub">Pick the fields you work with most. Choose Other if yours is not listed.</p>
+              <InterestsStep
+                interests={interests}
+                onToggle={(item) =>
+                  setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
+                }
+                other={interestOther}
+                onOther={setInterestOther}
+                otherActive={otherActive}
+                onOtherActive={(value) => {
+                  setOtherActive(value);
+                  if (!value) setInterestOther("");
+                }}
+              />
+              {obError && (
+                <p className="authError" role="alert">
+                  {obError}
+                </p>
+              )}
+              <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
+                <button type="button" className="authGhost" onClick={() => setStage("details")}>
+                  Back
+                </button>
+                <button type="button" className="authPrimary" onClick={saveDetails} disabled={saving}>
+                  {saving ? "Saving…" : "Finish"}
+                </button>
+              </div>
+            </>
+          )}
+
+          <p className="authTerms">You can update these answers anytime from your workspace.</p>
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
+  return createPortal(
+    <div
+      className="authOverlay"
+      onMouseDown={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div
+        className="authSheet"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="auth-title"
+        aria-describedby="auth-sub"
+        ref={sheetRef}
+      >
+        <button type="button" className="authClose" onClick={onClose} aria-label="Close sign in">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+
+        {screen === "checkEmail" ? (
+          <>
+            <span className="authBrand">
+              <span className="authMark" aria-hidden="true">P</span> PDFlexi
+            </span>
+            <h2 className="authTitle" id="auth-title">Check your email</h2>
+            <p className="authSub" id="auth-sub">
+              We sent a link to {email.trim()}. Open it{mode === "signup" ? " to activate your account" : " to reset your password"} — this sheet continues where you left off.
+            </p>
+            <button type="button" className="authPrimary" onClick={() => setScreen(mode === "signup" ? "providers" : "email")}>
+              Back
+            </button>
+            <p className="authTerms">Nothing arrived? Check spam, or resend from the link screen.</p>
+          </>
+        ) : screen === "providers" ? (
+          <>
+            <span className="authBrand">
+              <span className="authMark" aria-hidden="true">P</span> PDFlexi
+            </span>
+            <h2 className="authTitle" id="auth-title">
+              {mode === "signup" ? "Create your account" : "Welcome back"}
+            </h2>
+            <p className="authSub" id="auth-sub">
+              {mode === "signup" ? "One account for every PDF tool, Lexi included." : "Sign in to open your workspace."}
+            </p>
+
+            {!configured && (
+              <p className="authNotice" role="status">
+                Sign-in is not configured in this build. Add the Supabase anon key to the Vault and rebuild.
+              </p>
+            )}
+
+            <div className="authProviders">
+              <button type="button" className="authProvider" onClick={() => runOAuth("google")} disabled={busy !== null || !configured}>
+                <GoogleMark /> {busy === "google" ? "Opening…" : "Google"}
+              </button>
+              <button type="button" className="authProvider" onClick={() => runOAuth("azure")} disabled={busy !== null || !configured}>
+                <MicrosoftMark /> {busy === "azure" ? "Opening…" : "Microsoft"}
+              </button>
+            </div>
+
+            <button type="button" className="authProvider authProvider--email" onClick={() => setScreen("email")} disabled={busy !== null}>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <rect x="3" y="5" width="18" height="14" rx="2" />
+                <path d="m3 7 9 6 9-6" />
+              </svg>
+              Continue with Email
+            </button>
+
+            <p className="authSwitch">
+              {mode === "signup" ? "Already have an account?" : "New to PDFlexi?"}{" "}
+              <button type="button" className="authSwitchBtn" onClick={() => switchMode(mode === "signup" ? "login" : "signup")}>
+                {mode === "signup" ? "Sign in" : "Create an account"}
+              </button>
+            </p>
+            <p className="authTerms">By continuing you agree to our Terms and Privacy Policy.</p>
+          </>
+        ) : (
+          <>
+            <span className="authBrand">
+              <span className="authMark" aria-hidden="true">P</span> PDFlexi
+            </span>
+            <h2 className="authTitle" id="auth-title">
+              {mode === "signup" ? "Create your account" : "Welcome back"}
+            </h2>
+            <p className="authSub" id="auth-sub">
+              {mode === "signup" ? "One account for every PDF tool, Lexi included." : "Sign in to open your workspace."}
+            </p>
+
+            <form onSubmit={onSubmit} noValidate>
+              {mode === "signup" && (
+                <label className="authField">
+                  <span className="authLabel">Full name</span>
+                  <input
+                    className="authInput"
+                    type="text"
+                    name="name"
+                    autoComplete="name"
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                    placeholder="Sara Mansour"
+                    aria-invalid={Boolean(fieldErrors.name)}
+                    aria-describedby={fieldErrors.name ? "auth-name-error" : undefined}
+                  />
+                  {fieldErrors.name && (
+                    <span className="authFieldError" id="auth-name-error" role="alert">
+                      {fieldErrors.name}
+                    </span>
+                  )}
+                </label>
+              )}
+
+              <label className="authField">
+                <span className="authLabel">Email</span>
+                <input
+                  className="authInput"
+                  type="email"
+                  name="email"
+                  autoComplete="email"
+                  inputMode="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  data-autofocus
+                  aria-invalid={Boolean(fieldErrors.email)}
+                  aria-describedby={fieldErrors.email ? "auth-email-error" : undefined}
+                />
+                {fieldErrors.email && (
+                  <span className="authFieldError" id="auth-email-error" role="alert">
+                    {fieldErrors.email}
+                  </span>
+                )}
+              </label>
+
+              <label className="authField">
+                <span className="authLabel">Password</span>
+                <span className="authPasswordWrap">
+                  <input
+                    className="authInput"
+                    type={showPassword ? "text" : "password"}
+                    name="password"
+                    autoComplete={mode === "signup" ? "new-password" : "current-password"}
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={mode === "signup" ? "At least 8 characters" : "Your password"}
+                    aria-invalid={Boolean(fieldErrors.password)}
+                    aria-describedby={fieldErrors.password ? "auth-password-error" : undefined}
+                  />
+                  <button
+                    type="button"
+                    className="authShow"
+                    onClick={() => setShowPassword((v) => !v)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? "HIDE" : "SHOW"}
+                  </button>
+                </span>
+                {fieldErrors.password && (
+                  <span className="authFieldError" id="auth-password-error" role="alert">
+                    {fieldErrors.password}
+                  </span>
+                )}
+              </label>
+
+              {mode === "login" && (
+                <div className="authForgotRow">
+                  <button type="button" className="authForgot" onClick={onForgot} disabled={busy !== null}>
+                    {busy === "reset" ? "Sending…" : "Forgot password?"}
+                  </button>
+                </div>
+              )}
+
+              {error && (
+                <p className="authError" role="alert">
+                  {error}
+                </p>
+              )}
+              {notice && (
+                <p className="authNotice" role="status">
+                  {notice}
+                </p>
+              )}
+
+              <button type="submit" className="authPrimary" disabled={busy !== null || !configured}>
+                {busy === "email" ? "Working…" : mode === "signup" ? "Create account" : "Sign in"}
+              </button>
+            </form>
+
+            <p className="authSwitch">
+              {mode === "signup" ? "Already have an account?" : "New to PDFlexi?"}{" "}
+              <button type="button" className="authSwitchBtn" onClick={() => switchMode(mode === "signup" ? "login" : "signup")}>
+                {mode === "signup" ? "Sign in" : "Create an account"}
+              </button>
+            </p>
+            <p className="authTerms">By continuing you agree to our Terms and Privacy Policy.</p>
+          </>
+        )}
+      </div>
+    </div>,
+    document.body,
+  );
+}

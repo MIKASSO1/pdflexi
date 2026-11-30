@@ -1,6 +1,8 @@
 import "./styles/mobile-homepage.css";
 import React, { useState, useRef, useEffect, Suspense, lazy } from "react";
 import Header, { UserMenu } from "./components/Header";
+import { useAuth } from "./features/auth/AuthProvider";
+import AuthModal from "./features/auth/AuthModal";
 import Sidebar from "./components/Sidebar";
 import { WhyPrivatePage, LegalPage, HowPage, PlansPage } from "./features/pages/StaticPages";
 import { HomePage } from "./features/home/HomePage";
@@ -66,7 +68,10 @@ export default function App() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [loopNum, setLoopNum] = useState(0);
   const [showAllPdfs, setShowAllPdfs] = useState(false);
-  const [isLoggedIn] = useState(false); // GUEST BY DEFAULT - Sign In + Get Started show. Auth system will set this to true after real login.
+  const { session, status: authStatus, profile, needsOnboarding, signOut } = useAuth();
+  const isLoggedIn = Boolean(session); // GUEST BY DEFAULT - Sign In + Get Started show. Set by the Supabase session.
+  const [authView, setAuthView] = useState<'login' | 'signup' | null>(null);
+  const pendingIntentRef = useRef<{ name?: string; msg?: string } | null>(null);
   // PREPARATION ONLY — Account organization preview. No real backend yet. When real auth/DB is built, this state becomes the real account type.
   const [accountType, setAccountType] = useState<'personal' | 'professional' | 'company'>('personal');
   const [showHelpPopup, setShowHelpPopup] = useState(false);
@@ -79,6 +84,54 @@ export default function App() {
   const [copiedEmail, setCopiedEmail] = useState<string | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const chatFileRef = useRef<HTMLInputElement>(null);
+
+  // AUTH GUARD: /workspace needs a session. Guests land on the homepage with the sheet open.
+  useEffect(() => {
+    if (view !== 'workspace') return;
+    if (authStatus === 'loading') return;
+    if (session) return;
+    router.navigate('homepage', { replace: true });
+    setAuthView('login');
+  }, [view, session, authStatus, router]);
+
+  // AUTH: once signed in, finish onboarding or continue to the workspace.
+  useEffect(() => {
+    if (authView === null) return;
+    if (authStatus !== 'ready' || !session) return;
+    if (needsOnboarding) return;
+    setAuthView(null);
+    const intent = pendingIntentRef.current;
+    pendingIntentRef.current = null;
+    if (intent?.name) {
+      setFileName(intent.name);
+      setPendingMsg(intent.msg);
+    }
+    router.navigate('workspace');
+  }, [authView, authStatus, session, needsOnboarding, router]);
+
+  // A deep link to #/workspace resolves before the session is restored; honour it after.
+  useEffect(() => {
+    if (!session) return;
+    if (window.location.hash !== '#/workspace') return;
+    router.navigate('workspace', { replace: true });
+  }, [session, router]);
+
+  // The sheet floats over the page, which stays visible under a light scrim —
+  // so the page is only removed from the a11y tree, never hidden visually.
+  useEffect(() => {
+    const root = document.getElementById('root');
+    if (!root) return;
+    if (authView === null) {
+      root.removeAttribute('aria-hidden');
+    } else {
+      root.setAttribute('aria-hidden', 'true');
+      root.inert = true;
+    }
+    return () => {
+      root.removeAttribute('aria-hidden');
+      root.inert = false;
+    };
+  }, [authView]);
 
   const isLight = theme === 'light';
   const {
@@ -102,6 +155,13 @@ export default function App() {
     import("./features/workspace/Workspace").catch(() => {});
   };
   const goWorkspace = (name: string, msg?: string) => {
+    if (!session) {
+      // /workspace is protected: remember what they wanted, sign in first.
+      pendingIntentRef.current = { name, msg };
+      setMobileMenuOpen(false);
+      setAuthView('login');
+      return;
+    }
     setFileName(name);
     setPendingMsg(msg);
     router.navigate('workspace'); setMobileMenuOpen(false);
@@ -160,7 +220,7 @@ export default function App() {
   const mobileSideMuted = isCanvasSun ? "#9CA3AF" : "#4B5563";
   const mobileSidebarContent = <Sidebar isSun={!isCanvasSun} sideText={mobileSideText} sideMuted={mobileSideMuted} sideFaint={isCanvasSun ? "#6B7280" : "#6B7280"} sideCard={isCanvasSun ? "#1C1C22" : "#F3F4F6"} sideCardBorder={mobileSideBorder} setMobileMenuOpen={setMobileMenuOpen} accountType={accountType} setAccountType={setAccountType} setChat={setChat} freeOpen={freeOpen} setFreeOpen={setFreeOpen} proOpen={proOpen} setProOpen={setProOpen} handleToolClick={handleToolClick} goWorkspace={goWorkspace} navTo={navTo} sidebarRecentOpen={sidebarRecentOpen} setSidebarRecentOpen={setSidebarRecentOpen} activeTool={activeTool} />;
 
-  const header = <Header isSun={isSun} isCanvasSun={isCanvasSun} setTheme={setTheme} headerBg={headerBg} headerBorder={headerBorder} sideBg={mobileSideBg} sideBorder={mobileSideBorder} sideText={mobileSideText} sideMuted={mobileSideMuted} isLoggedIn={isLoggedIn} view={view} handleUserClick={handleUserClick} navTo={navTo} setUserMenuOpen={setUserMenuOpen} setMobileMenuOpen={setMobileMenuOpen} circleOpen={circleOpen} setCircleOpen={setCircleOpen} rightActive={rightActive} setRightActive={setRightActive} rightHover={rightHover} setRightHover={setRightHover} setShowHelpPopup={setShowHelpPopup} setShowSettingsPopup={setShowSettingsPopup} />;
+  const header = <Header isSun={isSun} isCanvasSun={isCanvasSun} setTheme={setTheme} headerBg={headerBg} headerBorder={headerBorder} sideBg={mobileSideBg} sideBorder={mobileSideBorder} sideText={mobileSideText} sideMuted={mobileSideMuted} isLoggedIn={isLoggedIn} userName={profile?.full_name || profile?.workspace_name || session?.user.email?.split('@')[0] || undefined} onAuthRequest={setAuthView} view={view} handleUserClick={handleUserClick} navTo={navTo} setUserMenuOpen={setUserMenuOpen} setMobileMenuOpen={setMobileMenuOpen} circleOpen={circleOpen} setCircleOpen={setCircleOpen} rightActive={rightActive} setRightActive={setRightActive} rightHover={rightHover} setRightHover={setRightHover} setShowHelpPopup={setShowHelpPopup} setShowSettingsPopup={setShowSettingsPopup} />;
 
   const footer = (
     <div style={{ textAlign: "center", padding: "0 0 16px", fontSize: "11px", color: middleMuted }}>
@@ -200,24 +260,33 @@ export default function App() {
       navTo={navTo}
     />
   );
-  if (view === 'workspace') {
+  if (view === 'workspace' && session) {
     return (
       <Suspense fallback={<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", background: middleBg, color: middleMuted, fontSize: 14 }}>Opening the workspace…</div>}>
-        <Workspace ref={wsRef} activeTool={activeTool} fileName={fileName} setFileName={setFileName} setView={setView as (v: string) => void} initialFile={pendingFile} initialMsg={pendingMsg} onConsumed={() => setPendingMsg(undefined)} />
+        <Workspace ref={wsRef} activeTool={activeTool} fileName={fileName} setFileName={setFileName} setView={setView as (v: string) => void} initialFile={pendingFile} initialMsg={pendingMsg} onConsumed={() => setPendingMsg(undefined)} onLogout={() => { void signOut(); router.navigate('homepage'); }} />
       </Suspense>
     );
   }
 
   // Plans is a modal over the site: the page underneath stays mounted and visible
   // at the edges, so closing it returns to the page the user came from.
-  const baseView = view === 'plans' ? lastPageViewRef.current : view;
+  const baseView = view === 'plans' ? lastPageViewRef.current : view === 'workspace' ? 'homepage' : view;
   const pageProps = { view: baseView as typeof view, isSun: isCanvasSun, isLight, outerBg, middleBg, middleText, middleMuted, middleCard, middleCardBorder, sideBg, header, sidebarContent, rightBar, userMenu, leftSidebarStyle, mobileMenuOpen, setMobileMenuOpen, navTo, setRightActive, setShowHelpPopup };
   const plansModal = view === 'plans' ? <PlansPage {...pageProps} view="plans" onClosePlans={() => navTo(lastPageViewRef.current)} /> : null;
+  // AUTH: sign-in sheet over whatever page is open; the same sheet continues
+  // into onboarding stages while the account is incomplete.
+  const authModal = authView === null ? null : session ? (
+    authStatus === 'loading' ? null : needsOnboarding ? (
+      <AuthModal initialMode={authView} onClose={() => setAuthView(null)} />
+    ) : null
+  ) : (
+    <AuthModal initialMode={authView} onClose={() => setAuthView(null)} />
+  );
   // The site behind the plans modal is decorative while it is open: no clicks, hidden from screen readers.
   const behind = (node: React.ReactElement) => plansModal ? <div aria-hidden="true" style={{ pointerEvents: 'none' }}>{node}</div> : node;
-  if (baseView === 'why-private') return <>{behind(<WhyPrivatePage {...pageProps} />)}{plansModal}</>;
-  if (baseView === 'privacy' || baseView === 'terms') return <>{behind(<LegalPage {...pageProps} />)}{plansModal}</>;
-  if (baseView === 'how') return <>{behind(<HowPage {...pageProps} />)}{plansModal}</>;
+  if (baseView === 'why-private') return <>{behind(<WhyPrivatePage {...pageProps} />)}{plansModal}{authModal}</>;
+  if (baseView === 'privacy' || baseView === 'terms') return <>{behind(<LegalPage {...pageProps} />)}{plansModal}{authModal}</>;
+  if (baseView === 'how') return <>{behind(<HowPage {...pageProps} />)}{plansModal}{authModal}</>;
 
 
 
@@ -275,6 +344,7 @@ export default function App() {
     />
     )}
     {plansModal}
+    {authModal}
     </>
   );
 }

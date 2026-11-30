@@ -12,6 +12,8 @@ interface HeaderProps {
   sideText: string;
   sideMuted: string;
   isLoggedIn: boolean;
+  userName?: string;
+  onAuthRequest?: (mode: 'login' | 'signup') => void;
   view: string;
   handleUserClick: () => void;
   navTo: (v: 'homepage' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private') => void;
@@ -27,9 +29,10 @@ interface HeaderProps {
   setShowSettingsPopup: (v: boolean) => void;
 }
 
-export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerBorder, sideBg, sideBorder, sideText, sideMuted, isLoggedIn, view, handleUserClick, navTo, setUserMenuOpen, setMobileMenuOpen, circleOpen, setCircleOpen, rightActive, setRightActive, rightHover, setRightHover, setShowHelpPopup, setShowSettingsPopup }: HeaderProps) {
+export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerBorder, sideBg, sideBorder, sideText, sideMuted, isLoggedIn, userName, onAuthRequest, view, handleUserClick, navTo, setUserMenuOpen, setMobileMenuOpen, circleOpen, setCircleOpen, rightActive, setRightActive, rightHover, setRightHover, setShowHelpPopup, setShowSettingsPopup }: HeaderProps) {
   const headerText = isCanvasSun ? '#FFFFFF' : '#1D4ED8';
   const headerSubText = isCanvasSun ? 'rgba(255,255,255,0.75)' : '#475569';
+  const displayName = (userName ?? '').trim() || 'kamalhohoud2';
   const [bellOpen, setBellOpen] = useState(false);
   const [notifications, setNotifications] = useState<{ id: number; title: string; time: string; read: boolean }[]>([]);
   const unreadCount = notifications.filter((n) => !n.read).length;
@@ -81,9 +84,9 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
               )}
             </div>
             <div onClick={() => { setBellOpen(false); handleUserClick(); }} style={{ display: "flex", alignItems: "center", gap: "9px", cursor: "pointer", whiteSpace: "nowrap" }}>
-            <div style={{ width: "32px", height: "32px", borderRadius: "999px", background: "#2563EB", display: "grid", placeItems: "center", color: "white", fontWeight: 600, fontSize: "13px", flexShrink: 0 }}>K</div>
+            <div style={{ width: "32px", height: "32px", borderRadius: "999px", background: "#2563EB", display: "grid", placeItems: "center", color: "white", fontWeight: 600, fontSize: "13px", flexShrink: 0 }}>{displayName.charAt(0).toUpperCase()}</div>
             <div style={{ lineHeight: 1.25 }} className="hideOnSmall">
-              <div style={{ fontSize: "13px", fontWeight: 600, color: headerText }}>kamalhohoud2</div>
+              <div style={{ fontSize: "13px", fontWeight: 600, color: headerText }}>{displayName}</div>
               <div style={{ fontSize: "11px", fontWeight: 500, color: headerSubText }}>Free plan</div>
             </div>
             <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={headerText} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="hideOnSmall"><path d="m6 9 6 6 6-6" /></svg>
@@ -91,11 +94,11 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
           </>
         ) : (
           <>
-            <button className="accountIconBtn" aria-label="Sign In" title="Sign In" style={{ width: "38px", height: "38px", borderRadius: "999px", background: "transparent", border: "none", cursor: "pointer", placeItems: "center", color: isCanvasSun ? "#FFFFFF" : "#2563EB", padding: 0 }}>
-              <svg width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" /></svg>
+            <button onClick={() => onAuthRequest?.("login")} className="signInControl" aria-label="Sign In" title="Sign In" style={{ color: isCanvasSun ? "#FFFFFF" : "#2563EB" }}>
+              <svg className="signInIcon" width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" /></svg>
+              <span className="signInLabel" style={{ color: headerText }}>Sign In</span>
             </button>
-            <span className="hideOnSmall" style={{ fontSize: "13.5px", fontWeight: 500, color: headerText, cursor: "pointer", whiteSpace: "nowrap" }}>Sign In</span>
-            <button style={{ background: "#2563EB", color: "white", borderRadius: "999px", padding: "8px 16px", fontSize: "13.5px", fontWeight: 600, border: "none", cursor: "pointer", whiteSpace: "nowrap", letterSpacing: "-0.01em", boxShadow: "0 4px 12px rgba(37,99,235,0.35)" }}>Get Started</button>
+            <button onClick={() => onAuthRequest?.("signup")} style={{ background: "#2563EB", color: "white", borderRadius: "999px", padding: "8px 16px", fontSize: "13.5px", fontWeight: 600, border: "none", cursor: "pointer", whiteSpace: "nowrap", letterSpacing: "-0.01em", boxShadow: "0 4px 12px rgba(37,99,235,0.35)" }}>Get Started</button>
           </>
         )}
         {circleOpen && (<div onClick={() => setCircleOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 190, background: "transparent" }} />)}

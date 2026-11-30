@@ -1,0 +1,138 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+
+// The migrations are written for Supabase, so this suite rebuilds the tiny part
+// of the Supabase environment they depend on (schema auth, auth.users, auth.uid)
+// on a scratch Postgres database and then exercises the data path the client
+// uses: signup trigger -> onboarding upsert -> row level security.
+const ADMIN_URL = process.env.PG_ADMIN_URL || "postgresql://ubuntu:ubuntu@localhost:5432/postgres";
+const DB = `profiles_api_${process.pid}`;
+const DB_URL = ADMIN_URL.replace(/\/[^/]*$/, `/${DB}`);
+
+const migrations = ["supabase/migrations/0001_profiles.sql", "supabase/migrations/0002_interests.sql"].map((path) =>
+  readFileSync(new URL(`../${path}`, import.meta.url), "utf8"),
+);
+
+const SUPABASE_SHIM = `
+  create schema if not exists auth;
+  create table if not exists auth.users (
+    id uuid primary key default gen_random_uuid(),
+    email text,
+    raw_user_meta_data jsonb default '{}'::jsonb
+  );
+  create or replace function auth.uid() returns uuid language sql stable as $$
+    select nullif(current_setting('request.jwt.claim.sub', true), '')::uuid
+  $$;
+  do $$ begin
+    if not exists (select 1 from pg_roles where rolname = 'authenticated') then
+      create role authenticated;
+    end if;
+  end $$;
+  grant usage on schema public, auth to authenticated;
+  grant select, insert, update, delete on all tables in schema public to authenticated;
+`;
+
+function psql(sql, { url = DB_URL, stop = true } = {}) {
+  return execFileSync(
+    "psql",
+    [url, "-q", "-t", "-A", "-F", "|", "-v", `ON_ERROR_STOP=${stop ? 1 : 0}`, "-c", sql],
+    { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
+  ).trim();
+}
+
+let available = false;
+try {
+  psql("select 1", { url: ADMIN_URL });
+  available = true;
+} catch {
+  available = false;
+}
+
+const skip = available ? false : "no local Postgres (start it with `mlai-service start postgres`)";
+
+test.after(() => {
+  if (!available) return;
+  try {
+    psql(`drop database if exists ${DB} with (force)`, { url: ADMIN_URL });
+  } catch {
+    // a leftover scratch database is harmless
+  }
+});
+
+test("profiles migrations create the table, trigger and policies", { skip }, () => {
+  psql(`drop database if exists ${DB}`, { url: ADMIN_URL });
+  psql(`create database ${DB}`, { url: ADMIN_URL });
+  psql(SUPABASE_SHIM);
+
+  // Each migration must be re-runnable: the dashboard may run them twice.
+  for (const sql of [...migrations, ...migrations]) psql(sql);
+
+  // Supabase grants these on new public tables; do it after the table exists.
+  psql("grant select, insert, update, delete on all tables in schema public to authenticated");
+
+  const policyCount = psql(
+    "select count(*) from pg_policies where schemaname = 'public' and tablename = 'profiles'",
+  );
+  assert.ok(Number(policyCount) >= 3, `profiles has select/insert/update policies (got ${policyCount})`);
+  assert.equal(psql("select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'touch_updated_at'"), "1");
+  assert.equal(psql("select count(*) from pg_trigger where tgname = 'on_auth_user_created'"), "1");
+});
+
+test("a new auth user gets a profile row from the signup trigger", { skip }, () => {
+  psql(`insert into auth.users (id, email, raw_user_meta_data)
+        values ('11111111-1111-1111-1111-111111111111', 'sara@example.com', '{"full_name":"Sara Lee"}'::jsonb)`);
+  const row = psql("select full_name, email, onboarding_completed from public.profiles");
+  assert.equal(row, "Sara Lee|sara@example.com|f");
+});
+
+test("onboarding upsert writes every column and touches updated_at", { skip }, () => {
+  const written = psql(`
+    begin;
+    set local role authenticated;
+    set local request.jwt.claim.sub = '11111111-1111-1111-1111-111111111111';
+    insert into public.profiles
+      (id, email, account_type, workspace_name, full_name, personal_purpose,
+       enterprise_industry, interests, interest_other, onboarding_completed, updated_at)
+    values
+      ('11111111-1111-1111-1111-111111111111', 'sara@example.com', 'personal',
+       'Sara workspace', 'Sara Lee', 'personal', null,
+       array['contracts','research'], null, true, now())
+    on conflict (id) do update set
+      account_type = excluded.account_type,
+      workspace_name = excluded.workspace_name,
+      personal_purpose = excluded.personal_purpose,
+      interests = excluded.interests,
+      interest_other = excluded.interest_other,
+      onboarding_completed = excluded.onboarding_completed,
+      updated_at = excluded.updated_at;
+    select account_type, workspace_name, array_to_string(interests, ','), onboarding_completed,
+           updated_at > created_at
+      from public.profiles;
+    commit;`);
+  assert.equal(written.split("\n").pop(), "personal|Sara workspace|contracts,research|t|t");
+});
+
+test("row level security hides a profile from another user", { skip }, () => {
+  const visible = psql(`
+    begin;
+    set local role authenticated;
+    set local request.jwt.claim.sub = '22222222-2222-2222-2222-222222222222';
+    select count(*) from public.profiles;
+    commit;`);
+  assert.equal(visible.split("\n").pop(), "0");
+});
+
+test("account_type only accepts the two values the UI maps to", { skip }, () => {
+  psql("insert into auth.users (id, email) values ('33333333-3333-3333-3333-333333333333', 'work@example.com')");
+  assert.throws(
+    () => psql("update public.profiles set account_type = 'team' where id = '33333333-3333-3333-3333-333333333333'"),
+    /profiles_account_type_check/,
+  );
+  psql("update public.profiles set account_type = 'enterprise' where id = '33333333-3333-3333-3333-333333333333'");
+  assert.equal(
+    psql("select account_type from public.profiles where id = '33333333-3333-3333-3333-333333333333'"),
+    "enterprise",
+  );
+});
