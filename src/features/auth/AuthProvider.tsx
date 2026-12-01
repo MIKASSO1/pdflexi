@@ -23,6 +23,12 @@ export type Profile = {
   credits_reset_at: string | null;
   company_name: string | null;
   billing_email: string | null;
+  /** Account area v2 (migration 0005): profile preferences and notification channels. */
+  locale: string | null;
+  timezone: string | null;
+  notify_email: boolean | null;
+  notify_inapp: boolean | null;
+  created_at: string | null;
 };
 
 export type OnboardingPayload = {

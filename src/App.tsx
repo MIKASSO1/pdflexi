@@ -5,7 +5,7 @@ import { hasAuthCallback, useAuth } from "./features/auth/AuthProvider";
 import AuthModal from "./features/auth/AuthModal";
 import Sidebar from "./components/Sidebar";
 import { WhyPrivatePage, LegalPage, HowPage, PlansPage } from "./features/pages/StaticPages";
-import { ProfilePage, AccountSettingsPage, BillingPage, NotificationsPage, RecentFilesPage, CompanySettingsPage } from "./features/account/AccountPages";
+import { ProfilePage, AccountSettingsPage, BillingPage, NotificationsPage, RecentFilesPage, CompanySettingsPage, DownloadAppPage } from "./features/account/AccountPages";
 import type { ViewName } from "./app/router";
 import { loadNotifications, loadUserFiles, planOf } from "./lib/accountData";
 import { supabase } from "./lib/supabaseClient";
@@ -66,6 +66,7 @@ export default function App() {
   const [freeOpen, setFreeOpen] = useState(false);
   const [proOpen, setProOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false); // مغلوق عند فتح الموقع - يفتحه المستخدم بيده
+  const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [circleOpen, setCircleOpen] = useState(false);
   const [sidebarRecentOpen, setSidebarRecentOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -321,7 +322,8 @@ export default function App() {
       onNotifications={() => navTo('notifications')}
       onPrivacy={() => navTo('privacy')}
       onCompanySettings={() => navTo('company-settings')}
-      onLogout={async () => { setProfileEdit(false); setAuthView(null); await signOut(); router.navigate('homepage'); }}
+      onDownloadApp={() => navTo('download-app')}
+      onLogout={() => setLogoutConfirmOpen(true)}
     />
   );
 
@@ -420,6 +422,7 @@ export default function App() {
       case 'notifications': return <NotificationsPage {...params} />;
       case 'recent-files': return <RecentFilesPage {...params} />;
       case 'company-settings': return <CompanySettingsPage {...params} />;
+      case 'download-app': return <DownloadAppPage {...params} />;
       default: return null;
     }
   })();
@@ -486,6 +489,18 @@ export default function App() {
     )}
     {plansModal}
     {authModal}
+    {logoutConfirmOpen && (
+      <div onClick={() => setLogoutConfirmOpen(false)} role="presentation" style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 400, display: "grid", placeItems: "center", padding: "20px" }}>
+        <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" aria-label="Confirm log out" style={{ background: isSun ? "#FFFFFF" : "#1A1A24", border: `1px solid ${sideCardBorder}`, borderRadius: "14px", padding: "22px", width: "100%", maxWidth: "360px", display: "grid", gap: "12px", color: sideText, fontFamily: "inherit" }}>
+          <p style={{ margin: 0, fontSize: "15px", fontWeight: 700 }}>Are you sure you want to log out?</p>
+          <p style={{ margin: 0, fontSize: "12.5px", color: sideMuted }}>You will need to sign in again to reach your files and credits.</p>
+          <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+            <button type="button" onClick={() => setLogoutConfirmOpen(false)} style={{ background: "transparent", border: `1px solid ${sideCardBorder}`, borderRadius: "9px", color: sideText, cursor: "pointer", fontFamily: "inherit", fontSize: "13px", fontWeight: 600, padding: "10px 16px" }}>Cancel</button>
+            <button type="button" onClick={async () => { setLogoutConfirmOpen(false); setProfileEdit(false); setAuthView(null); await signOut(); router.navigate('homepage'); }} style={{ background: "#7F1D1D", border: "none", borderRadius: "9px", color: "#FFFFFF", cursor: "pointer", fontFamily: "inherit", fontSize: "13px", fontWeight: 600, padding: "10px 16px" }}>Log out</button>
+          </div>
+        </div>
+      </div>
+    )}
     </>
   );
 }

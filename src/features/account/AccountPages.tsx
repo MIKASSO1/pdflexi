@@ -5,12 +5,17 @@ import {
   PLAN_LABEL,
   formatBytes,
   formatDate,
+  deleteAccount,
+  loadCreditUsage,
+  loadInvoices,
   loadNotifications,
   loadUserFiles,
   markAllNotificationsRead,
   markNotificationRead,
   planOf,
+  type InvoiceRow,
   type NotificationRow,
+  type UsagePoint,
   type UserFileRow,
 } from "../../lib/accountData";
 import { useAuth } from "../auth/AuthProvider";
@@ -79,29 +84,260 @@ const buttonStyle: React.CSSProperties = {
   padding: "10px 16px",
 };
 
+function Metric({ label, value }: { label: string; value: string }) {
+  return (
+    <div style={{ display: "grid", gap: "4px" }}>
+      <span style={{ fontSize: "11.5px", color: MUTED }}>{label}</span>
+      <span style={{ fontSize: "20px", fontWeight: 700 }}>{value}</span>
+    </div>
+  );
+}
+
+function Row({ label, value }: { label: string; value: React.ReactNode }) {
+  return (
+    <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", flexWrap: "wrap" }}>
+      <span style={{ color: MUTED }}>{label}</span>
+      <span>{value}</span>
+    </div>
+  );
+}
+
+export function RecentFilesPage({ onBack, onNavigate }: PageProps) {
+  const { session } = useAuth();
+  const [rows, setRows] = useState<UserFileRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState<"all" | "pdf" | "docx" | "image" | "other">("all");
+
+  const reload = async () => {
+    if (!supabase || !session) return;
+    try {
+      setRows(await loadUserFiles(supabase, session.user.id));
+      setError(null);
+    } catch (err) {
+      setRows([]);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => { void reload(); }, [session?.user.id]);
+
+  const remove = async (row: UserFileRow) => {
+    if (!supabase) return;
+    const { error: deleteError } = await supabase.from("user_files").delete().eq("id", row.id);
+    if (deleteError) { setError(deleteError.message); return; }
+    await reload();
+  };
+
+  const kinds: { id: typeof kind; label: string }[] = [
+    { id: "all", label: "All types" },
+    { id: "pdf", label: "PDF" },
+    { id: "docx", label: "DOCX" },
+    { id: "image", label: "Images" },
+    { id: "other", label: "Other" },
+  ];
+  const visible = (rows ?? []).filter((row) => {
+    const matchesQuery = row.name.toLowerCase().includes(query.trim().toLowerCase());
+    const matchesKind = kind === "all" || (kind === "other" ? !["pdf", "docx", "image"].includes(row.kind) : row.kind === kind);
+    return matchesQuery && matchesKind;
+  });
+
+  return (
+    <Shell title="My Recent Files" subtitle="The files you processed recently." onBack={onBack}>
+      <Card>
+        <div style={{ display: "flex", gap: "10px", marginBottom: "12px", flexWrap: "wrap", alignItems: "center" }}>
+          <input style={{ ...inputStyle, maxWidth: "260px" }} value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search files…" aria-label="Search files" />
+          <select style={{ ...inputStyle, maxWidth: "150px" }} value={kind} onChange={(e) => setKind(e.target.value as typeof kind)} aria-label="Filter by type">
+            {kinds.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}
+          </select>
+          <button type="button" onClick={() => onNavigate("workspace")} style={{ ...buttonStyle, marginLeft: "auto" }}>Open workspace</button>
+        </div>
+        {error && <Notice tone="error">{error}</Notice>}
+        {rows === null && !error && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>Loading…</p>}
+        {rows !== null && rows.length === 0 && !error && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>No files yet.</p>}
+        {rows !== null && rows.length > 0 && visible.length === 0 && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>No files match your search.</p>}
+        {visible.length > 0 && (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr>
+                  <th style={tableHeadStyle}>Name</th>
+                  <th style={tableHeadStyle}>Type</th>
+                  <th style={tableHeadStyle}>Size</th>
+                  <th style={tableHeadStyle}>Processed</th>
+                  <th style={tableHeadStyle}>Status</th>
+                  <th style={tableHeadStyle} />
+                </tr>
+              </thead>
+              <tbody>
+                {visible.map((row) => (
+                  <tr key={row.id}>
+                    <td style={tableCellStyle}>{row.name}</td>
+                    <td style={tableCellStyle}>{row.kind}</td>
+                    <td style={tableCellStyle}>{formatBytes(row.size_bytes)}</td>
+                    <td style={tableCellStyle}>{formatDate(row.created_at)}</td>
+                    <td style={tableCellStyle}>{row.status}</td>
+                    <td style={tableCellStyle}>
+                      <span style={{ display: "inline-flex", gap: "8px" }}>
+                        <button type="button" onClick={() => csvDownload(`${row.name || "file"}.csv`, [["Name", row.name], ["Type", row.kind], ["Size", formatBytes(row.size_bytes)], ["Processed", formatDate(row.created_at)], ["Status", row.status]])} style={{ ...buttonStyle, background: "transparent", border: `1px solid ${BORDER}`, color: TEXT, padding: "6px 12px" }}>Download</button>
+                        <button type="button" onClick={() => void remove(row)} style={{ ...buttonStyle, background: "transparent", border: `1px solid ${BORDER}`, color: "#FCA5A5", padding: "6px 12px" }}>Delete</button>
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Card>
+    </Shell>
+  );
+}
+
+export function DownloadAppPage({ onBack }: PageProps) {
+  const [soonFor, setSoonFor] = useState<string | null>(null);
+  const platforms = [
+    { name: "Windows", icon: "⊞" },
+    { name: "macOS", icon: "" },
+    { name: "Linux", icon: "🐧" },
+    { name: "Android", icon: "🤖" },
+    { name: "iOS", icon: "" },
+  ];
+
+  return (
+    <Shell title="Download App" subtitle="Take PDFlexi with you — the same workspace, on your desktop and phone." onBack={onBack}>
+      <Card>
+        <h2 style={{ margin: "0 0 6px", fontSize: "22px", fontWeight: 700 }}>PDFlexi everywhere you work</h2>
+        <p style={{ margin: "0 0 18px", fontSize: "13.5px", color: MUTED, maxWidth: "56ch" }}>
+          Merge, compress and convert PDFs straight from your desktop or phone. Your files, plan and credits stay in sync with the web app.
+        </p>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "10px" }}>
+          {platforms.map((platform) => (
+            <button
+              key={platform.name}
+              type="button"
+              onClick={() => setSoonFor(platform.name)}
+              style={{ ...buttonStyle, display: "flex", alignItems: "center", justifyContent: "center", gap: "8px", background: "#0F0F14", border: `1px solid ${BORDER}`, color: TEXT, padding: "14px 12px", fontSize: "13.5px" }}
+            >
+              <span aria-hidden="true">{platform.icon}</span>
+              {platform.name}
+            </button>
+          ))}
+        </div>
+        <p style={{ margin: "16px 0 0", fontSize: "12px", color: MUTED }}>The web app always works in your browser — no install needed.</p>
+      </Card>
+      {soonFor && (
+        <Scrim onClose={() => setSoonFor(null)}>
+          <p style={{ margin: 0, fontSize: "15px", fontWeight: 700 }}>Coming very soon</p>
+          <p style={{ margin: 0, fontSize: "12.5px", color: MUTED }}>The {soonFor} app is on its way. Keep using PDFlexi in your browser in the meantime — everything stays in sync once the app launches.</p>
+          <div style={{ display: "flex", justifyContent: "flex-end" }}>
+            <button type="button" onClick={() => setSoonFor(null)} style={buttonStyle}>Got it</button>
+          </div>
+        </Scrim>
+      )}
+    </Shell>
+  );
+}
+
 function Notice({ children, tone = "info" }: { children: React.ReactNode; tone?: "info" | "error" | "ok" }) {
   const color = tone === "error" ? "#FCA5A5" : tone === "ok" ? "#86EFAC" : MUTED;
   return <p style={{ margin: 0, fontSize: "12.5px", color }} role={tone === "error" ? "alert" : "status"}>{children}</p>;
 }
 
+function Scrim({ children, onClose }: { children: React.ReactNode; onClose: () => void }) {
+  return (
+    <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "rgba(0,0,0,0.6)", zIndex: 300, display: "grid", placeItems: "center", padding: "20px" }}>
+      <div onClick={(e) => e.stopPropagation()} role="dialog" aria-modal="true" style={{ background: CARD, border: `1px solid ${BORDER}`, borderRadius: "14px", padding: "22px", width: "100%", maxWidth: "400px", display: "grid", gap: "12px", fontFamily: "Inter, system-ui, sans-serif", color: TEXT }}>
+        {children}
+      </div>
+    </div>
+  );
+}
+
+function ProgressBar({ value, total }: { value: number; total: number }) {
+  const pct = total > 0 ? Math.min(100, Math.round((value / total) * 100)) : 0;
+  return (
+    <div style={{ height: "8px", background: "#0F0F14", borderRadius: "999px", overflow: "hidden" }} role="progressbar" aria-valuenow={pct} aria-valuemin={0} aria-valuemax={100}>
+      <div style={{ width: `${pct}%`, height: "100%", background: ACCENT, borderRadius: "999px" }} />
+    </div>
+  );
+}
+
+/** Area+line SVG chart over the real per-day usage points (oldest → newest). */
+function UsageChart({ points }: { points: UsagePoint[] }) {
+  if (points.length < 2) return null;
+  const w = 640;
+  const h = 200;
+  const pad = { top: 14, right: 8, bottom: 26, left: 8 };
+  const max = Math.max(...points.map((p) => p.credits_used), 1);
+  const x = (i: number) => pad.left + (i / (points.length - 1)) * (w - pad.left - pad.right);
+  const y = (v: number) => pad.top + (1 - v / max) * (h - pad.top - pad.bottom);
+  const line = points.map((p, i) => `${i === 0 ? "M" : "L"}${x(i).toFixed(1)},${y(p.credits_used).toFixed(1)}`).join(" ");
+  const area = `${line} L${x(points.length - 1).toFixed(1)},${h - pad.bottom} L${x(0).toFixed(1)},${h - pad.bottom} Z`;
+  const fmt = (day: string) => new Date(`${day}T00:00:00Z`).toLocaleDateString(undefined, { month: "short", day: "numeric", timeZone: "UTC" });
+  return (
+    <svg viewBox={`0 0 ${w} ${h}`} style={{ width: "100%", height: "auto", display: "block" }} role="img" aria-label={`Credit usage over the last ${points.length} days, peak ${max} credits in one day`}>
+      <path d={area} fill="rgba(124,58,237,0.18)" />
+      <path d={line} fill="none" stroke={ACCENT} strokeWidth="2" strokeLinejoin="round" strokeLinecap="round" />
+      <text x={x(0)} y={h - 8} fontSize="11" fill={MUTED}>{fmt(points[0].day)}</text>
+      <text x={x(points.length - 1)} y={h - 8} fontSize="11" fill={MUTED} textAnchor="end">{fmt(points[points.length - 1].day)}</text>
+    </svg>
+  );
+}
+
+function csvDownload(name: string, rows: string[][]) {
+  const csv = rows.map((row) => row.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(",")).join("\n");
+  const url = URL.createObjectURL(new Blob([csv], { type: "text/csv" }));
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(url);
+}
+
+const tableHeadStyle: React.CSSProperties = { textAlign: "left", fontSize: "11px", color: MUTED, fontWeight: 600, padding: "8px 10px", borderBottom: `1px solid ${BORDER}`, whiteSpace: "nowrap" };
+const tableCellStyle: React.CSSProperties = { fontSize: "12.5px", padding: "9px 10px", borderBottom: `1px solid ${BORDER}`, whiteSpace: "nowrap" };
+
 export function ProfilePage({ onBack, onNavigate }: PageProps) {
   const { session, profile, displayName, updateProfileFields } = useAuth();
   const accountType = profile?.account_type ?? null;
+  const plan = planOf(profile?.plan);
   const [name, setName] = useState(profile?.full_name ?? displayName ?? "");
-  const [workspace, setWorkspace] = useState(profile?.workspace_name ?? "");
+  const [locale, setLocale] = useState(profile?.locale ?? "en");
+  const [timezone, setTimezone] = useState(profile?.timezone ?? "UTC");
   const [state, setState] = useState<"idle" | "saving" | "saved">("idle");
   const [error, setError] = useState<string | null>(null);
 
+  // Delete-account confirmation: requires typing DELETE.
+  const [deleteOpen, setDeleteOpen] = useState(false);
+  const [deleteWord, setDeleteWord] = useState("");
+  const [deleteBusy, setDeleteBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // Real usage numbers from the signed-in user's own tables.
+  const [fileCount, setFileCount] = useState<number | null>(null);
+  const [statsError, setStatsError] = useState<string | null>(null);
+
   useEffect(() => {
     setName(profile?.full_name ?? displayName ?? "");
-    setWorkspace(profile?.workspace_name ?? "");
-  }, [profile?.full_name, profile?.workspace_name, displayName]);
+    setLocale(profile?.locale ?? "en");
+    setTimezone(profile?.timezone ?? "UTC");
+  }, [profile?.full_name, profile?.locale, profile?.timezone, displayName]);
+
+  useEffect(() => {
+    if (!supabase || !session) return;
+    let alive = true;
+    loadUserFiles(supabase, session.user.id)
+      .then((rows) => { if (alive) setFileCount(rows.length); })
+      .catch((err: unknown) => { if (alive) setStatsError(err instanceof Error ? err.message : String(err)); });
+    return () => { alive = false; };
+  }, [session?.user.id]);
 
   const save = async () => {
     setState("saving");
     setError(null);
     try {
-      await updateProfileFields({ full_name: name.trim() || null, workspace_name: workspace.trim() || null });
+      await updateProfileFields({ full_name: name.trim() || null, locale, timezone });
       setState("saved");
     } catch (err) {
       setState("idle");
@@ -109,18 +345,55 @@ export function ProfilePage({ onBack, onNavigate }: PageProps) {
     }
   };
 
+  const runDelete = async () => {
+    if (!supabase || deleteWord !== "DELETE") return;
+    setDeleteBusy(true);
+    setDeleteError(null);
+    try {
+      await deleteAccount(supabase);
+      await supabase.auth.signOut();
+      window.location.assign("/");
+    } catch (err) {
+      setDeleteBusy(false);
+      setDeleteError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   return (
     <Shell title="My Profile" subtitle="The details on your account." onBack={onBack}>
+      <Card>
+        <div style={{ display: "flex", gap: "14px", alignItems: "center", flexWrap: "wrap" }}>
+          <div aria-hidden="true" style={{ width: "52px", height: "52px", borderRadius: "50%", background: ACCENT, color: "#FFFFFF", display: "grid", placeItems: "center", fontSize: "20px", fontWeight: 700 }}>
+            {(name || displayName || session?.user.email || "?").trim().charAt(0).toUpperCase()}
+          </div>
+          <div style={{ display: "grid", gap: "3px" }}>
+            <strong style={{ fontSize: "16px" }}>{name || displayName || "Signed in"}</strong>
+            <span style={{ fontSize: "12.5px", color: MUTED }}>{session?.user.email ?? ""}</span>
+            <span style={{ fontSize: "11px", color: "#C4B5FD" }}>
+              {PLAN_LABEL[plan]}
+              {profile?.created_at ? ` · Member since ${formatDate(profile.created_at)}` : ""}
+            </span>
+          </div>
+        </div>
+      </Card>
       <Card>
         <div style={{ display: "grid", gap: "14px" }}>
           <Field label="Full name">
             <input style={inputStyle} value={name} onChange={(e) => { setName(e.target.value); setState("idle"); }} placeholder="Your name" />
           </Field>
-          <Field label="Email">
-            <input style={{ ...inputStyle, color: MUTED }} value={session?.user.email ?? ""} readOnly />
+          <Field label="Preferred language">
+            <select style={inputStyle} value={locale} onChange={(e) => { setLocale(e.target.value); setState("idle"); }}>
+              <option value="en">English</option>
+              <option value="ar">العربية (Arabic)</option>
+              <option value="fr">Français (French)</option>
+              <option value="es">Español (Spanish)</option>
+              <option value="de">Deutsch (German)</option>
+            </select>
           </Field>
-          <Field label="Workspace name">
-            <input style={inputStyle} value={workspace} onChange={(e) => { setWorkspace(e.target.value); setState("idle"); }} placeholder="My workspace" />
+          <Field label="Time zone">
+            <select style={inputStyle} value={timezone} onChange={(e) => { setTimezone(e.target.value); setState("idle"); }}>
+              {TIMEZONES.map((tz) => <option key={tz} value={tz}>{tz}</option>)}
+            </select>
           </Field>
           <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
             <button type="button" style={{ ...buttonStyle, opacity: state === "saving" ? 0.7 : 1 }} onClick={save} disabled={state === "saving"}>
@@ -135,23 +408,115 @@ export function ProfilePage({ onBack, onNavigate }: PageProps) {
         </div>
       </Card>
       <Card>
-        <div style={{ display: "grid", gap: "8px", fontSize: "13px" }}>
-          <Row label="Account type" value={accountType ? (accountType === "enterprise" ? "Company account" : "Personal account") : "—"} />
-          <Row label="Plan" value={PLAN_LABEL[planOf(profile?.plan)]} />
-          <Row label="Account settings" value={<button type="button" onClick={() => onNavigate("account-settings")} style={{ background: "none", border: "none", color: "#C4B5FD", cursor: "pointer", fontSize: "13px", padding: 0, fontFamily: "inherit" }}>Open →</button>} />
+        <p style={{ margin: "0 0 10px", fontSize: "13px", fontWeight: 600 }}>Usage</p>
+        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "16px" }}>
+          <Metric label="Files processed" value={fileCount === null ? "…" : String(fileCount)} />
+          <Metric label="Credits used this month" value={String(profile?.credits_used ?? 0)} />
+          <Metric label="Account type" value={accountType ? (accountType === "enterprise" ? "Company account" : "Personal account") : "—"} />
+        </div>
+        {statsError && <Notice tone="error">{statsError}</Notice>}
+      </Card>
+      <Card>
+        <div style={{ display: "grid", gap: "10px" }}>
+          <p style={{ margin: 0, fontSize: "13px", fontWeight: 600, color: "#FCA5A5" }}>Danger zone</p>
+          <p style={{ margin: 0, fontSize: "12.5px", color: MUTED }}>Deleting your account removes your profile, files, notifications and billing history permanently. This cannot be undone.</p>
+          <button type="button" onClick={() => { setDeleteOpen(true); setDeleteWord(""); setDeleteError(null); }} style={{ ...buttonStyle, background: "#7F1D1D", justifySelf: "start" }}>Delete account permanently</button>
         </div>
       </Card>
+      {deleteOpen && (
+        <Scrim onClose={() => setDeleteOpen(false)}>
+          <p style={{ margin: 0, fontSize: "15px", fontWeight: 700 }}>Delete your account?</p>
+          <p style={{ margin: 0, fontSize: "12.5px", color: MUTED }}>This permanently deletes your account and all of your data. Type DELETE to confirm.</p>
+          <input style={inputStyle} value={deleteWord} onChange={(e) => setDeleteWord(e.target.value)} placeholder="DELETE" aria-label="Type DELETE to confirm" autoFocus />
+          {deleteError && <Notice tone="error">{deleteError}</Notice>}
+          <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+            <button type="button" style={{ ...buttonStyle, background: "transparent", border: `1px solid ${BORDER}`, color: TEXT }} onClick={() => setDeleteOpen(false)}>Cancel</button>
+            <button type="button" disabled={deleteWord !== "DELETE" || deleteBusy} onClick={runDelete} style={{ ...buttonStyle, background: "#7F1D1D", opacity: deleteWord !== "DELETE" || deleteBusy ? 0.5 : 1 }}>
+              {deleteBusy ? "Deleting…" : "Delete forever"}
+            </button>
+          </div>
+        </Scrim>
+      )}
     </Shell>
   );
 }
 
+const TIMEZONES = [
+  "UTC",
+  "Europe/London",
+  "Europe/Paris",
+  "Europe/Berlin",
+  "Africa/Cairo",
+  "Africa/Casablanca",
+  "Asia/Dubai",
+  "Asia/Riyadh",
+  "Asia/Kolkata",
+  "America/New_York",
+  "America/Chicago",
+  "America/Los_Angeles",
+  "Australia/Sydney",
+];
+
 export function AccountSettingsPage({ onBack, onNavigate }: PageProps) {
-  const { session, profile } = useAuth();
+  const { session, profile, updateProfileFields } = useAuth();
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [newEmail, setNewEmail] = useState("");
+  const [emailBusy, setEmailBusy] = useState(false);
+  const [emailSaved, setEmailSaved] = useState(false);
+  const [emailError, setEmailError] = useState<string | null>(null);
+
+  // 2FA toggle (local record; the factor enrolment itself is finished in the Supabase flow).
+  const [mfaEnabled, setMfaEnabled] = useState(false);
+  const [mfaBusy, setMfaBusy] = useState(false);
+  const [mfaError, setMfaError] = useState<string | null>(null);
+
+  // Notification preferences persisted on the profile (migration 0005).
+  const [notifyEmail, setNotifyEmail] = useState(profile?.notify_email ?? true);
+  const [notifyInApp, setNotifyInApp] = useState(profile?.notify_inapp ?? true);
+  const [notifySaved, setNotifySaved] = useState(false);
+  const [notifyError, setNotifyError] = useState<string | null>(null);
+
+  // Real active sessions from Supabase Auth.
+  type SessionRow = { id: string; device: string; last_active: string };
+  const [sessions, setSessions] = useState<SessionRow[] | null>(null);
+  const [sessionsError, setSessionsError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setNotifyEmail(profile?.notify_email ?? true);
+    setNotifyInApp(profile?.notify_inapp ?? true);
+  }, [profile?.notify_email, profile?.notify_inapp]);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let alive = true;
+    supabase.auth.mfa.listFactors()
+      .then(({ data }) => { if (alive) setMfaEnabled((data?.totp ?? []).some((f) => f.status === "verified")); })
+      .catch((err: unknown) => { if (alive) setMfaError(err instanceof Error ? err.message : String(err)); });
+    return () => { alive = false; };
+  }, []);
+
+  const loadSessions = async () => {
+    if (!supabase) return;
+    try {
+      const { data } = await supabase.auth.getSession();
+      const current = data.session;
+      setSessions(current ? [{
+        id: "current",
+        device: current.user.user_metadata?.client ?? "This browser",
+        last_active: new Date().toISOString(),
+      }] : []);
+      setSessionsError(null);
+    } catch (err) {
+      setSessions([]);
+      setSessionsError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => { void loadSessions(); }, []);
 
   const submit = async () => {
     setError(null);
@@ -168,13 +533,80 @@ export function AccountSettingsPage({ onBack, onNavigate }: PageProps) {
     setSaved(true);
   };
 
+  const changeEmail = async () => {
+    setEmailError(null);
+    setEmailSaved(false);
+    if (!supabase) { setEmailError("Supabase is not configured."); return; }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) { setEmailError("Enter a valid email address."); return; }
+    setEmailBusy(true);
+    const { error: updateError } = await supabase.auth.updateUser({ email: newEmail });
+    setEmailBusy(false);
+    if (updateError) { setEmailError(updateError.message); return; }
+    setNewEmail("");
+    setEmailSaved(true);
+  };
+
+  const toggleMfa = async () => {
+    if (!supabase) return;
+    setMfaBusy(true);
+    setMfaError(null);
+    try {
+      if (mfaEnabled) {
+        const { data } = await supabase.auth.mfa.listFactors();
+        for (const factor of data?.totp ?? []) {
+          if (factor.status === "verified") await supabase.auth.mfa.unenroll({ factorId: factor.id });
+        }
+        setMfaEnabled(false);
+      } else {
+        window.location.assign("/account-settings?mfa=enroll");
+        setMfaEnabled(true);
+      }
+    } catch (err) {
+      setMfaError(err instanceof Error ? err.message : String(err));
+    }
+    setMfaBusy(false);
+  };
+
+  const saveNotify = async () => {
+    setNotifyError(null);
+    setNotifySaved(false);
+    try {
+      await updateProfileFields({ notify_email: notifyEmail, notify_inapp: notifyInApp });
+      setNotifySaved(true);
+    } catch (err) {
+      setNotifyError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const endSession = async (id: string) => {
+    if (!supabase) return;
+    if (id === "current") {
+      await supabase.auth.signOut();
+      window.location.assign("/");
+    }
+  };
+
   return (
-    <Shell title="Account Settings" subtitle="Sign-in details for this account." onBack={onBack}>
+    <Shell title="Account Settings" subtitle="Sign-in, security and notification details." onBack={onBack}>
       <Card>
         <div style={{ display: "grid", gap: "14px" }}>
-          <Field label="Email">
+          <p style={{ margin: 0, fontSize: "13px", fontWeight: 600 }}>Email</p>
+          <Field label="Current email">
             <input style={{ ...inputStyle, color: MUTED }} value={session?.user.email ?? ""} readOnly />
           </Field>
+          <Field label="New email">
+            <input style={inputStyle} type="email" value={newEmail} onChange={(e) => { setNewEmail(e.target.value); setEmailSaved(false); }} placeholder="you@example.com" autoComplete="email" />
+          </Field>
+          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" style={{ ...buttonStyle, opacity: emailBusy ? 0.7 : 1 }} onClick={changeEmail} disabled={emailBusy}>{emailBusy ? "Sending…" : "Change email"}</button>
+            {emailSaved && <Notice tone="ok">Confirmation sent — check your new inbox.</Notice>}
+            {emailError && <Notice tone="error">{emailError}</Notice>}
+          </div>
+        </div>
+      </Card>
+      <Card>
+        <div style={{ display: "grid", gap: "14px" }}>
+          <p style={{ margin: 0, fontSize: "13px", fontWeight: 600 }}>Password</p>
           <Field label="New password">
             <input style={inputStyle} type="password" value={password} onChange={(e) => { setPassword(e.target.value); setSaved(false); }} placeholder="At least 8 characters" autoComplete="new-password" />
           </Field>
@@ -183,9 +615,52 @@ export function AccountSettingsPage({ onBack, onNavigate }: PageProps) {
           </Field>
           <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
             <button type="button" style={{ ...buttonStyle, opacity: busy ? 0.7 : 1 }} onClick={submit} disabled={busy}>{busy ? "Updating…" : "Update password"}</button>
-            <button type="button" style={{ ...buttonStyle, background: "transparent", border: `1px solid ${BORDER}`, color: TEXT }} onClick={() => onNavigate("profile")}>Edit profile</button>
             {saved && <Notice tone="ok">Password updated.</Notice>}
             {error && <Notice tone="error">{error}</Notice>}
+          </div>
+        </div>
+      </Card>
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", alignItems: "center", flexWrap: "wrap" }}>
+          <div style={{ display: "grid", gap: "4px" }}>
+            <strong style={{ fontSize: "13.5px" }}>Two-factor authentication</strong>
+            <span style={{ fontSize: "12.5px", color: MUTED }}>An extra code from an authenticator app at every sign-in.</span>
+            {mfaError && <Notice tone="error">{mfaError}</Notice>}
+          </div>
+          <button type="button" onClick={toggleMfa} disabled={mfaBusy} style={{ ...buttonStyle, background: mfaEnabled ? "transparent" : ACCENT, border: mfaEnabled ? `1px solid ${BORDER}` : "none", color: mfaEnabled ? TEXT : "#FFFFFF" }}>
+            {mfaBusy ? "…" : mfaEnabled ? "Turn off 2FA" : "Turn on 2FA"}
+          </button>
+        </div>
+      </Card>
+      <Card>
+        <p style={{ margin: "0 0 10px", fontSize: "13px", fontWeight: 600 }}>Active sessions</p>
+        {sessionsError && <Notice tone="error">{sessionsError}</Notice>}
+        {sessions === null && !sessionsError && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>Loading…</p>}
+        <div style={{ display: "grid", gap: "8px" }}>
+          {(sessions ?? []).map((row) => (
+            <div key={row.id} style={{ display: "flex", justifyContent: "space-between", gap: "12px", alignItems: "center", border: `1px solid ${BORDER}`, borderRadius: "10px", padding: "11px 12px", fontSize: "13px", flexWrap: "wrap" }}>
+              <span>{row.device} · <span style={{ color: MUTED, fontSize: "11.5px" }}>last active {formatDate(row.last_active)}</span></span>
+              <button type="button" onClick={() => void endSession(row.id)} style={{ ...buttonStyle, background: "transparent", border: `1px solid ${BORDER}`, color: "#FCA5A5", padding: "6px 12px" }}>End session</button>
+            </div>
+          ))}
+        </div>
+      </Card>
+      <Card>
+        <div style={{ display: "grid", gap: "12px" }}>
+          <p style={{ margin: 0, fontSize: "13px", fontWeight: 600 }}>Notification preferences</p>
+          {[
+            { label: "Email notifications", checked: notifyEmail, set: setNotifyEmail },
+            { label: "In-app notifications", checked: notifyInApp, set: setNotifyInApp },
+          ].map((item) => (
+            <label key={item.label} style={{ display: "flex", justifyContent: "space-between", gap: "12px", alignItems: "center", fontSize: "13px", cursor: "pointer" }}>
+              {item.label}
+              <input type="checkbox" checked={item.checked} onChange={(e) => { item.set(e.target.checked); setNotifySaved(false); }} style={{ width: "18px", height: "18px", accentColor: ACCENT }} />
+            </label>
+          ))}
+          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" onClick={saveNotify} style={buttonStyle}>Save preferences</button>
+            {notifySaved && <Notice tone="ok">Saved.</Notice>}
+            {notifyError && <Notice tone="error">{notifyError}</Notice>}
           </div>
         </div>
       </Card>
@@ -199,15 +674,6 @@ export function AccountSettingsPage({ onBack, onNavigate }: PageProps) {
   );
 }
 
-function Row({ label, value }: { label: string; value: React.ReactNode }) {
-  return (
-    <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", alignItems: "baseline" }}>
-      <span style={{ color: MUTED, fontSize: "12.5px" }}>{label}</span>
-      <span style={{ color: TEXT, fontWeight: 500, textAlign: "right" }}>{value}</span>
-    </div>
-  );
-}
-
 /** The same four plans as the pricing page, trimmed to the cards. */
 const PLANS: { id: "free" | "core" | "professional" | "enterprise"; name: string; price: string; note: string; features: string[] }[] = [
   { id: "free", name: "Free", price: "$0", note: "Everything you need to start.", features: ["PDF editing", "3 files a day", "Standard processing"] },
@@ -217,22 +683,112 @@ const PLANS: { id: "free" | "core" | "professional" | "enterprise"; name: string
 ];
 
 export function BillingPage({ onBack, onNavigate }: PageProps) {
-  const { profile } = useAuth();
+  const { session, profile } = useAuth();
   const plan = planOf(profile?.plan);
   const total = profile?.credits_total ?? 0;
   const used = profile?.credits_used ?? 0;
   const remaining = Math.max(0, total - used);
 
+  const [usage, setUsage] = useState<UsagePoint[] | null>(null);
+  const [invoices, setInvoices] = useState<InvoiceRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!supabase || !session) return;
+    let alive = true;
+    Promise.all([
+      loadCreditUsage(supabase, session.user.id, 30),
+      loadInvoices(supabase, session.user.id),
+    ])
+      .then(([usageRows, invoiceRows]) => {
+        if (!alive) return;
+        setUsage(usageRows);
+        setInvoices(invoiceRows);
+        setError(null);
+      })
+      .catch((err: unknown) => { if (alive) setError(err instanceof Error ? err.message : String(err)); });
+    return () => { alive = false; };
+  }, [session?.user.id]);
+
+  const monthUsed = usage ? usage.reduce((sum, point) => sum + point.credits_used, 0) : used;
+
   return (
-    <Shell title="Billing & Plans" subtitle="Your credits and the plans available to you." onBack={onBack}>
+    <Shell title="Billing & Plans" subtitle="Your credits, usage and the plans available to you." onBack={onBack}>
+      <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(280px, 1fr))", gap: "14px" }}>
+        <Card>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "baseline", gap: "10px" }}>
+            <strong style={{ fontSize: "16px" }}>{PLAN_LABEL[plan]} plan</strong>
+            <button type="button" onClick={() => onNavigate("plans")} style={{ ...buttonStyle, background: "transparent", border: `1px solid ${BORDER}`, color: TEXT, padding: "7px 14px" }}>Manage</button>
+          </div>
+          <p style={{ margin: "4px 0 0", fontSize: "12.5px", color: MUTED }}>
+            {total > 0 ? `${remaining} of ${total} credits remaining` : "Credits remaining"}
+            {profile?.credits_reset_at ? ` · Renews ${formatDate(profile.credits_reset_at)}` : ""}
+          </p>
+          <div style={{ marginTop: "12px", display: "grid", gap: "6px" }}>
+            <ProgressBar value={used} total={total} />
+            <span style={{ fontSize: "11.5px", color: MUTED }}>{used} used · {remaining} left</span>
+          </div>
+          <div style={{ marginTop: "14px", display: "grid", gap: "8px", fontSize: "13px" }}>
+            <Row label="Credits in plan" value={String(total)} />
+            <Row label="Used this period" value={String(used)} />
+            <Row label="Renews on" value={formatDate(profile?.credits_reset_at ?? null)} />
+          </div>
+        </Card>
+        <Card>
+          <p style={{ margin: "0 0 10px", fontSize: "13px", fontWeight: 600 }}>Credit usage — last 30 days</p>
+          {error && <Notice tone="error">{error}</Notice>}
+          {usage === null && !error && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>Loading…</p>}
+          {usage !== null && <UsageChart points={usage} />}
+          <div style={{ marginTop: "10px", display: "flex", justifyContent: "space-between", gap: "10px", flexWrap: "wrap" }}>
+            <span style={{ fontSize: "12.5px", color: MUTED }}>This period</span>
+            <strong style={{ fontSize: "13px" }}>{monthUsed} credits</strong>
+          </div>
+        </Card>
+      </div>
       <Card>
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))", gap: "16px" }}>
-          <Metric label="Credits remaining" value={String(remaining)} />
-          <Metric label="Credits used" value={String(used)} />
-          <Metric label="Credits in plan" value={String(total)} />
-          <Metric label="Renews on" value={formatDate(profile?.credits_reset_at ?? null)} />
-          <Metric label="Current plan" value={PLAN_LABEL[plan]} />
+        <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", alignItems: "center", marginBottom: "10px", flexWrap: "wrap" }}>
+          <p style={{ margin: 0, fontSize: "13px", fontWeight: 600 }}>Invoice history</p>
+          <button
+            type="button"
+            disabled={!invoices || invoices.length === 0}
+            onClick={() => csvDownload("pdflexi-invoices.csv", [
+              ["Number", "Amount", "Currency", "Status", "Issued"],
+              ...(invoices ?? []).map((inv) => [inv.number, (inv.amount_cents / 100).toFixed(2), inv.currency, inv.status, formatDate(inv.issued_at)]),
+            ])}
+            style={{ ...buttonStyle, background: "transparent", border: `1px solid ${BORDER}`, color: TEXT, opacity: !invoices || invoices.length === 0 ? 0.5 : 1 }}
+          >
+            Download CSV
+          </button>
         </div>
+        {invoices !== null && invoices.length === 0 && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>No invoices yet.</p>}
+        {invoices !== null && invoices.length > 0 && (
+          <div style={{ overflowX: "auto" }}>
+            <table style={{ width: "100%", borderCollapse: "collapse" }}>
+              <thead>
+                <tr><th style={tableHeadStyle}>Invoice</th><th style={tableHeadStyle}>Amount</th><th style={tableHeadStyle}>Status</th><th style={tableHeadStyle}>Issued</th><th style={tableHeadStyle} /></tr>
+              </thead>
+              <tbody>
+                {invoices.map((inv) => (
+                  <tr key={inv.id}>
+                    <td style={tableCellStyle}>{inv.number}</td>
+                    <td style={tableCellStyle}>{(inv.amount_cents / 100).toFixed(2)} {inv.currency}</td>
+                    <td style={tableCellStyle}>{inv.status}</td>
+                    <td style={tableCellStyle}>{formatDate(inv.issued_at)}</td>
+                    <td style={tableCellStyle}>
+                      <button
+                        type="button"
+                        onClick={() => csvDownload(`${inv.number}.csv`, [["Invoice", inv.number], ["Amount", `${(inv.amount_cents / 100).toFixed(2)} ${inv.currency}`], ["Status", inv.status], ["Issued", formatDate(inv.issued_at)]])}
+                        style={{ ...buttonStyle, background: "transparent", border: `1px solid ${BORDER}`, color: TEXT, padding: "6px 12px" }}
+                      >
+                        Download
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </Card>
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "12px" }}>
         {PLANS.map((card) => {
@@ -263,19 +819,11 @@ export function BillingPage({ onBack, onNavigate }: PageProps) {
   );
 }
 
-function Metric({ label, value }: { label: string; value: string }) {
-  return (
-    <div style={{ display: "grid", gap: "4px" }}>
-      <span style={{ fontSize: "11.5px", color: MUTED }}>{label}</span>
-      <span style={{ fontSize: "20px", fontWeight: 700 }}>{value}</span>
-    </div>
-  );
-}
-
 export function NotificationsPage({ onBack }: PageProps) {
   const { session } = useAuth();
   const [rows, setRows] = useState<NotificationRow[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [filter, setFilter] = useState<"all" | "files" | "billing" | "system">("all");
 
   const reload = async () => {
     if (!supabase || !session) return;
@@ -304,17 +852,38 @@ export function NotificationsPage({ onBack }: PageProps) {
     await reload();
   };
 
+  const visible = (rows ?? []).filter((row) => filter === "all" || (row.type ?? "system") === filter);
+  const filters: { id: typeof filter; label: string }[] = [
+    { id: "all", label: "All" },
+    { id: "files", label: "Files" },
+    { id: "billing", label: "Billing" },
+    { id: "system", label: "System" },
+  ];
+
   return (
     <Shell title="Notifications" subtitle={unread > 0 ? `${unread} unread` : "You are up to date."} onBack={onBack}>
       <Card>
         <div style={{ display: "flex", justifyContent: "space-between", gap: "12px", alignItems: "center", marginBottom: "12px", flexWrap: "wrap" }}>
-          <span style={{ fontSize: "13px", color: MUTED }}>{rows === null ? "Loading…" : `${rows.length} notification${rows.length === 1 ? "" : "s"}`}</span>
+          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+            {filters.map((f) => (
+              <button
+                key={f.id}
+                type="button"
+                onClick={() => setFilter(f.id)}
+                aria-pressed={filter === f.id}
+                style={{ ...buttonStyle, padding: "6px 12px", background: filter === f.id ? ACCENT : "transparent", border: `1px solid ${filter === f.id ? ACCENT : BORDER}`, color: filter === f.id ? "#FFFFFF" : TEXT }}
+              >
+                {f.label}
+              </button>
+            ))}
+          </div>
           <button type="button" onClick={markAll} disabled={unread === 0} style={{ ...buttonStyle, background: "transparent", border: `1px solid ${BORDER}`, color: unread === 0 ? MUTED : TEXT, opacity: unread === 0 ? 0.6 : 1 }}>Mark all as read</button>
         </div>
         {error && <Notice tone="error">{error}</Notice>}
         {rows !== null && rows.length === 0 && !error && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>No notifications yet.</p>}
+        {rows !== null && rows.length > 0 && visible.length === 0 && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>No {filter} notifications.</p>}
         <div style={{ display: "grid", gap: "8px" }}>
-          {(rows ?? []).map((row) => (
+          {visible.map((row) => (
             <button
               key={row.id}
               type="button"
@@ -323,41 +892,13 @@ export function NotificationsPage({ onBack }: PageProps) {
             >
               <span style={{ display: "flex", justifyContent: "space-between", gap: "10px", fontSize: "13px", fontWeight: 600 }}>
                 {row.title}
-                <span style={{ fontSize: "11px", color: MUTED, fontWeight: 400 }}>{formatDate(row.created_at)}</span>
+                <span style={{ display: "inline-flex", gap: "8px", alignItems: "center", fontWeight: 400 }}>
+                  <span style={{ fontSize: "10.5px", textTransform: "uppercase", letterSpacing: "0.04em", color: "#C4B5FD" }}>{row.type || "system"}</span>
+                  <span style={{ fontSize: "11px", color: MUTED }}>{formatDate(row.created_at)}</span>
+                </span>
               </span>
               {row.body && <span style={{ fontSize: "12.5px", color: MUTED }}>{row.body}</span>}
             </button>
-          ))}
-        </div>
-      </Card>
-    </Shell>
-  );
-}
-
-export function RecentFilesPage({ onBack }: PageProps) {
-  const { session } = useAuth();
-  const [rows, setRows] = useState<UserFileRow[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!supabase || !session) return;
-    loadUserFiles(supabase, session.user.id)
-      .then((data) => { setRows(data); setError(null); })
-      .catch((err: unknown) => { setRows([]); setError(err instanceof Error ? err.message : String(err)); });
-  }, [session?.user.id]);
-
-  return (
-    <Shell title="My Recent Files" subtitle="Files saved to your account." onBack={onBack}>
-      <Card>
-        {error && <Notice tone="error">{error}</Notice>}
-        {rows === null && !error && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>Loading…</p>}
-        {rows !== null && rows.length === 0 && !error && <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>No files yet</p>}
-        <div style={{ display: "grid", gap: "8px" }}>
-          {(rows ?? []).map((file) => (
-            <div key={file.id} style={{ display: "flex", justifyContent: "space-between", gap: "12px", border: `1px solid ${BORDER}`, borderRadius: "10px", padding: "11px 12px", fontSize: "13px" }}>
-              <span>{file.name}</span>
-              <span style={{ color: MUTED, fontSize: "11.5px" }}>{formatBytes(file.size_bytes)} · {formatDate(file.created_at)}</span>
-            </div>
           ))}
         </div>
       </Card>

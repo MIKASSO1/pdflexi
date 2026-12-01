@@ -43,7 +43,7 @@ export const tierExamples = (tiers: Record<number, number>) =>
 
 export interface StaticPageProps {
   view: 'homepage' | 'workspace' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private'
-    | 'profile' | 'account-settings' | 'billing' | 'notifications' | 'recent-files' | 'company-settings';
+    | 'profile' | 'account-settings' | 'billing' | 'notifications' | 'recent-files' | 'company-settings' | 'download-app';
   isSun: boolean;
   outerBg: string;
   middleBg: string;

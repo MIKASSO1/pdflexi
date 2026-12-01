@@ -15,7 +15,8 @@ export type ViewName =
   | "billing"
   | "notifications"
   | "recent-files"
-  | "company-settings";
+  | "company-settings"
+  | "download-app";
 
 const PATH_TO_VIEW: Record<string, ViewName> = {
   "": "homepage",
@@ -32,6 +33,7 @@ const PATH_TO_VIEW: Record<string, ViewName> = {
   "/notifications": "notifications",
   "/recent-files": "recent-files",
   "/company-settings": "company-settings",
+  "/download-app": "download-app",
 };
 
 const VIEW_TO_PATH: Record<ViewName, string> = {
@@ -48,6 +50,7 @@ const VIEW_TO_PATH: Record<ViewName, string> = {
   notifications: "/notifications",
   "recent-files": "/recent-files",
   "company-settings": "/company-settings",
+  "download-app": "/download-app",
 };
 
 // Routes that require a signed-in user. The router itself cannot read the

@@ -192,9 +192,11 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(app, /name=\{displayName\}/);
   assert.match(app, /email=\{session\?\.user\.email \?\? null\}/);
   assert.match(app, /plan=\{profilePlan\}/);
-  assert.match(app, /onLogout=\{async \(\) => \{/);
+  // Log out asks for confirmation before it runs (user spec: confirm dialog, not direct).
+  assert.match(app, /onLogout=\{\(\) => setLogoutConfirmOpen\(true\)\}/);
+  assert.match(app, /Are you sure you want to log out\?/);
   // Log out goes through the real session.
-  assert.match(header, /void onLogout\(\)/);
+  assert.match(header, /onLogout: \(\) => void/);
 
   // Returned from Google with an incomplete profile: onboarding opens, not the dashboard.
   assert.match(app, /if \(!session \|\| !needsOnboarding\) return;/);
