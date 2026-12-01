@@ -1,7 +1,7 @@
 import "./styles/mobile-homepage.css";
 import React, { useState, useRef, useEffect, Suspense, lazy } from "react";
 import Header, { UserMenu } from "./components/Header";
-import { useAuth } from "./features/auth/AuthProvider";
+import { readAuthCallback, useAuth } from "./features/auth/AuthProvider";
 import AuthModal from "./features/auth/AuthModal";
 import Sidebar from "./components/Sidebar";
 import { WhyPrivatePage, LegalPage, HowPage, PlansPage } from "./features/pages/StaticPages";
@@ -68,7 +68,7 @@ export default function App() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [loopNum, setLoopNum] = useState(0);
   const [showAllPdfs, setShowAllPdfs] = useState(false);
-  const { session, status: authStatus, ready: authReady, needsOnboarding, signOut, displayName, avatarUrl } = useAuth();
+  const { session, status: authStatus, ready: authReady, needsOnboarding, signOut, displayName, avatarUrl, oauthError } = useAuth();
   const isLoggedIn = Boolean(session); // GUEST BY DEFAULT - Sign In + Get Started show. Set by the Supabase session.
   const [authView, setAuthView] = useState<'login' | 'signup' | null>(null);
   const [profileEdit, setProfileEdit] = useState(false);
@@ -95,6 +95,24 @@ export default function App() {
     router.navigate('homepage', { replace: true });
     setAuthView('login');
   }, [view, session, authStatus, router]);
+
+  // OAUTH FAILURE: a provider that refuses the sign-in reports it in the callback URL.
+  // Without this the sheet never opens and the error is invisible; open it with the message.
+  useEffect(() => {
+    if (oauthError) setAuthView((current) => current ?? 'login');
+  }, [oauthError]);
+
+  // OAUTH RETURN: open the sheet as soon as a ?code= arrives, not after the exchange
+  // resolves, so the return from Google is never a blank page while the network runs.
+  const [callbackReturn] = useState(() => Boolean(readAuthCallback().code));
+  const signingIn = callbackReturn && !authReady;
+  useEffect(() => {
+    if (signingIn) setAuthView((current) => current ?? 'login');
+  }, [signingIn]);
+  useEffect(() => {
+    if (!callbackReturn || signingIn || oauthError) return;
+    setAuthView((current) => (current === 'login' ? null : current));
+  }, [callbackReturn, signingIn, oauthError]);
 
   // AUTH: once signed in, finish onboarding or continue to the workspace.
   useEffect(() => {

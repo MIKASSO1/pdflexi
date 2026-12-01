@@ -371,6 +371,12 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
               </button>
             </div>
 
+            {error && (
+              <p className="authError" role="alert">
+                {error}
+              </p>
+            )}
+
             <button type="button" className="authProvider authProvider--email" onClick={() => setScreen("email")} disabled={busy !== null}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
                 <rect x="3" y="5" width="18" height="14" rx="2" />

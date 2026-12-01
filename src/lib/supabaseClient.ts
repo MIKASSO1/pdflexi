@@ -21,14 +21,16 @@ export const supabaseAnonKey: string = usable(import.meta.env.VITE_SUPABASE_ANON
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
 // PKCE keeps the OAuth callback on ?code=... instead of a #access_token hash, so
-// the hash router (#/plans, #/workspace) is never mistaken for auth state, and the
-// exchange happens once on load with the verifier stored next to the session.
+// the hash router (#/plans, #/workspace) is never mistaken for auth state.
+// detectSessionInUrl stays off: the callback is exchanged explicitly in
+// AuthProvider, where a failure is surfaced instead of being swallowed while the
+// header quietly stays signed out.
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
         persistSession: true,
         autoRefreshToken: true,
-        detectSessionInUrl: true,
+        detectSessionInUrl: false,
         flowType: "pkce",
         storageKey: "pdflexi-auth",
       },

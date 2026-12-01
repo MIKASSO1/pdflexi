@@ -147,11 +147,16 @@ test("google sign-in drives the header and onboarding from the session", () => {
   const provider = src("src/features/auth/AuthProvider.tsx");
   const client = src("src/lib/supabaseClient.ts");
 
-  // Session survives a refresh on the deployed host: stored locally, one PKCE exchange.
+  // Session survives a refresh on the deployed host: stored locally, PKCE callback.
+  // The exchange is explicit in AuthProvider (detectSessionInUrl off), so a failed
+  // callback shows an error instead of a silently signed-out header.
   assert.match(client, /persistSession: true/);
   assert.match(client, /autoRefreshToken: true/);
-  assert.match(client, /detectSessionInUrl: true/);
+  assert.match(client, /detectSessionInUrl: false/);
   assert.match(client, /flowType: "pkce"/);
+  assert.match(provider, /exchangeCodeForSession\(code, flowId \? \{ flowId \} : undefined\)/);
+  assert.match(provider, /setOauthError\(redirect\.error\)/);
+  assert.match(app, /if \(oauthError\) setAuthView/);
 
   // Auth state comes from Supabase, never from a literal user.
   assert.match(provider, /onAuthStateChange\(/);

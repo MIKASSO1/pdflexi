@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Session } from "@supabase/supabase-js";
+import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { setRouterAuthenticated } from "../../app/router";
 import { missingConfigMessage, supabase } from "../../lib/supabaseClient";
 
@@ -97,15 +97,42 @@ function avatarUrlOf(session: Session | null): string | null {
   return typeof url === "string" && /^https?:\/\//i.test(url) ? url : null;
 }
 
-/** The provider reports a failed login as ?error=... (query) or #error=... (hash). */
-function readOAuthError(): string | null {
-  if (typeof window === "undefined") return null;
-  const fromQuery = new URLSearchParams(window.location.search).get("error_description");
-  const hash = window.location.hash;
-  const fromHash = hash.includes("error") ? new URLSearchParams(hash.replace(/^#\/?/, "")).get("error_description") : null;
-  const raw = fromQuery || fromHash;
-  if (!raw) return null;
-  return decodeURIComponent(raw.replace(/\+/g, " "));
+type AuthCallback = { code: string | null; flowId: string | null; error: string | null };
+
+/** A PKCE code is single-use and StrictMode mounts the effect twice, so the exchange
+ *  runs once per page load and every mount shares its outcome. */
+let authRedirect: Promise<{ error: string | null }> | null = null;
+
+function consumeAuthRedirect(client: SupabaseClient): Promise<{ error: string | null }> {
+  if (!authRedirect) {
+    authRedirect = (async () => {
+      const { code, flowId, error } = readAuthCallback();
+      if (error) return { error };
+      if (!code) return { error: null };
+      const { error: exchangeError } = await client.auth.exchangeCodeForSession(code, flowId ? { flowId } : undefined);
+      return { error: exchangeError ? exchangeError.message : null };
+    })().catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
+  }
+  return authRedirect;
+}
+
+/**
+ * The provider comes back as ?code=... (PKCE, with ?sb_flow_id= when several flows
+ * were open) and reports a failed login as ?error_description=... instead. Both are
+ * read once, before the URL is cleaned, so the exchange is explicit and any error is
+ * something the user can see rather than a header that silently stays signed out.
+ */
+export function readAuthCallback(): AuthCallback {
+  if (typeof window === "undefined") return { code: null, flowId: null, error: null };
+  const query = new URLSearchParams(window.location.search);
+  const fragment = new URLSearchParams(window.location.hash.replace(/^#\/?/, ""));
+  const pick = (key: string) => query.get(key) || fragment.get(key) || null;
+  const raw = pick("error_description") || pick("error");
+  return {
+    code: pick("code"),
+    flowId: pick("sb_flow_id"),
+    error: raw ? decodeURIComponent(raw.replace(/\+/g, " ")) : null,
+  };
 }
 
 /** Leftover ?code= would be exchanged again on the next load; drop it once handled. */
@@ -113,7 +140,7 @@ function stripAuthParams() {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   let touched = false;
-  for (const key of ["code", "state", "error", "error_code", "error_description"]) {
+  for (const key of ["code", "state", "sb_flow_id", "error", "error_code", "error_description"]) {
     if (url.searchParams.has(key)) {
       url.searchParams.delete(key);
       touched = true;
@@ -136,7 +163,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [ready, setReady] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [oauthError, setOauthError] = useState<string | null>(() => readOAuthError());
+  const [oauthError, setOauthError] = useState<string | null>(() => readAuthCallback().error);
   // Which user id the profile lookup finished for (success or error). The onboarding
   // gate waits for this so a page refresh never shows onboarding to a complete user.
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
@@ -196,18 +223,29 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       return;
     }
     let cancelled = false;
-    void client.auth
-      .getSession()
-      .then(({ data }) => {
-        if (cancelled) return;
-        setSession(data.session);
-        if (!data.session) setStatus("ready");
-        stripAuthParams();
-        setReady(true);
-      })
-      .catch(() => {
-        if (!cancelled) setReady(true);
-      });
+
+    // PKCE callback, handled explicitly: swap ?code= for a session before anything
+    // reads the URL, and report a failure instead of leaving a spent verifier behind.
+    // Shared across mounts because StrictMode mounts this effect twice and a code is
+    // single-use; the later mount still gets the result to show.
+    void (async () => {
+      const redirect = await consumeAuthRedirect(client);
+      if (!cancelled && redirect.error) setOauthError(redirect.error);
+      if (cancelled) return;
+      let restored: Session | null = null;
+      try {
+        const { data } = await client.auth.getSession();
+        restored = data.session;
+      } catch {
+        restored = null;
+      }
+      if (cancelled) return;
+      setSession(restored);
+      if (!restored) setStatus("ready");
+      stripAuthParams();
+      setReady(true);
+    })();
+
     const { data: sub } = client.auth.onAuthStateChange((event, next) => {
       setSession(next);
       if (next) {
