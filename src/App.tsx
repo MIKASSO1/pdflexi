@@ -68,9 +68,11 @@ export default function App() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [loopNum, setLoopNum] = useState(0);
   const [showAllPdfs, setShowAllPdfs] = useState(false);
-  const { session, status: authStatus, profile, needsOnboarding, signOut } = useAuth();
+  const { session, status: authStatus, ready: authReady, needsOnboarding, signOut, displayName, avatarUrl } = useAuth();
   const isLoggedIn = Boolean(session); // GUEST BY DEFAULT - Sign In + Get Started show. Set by the Supabase session.
   const [authView, setAuthView] = useState<'login' | 'signup' | null>(null);
+  const [profileEdit, setProfileEdit] = useState(false);
+  const autoOnboardedRef = useRef<string | null>(null);
   const pendingIntentRef = useRef<{ name?: string; msg?: string } | null>(null);
   // PREPARATION ONLY — Account organization preview. No real backend yet. When real auth/DB is built, this state becomes the real account type.
   const [accountType, setAccountType] = useState<'personal' | 'professional' | 'company'>('personal');
@@ -108,6 +110,33 @@ export default function App() {
     }
     router.navigate('workspace');
   }, [authView, authStatus, session, needsOnboarding, router]);
+
+  // OAUTH RETURN: a Google session with an unfinished profile resumes the planned
+  // onboarding steps instead of browsing the site and skipping them. One automatic
+  // open per user; after that the Profile item in the header reopens the same steps.
+  useEffect(() => {
+    if (authView !== null) return;
+    if (!session || !needsOnboarding) return;
+    if (autoOnboardedRef.current === session.user.id) return;
+    autoOnboardedRef.current = session.user.id;
+    setAuthView('login');
+  }, [authView, session, needsOnboarding]);
+
+  // The workspace is only for finished profiles: an unfinished Google session that
+  // lands there (deep link, refresh) is sent back to the onboarding steps.
+  useEffect(() => {
+    if (view !== 'workspace') return;
+    if (!session || !needsOnboarding) return;
+    if (authView !== null) return;
+    setAuthView('login');
+  }, [view, session, needsOnboarding, authView]);
+
+  // Logging out must leave no onboarding gate or profile sheet behind.
+  useEffect(() => {
+    if (session) return;
+    autoOnboardedRef.current = null;
+    setProfileEdit(false);
+  }, [session]);
 
   // A deep link to #/workspace resolves before the session is restored; honour it after.
   useEffect(() => {
@@ -220,7 +249,7 @@ export default function App() {
   const mobileSideMuted = isCanvasSun ? "#9CA3AF" : "#4B5563";
   const mobileSidebarContent = <Sidebar isSun={!isCanvasSun} sideText={mobileSideText} sideMuted={mobileSideMuted} sideFaint={isCanvasSun ? "#6B7280" : "#6B7280"} sideCard={isCanvasSun ? "#1C1C22" : "#F3F4F6"} sideCardBorder={mobileSideBorder} setMobileMenuOpen={setMobileMenuOpen} accountType={accountType} setAccountType={setAccountType} setChat={setChat} freeOpen={freeOpen} setFreeOpen={setFreeOpen} proOpen={proOpen} setProOpen={setProOpen} handleToolClick={handleToolClick} goWorkspace={goWorkspace} navTo={navTo} sidebarRecentOpen={sidebarRecentOpen} setSidebarRecentOpen={setSidebarRecentOpen} activeTool={activeTool} />;
 
-  const header = <Header isSun={isSun} isCanvasSun={isCanvasSun} setTheme={setTheme} headerBg={headerBg} headerBorder={headerBorder} sideBg={mobileSideBg} sideBorder={mobileSideBorder} sideText={mobileSideText} sideMuted={mobileSideMuted} isLoggedIn={isLoggedIn} userName={profile?.full_name || profile?.workspace_name || session?.user.email?.split('@')[0] || undefined} onAuthRequest={setAuthView} view={view} handleUserClick={handleUserClick} navTo={navTo} setUserMenuOpen={setUserMenuOpen} setMobileMenuOpen={setMobileMenuOpen} circleOpen={circleOpen} setCircleOpen={setCircleOpen} rightActive={rightActive} setRightActive={setRightActive} rightHover={rightHover} setRightHover={setRightHover} setShowHelpPopup={setShowHelpPopup} setShowSettingsPopup={setShowSettingsPopup} />;
+  const header = <Header isSun={isSun} isCanvasSun={isCanvasSun} setTheme={setTheme} headerBg={headerBg} headerBorder={headerBorder} sideBg={mobileSideBg} sideBorder={mobileSideBorder} sideText={mobileSideText} sideMuted={mobileSideMuted} isLoggedIn={isLoggedIn} authReady={authReady} userName={displayName ?? undefined} userEmail={session?.user.email ?? null} userAvatar={avatarUrl} onProfile={() => { if (needsOnboarding) setAuthView('login'); else setProfileEdit(true); }} onLogout={async () => { setProfileEdit(false); setAuthView(null); await signOut(); router.navigate('homepage'); }} onAuthRequest={setAuthView} view={view} handleUserClick={handleUserClick} navTo={navTo} setUserMenuOpen={setUserMenuOpen} setMobileMenuOpen={setMobileMenuOpen} circleOpen={circleOpen} setCircleOpen={setCircleOpen} rightActive={rightActive} setRightActive={setRightActive} rightHover={rightHover} setRightHover={setRightHover} setShowHelpPopup={setShowHelpPopup} setShowSettingsPopup={setShowSettingsPopup} />;
 
   const footer = (
     <div style={{ textAlign: "center", padding: "0 0 16px", fontSize: "11px", color: middleMuted }}>
@@ -274,14 +303,19 @@ export default function App() {
   const pageProps = { view: baseView as typeof view, isSun: isCanvasSun, isLight, outerBg, middleBg, middleText, middleMuted, middleCard, middleCardBorder, sideBg, header, sidebarContent, rightBar, userMenu, leftSidebarStyle, mobileMenuOpen, setMobileMenuOpen, navTo, setRightActive, setShowHelpPopup };
   const plansModal = view === 'plans' ? <PlansPage {...pageProps} view="plans" onClosePlans={() => navTo(lastPageViewRef.current)} /> : null;
   // AUTH: sign-in sheet over whatever page is open; the same sheet continues
-  // into onboarding stages while the account is incomplete.
-  const authModal = authView === null ? null : session ? (
-    authStatus === 'loading' ? null : needsOnboarding ? (
-      <AuthModal initialMode={authView} onClose={() => setAuthView(null)} />
-    ) : null
-  ) : (
-    <AuthModal initialMode={authView} onClose={() => setAuthView(null)} />
-  );
+  // into onboarding stages while the account is incomplete. With a session it also
+  // opens as the profile editor from the header menu.
+  const closeAuth = () => {
+    if (profileEdit) setProfileEdit(false);
+    else setAuthView(null);
+  };
+  const authModal = authStatus === 'loading' && (authView !== null || profileEdit)
+    ? null
+    : !session
+      ? (authView === null ? null : <AuthModal initialMode={authView} onClose={closeAuth} />)
+      : (authView !== null || profileEdit)
+        ? <AuthModal key={profileEdit ? 'profile-edit' : 'onboarding'} initialMode={authView ?? 'login'} forceOnboarding={profileEdit} onClose={closeAuth} />
+        : null;
   // The site behind the plans modal is decorative while it is open: no clicks, hidden from screen readers.
   const behind = (node: React.ReactElement) => plansModal ? <div aria-hidden="true" style={{ pointerEvents: 'none' }}>{node}</div> : node;
   if (baseView === 'why-private') return <>{behind(<WhyPrivatePage {...pageProps} />)}{plansModal}{authModal}</>;

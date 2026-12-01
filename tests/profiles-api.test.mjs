@@ -136,3 +136,37 @@ test("account_type only accepts the two values the UI maps to", { skip }, () => 
     "enterprise",
   );
 });
+
+// Regression: Google sign-in used to leave the header on its hardcoded demo user and
+// dropped the user on the homepage with onboarding skipped. This pins the wiring that
+// replaced it: session-driven header, persisted PKCE callback, and the onboarding gate.
+test("google sign-in drives the header and onboarding from the session", () => {
+  const src = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
+  const header = src("src/components/Header.tsx");
+  const app = src("src/App.tsx");
+  const provider = src("src/features/auth/AuthProvider.tsx");
+  const client = src("src/lib/supabaseClient.ts");
+
+  // Session survives a refresh on the deployed host: stored locally, one PKCE exchange.
+  assert.match(client, /persistSession: true/);
+  assert.match(client, /autoRefreshToken: true/);
+  assert.match(client, /detectSessionInUrl: true/);
+  assert.match(client, /flowType: "pkce"/);
+
+  // Auth state comes from Supabase, never from a literal user.
+  assert.match(provider, /onAuthStateChange\(/);
+  assert.doesNotMatch(header, /kamalhohoud2/);
+
+  // Signed in: avatar + name + dropdown with Profile and Log out.
+  assert.match(header, /userAvatar \? \(/);
+  assert.match(header, /role="menu"/);
+  assert.match(header, />\s*Profile\s*</);
+  assert.match(header, />\s*Log out\s*</);
+  assert.match(app, /userAvatar=\{avatarUrl\}/);
+  assert.match(app, /onLogout=\{async \(\) => \{/);
+
+  // Returned from Google with an incomplete profile: onboarding opens, not the dashboard.
+  assert.match(app, /if \(!session \|\| !needsOnboarding\) return;/);
+  assert.match(app, /setAuthView\('login'\)/);
+  assert.match(app, /forceOnboarding=\{profileEdit\}/);
+});

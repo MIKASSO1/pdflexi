@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import "../../styles/auth.css";
 import { useAuth } from "./AuthProvider";
@@ -13,6 +13,8 @@ export type AuthMode = "login" | "signup";
 type Props = {
   initialMode: AuthMode;
   onClose: () => void;
+  /** Reopen the profile steps for a signed-in user (the Profile item in the header menu). */
+  forceOnboarding?: boolean;
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
@@ -59,8 +61,8 @@ function MicrosoftMark() {
 type Screen = "providers" | "email" | "checkEmail";
 type ObStage = "accountType" | "details" | "interests";
 
-export default function AuthModal({ initialMode, onClose }: Props) {
-  const { configured, session, needsOnboarding, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, saveOnboarding } = useAuth();
+export default function AuthModal({ initialMode, onClose, forceOnboarding = false }: Props) {
+  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, saveOnboarding } = useAuth();
   const sheetRef = useRef<HTMLDivElement>(null);
 
   // Auth half
@@ -76,20 +78,31 @@ export default function AuthModal({ initialMode, onClose }: Props) {
   const [busy, setBusy] = useState<null | "email" | "google" | "azure" | "reset">(null);
 
   // Onboarding half (same sheet, later stages)
+  // Profile edit prefills the steps from the saved profile instead of starting blank.
+  const prefill = forceOnboarding ? profile : null;
   const [stage, setStage] = useState<ObStage>("accountType");
-  const [accountType, setAccountType] = useState<"personal" | "enterprise" | null>(null);
-  const [workspaceName, setWorkspaceName] = useState("");
-  const [companyName, setCompanyName] = useState("");
-  const [purpose, setPurpose] = useState("work");
+  const [accountType, setAccountType] = useState<"personal" | "enterprise" | null>(() =>
+    prefill?.account_type === "enterprise" || prefill?.account_type === "personal" ? prefill.account_type : null,
+  );
+  const [workspaceName, setWorkspaceName] = useState(() => prefill?.workspace_name ?? "");
+  const [companyName, setCompanyName] = useState(() => prefill?.workspace_name ?? "");
+  const [purpose, setPurpose] = useState(() => prefill?.personal_purpose || "work");
   const [remember, setRemember] = useState(true);
-  const [industry, setIndustry] = useState("");
-  const [interests, setInterests] = useState<string[]>([]);
-  const [interestOther, setInterestOther] = useState("");
-  const [otherActive, setOtherActive] = useState(false);
+  const [industry, setIndustry] = useState(() => prefill?.enterprise_industry || "");
+  const [interests, setInterests] = useState<string[]>(() => prefill?.interests ?? []);
+  const [interestOther, setInterestOther] = useState(() => prefill?.interest_other ?? "");
+  const [otherActive, setOtherActive] = useState(() => Boolean(prefill?.interest_other));
   const [obError, setObError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
   useModalA11y(sheetRef, onClose);
+
+  // A failed Google/Microsoft round trip comes back as ?error_description=...; show it once.
+  useEffect(() => {
+    if (!oauthError) return;
+    setError(oauthError);
+    clearOAuthError();
+  }, [oauthError, clearOAuthError]);
 
   const switchMode = (next: AuthMode) => {
     setMode(next);
@@ -184,6 +197,7 @@ export default function AuthModal({ initialMode, onClose }: Props) {
         interestOther: otherActive ? interestOther : undefined,
       });
       // App closes the sheet and opens the workspace once onboarding_completed lands.
+      if (forceOnboarding) onClose();
     } catch (err) {
       setObError(authErrorMessage(err));
     } finally {
@@ -191,8 +205,9 @@ export default function AuthModal({ initialMode, onClose }: Props) {
     }
   };
 
-  // The same sheet continues into onboarding once the session exists.
-  if (session && needsOnboarding) {
+  // The same sheet continues into onboarding once the session exists, and it is the
+  // profile editor when reopened from the account menu.
+  if (session && (needsOnboarding || forceOnboarding)) {
     return createPortal(
       <div
         className="authOverlay"

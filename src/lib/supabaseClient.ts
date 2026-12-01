@@ -5,16 +5,33 @@ const injected =
     ? __SUPABASE_ENV__
     : { url: "", anonKey: "" };
 
-// Public project URL, injected at build time or overridable with VITE_SUPABASE_URL.
-export const supabaseUrl = (import.meta.env.VITE_SUPABASE_URL || injected.url || "").replace(/\/+$/, "");
+// A runner that does not resolve the Vault hands over the reference itself
+// ("{{vault.NAME}}"); that is not a URL and must never win over the injected value,
+// so placeholder-shaped values are dropped here and again in vite.config.ts.
+function usable(value: unknown): string {
+  const text = typeof value === "string" ? value.trim() : "";
+  return text.startsWith("{{") ? "" : text;
+}
 
-export const supabaseAnonKey: string = import.meta.env.VITE_SUPABASE_ANON_KEY || injected.anonKey || "";
+// Public project URL, injected at build time or overridable with VITE_SUPABASE_URL.
+export const supabaseUrl = (usable(import.meta.env.VITE_SUPABASE_URL) || usable(injected.url) || "").replace(/\/+$/, "");
+
+export const supabaseAnonKey: string = usable(import.meta.env.VITE_SUPABASE_ANON_KEY) || usable(injected.anonKey) || "";
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 
+// PKCE keeps the OAuth callback on ?code=... instead of a #access_token hash, so
+// the hash router (#/plans, #/workspace) is never mistaken for auth state, and the
+// exchange happens once on load with the verifier stored next to the session.
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {
-      auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: true },
+      auth: {
+        persistSession: true,
+        autoRefreshToken: true,
+        detectSessionInUrl: true,
+        flowType: "pkce",
+        storageKey: "pdflexi-auth",
+      },
     })
   : null;
 

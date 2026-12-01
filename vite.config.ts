@@ -7,16 +7,16 @@ import react from "@vitejs/plugin-react";
 // The anon key is the publishable client key - the service role key is never used here.
 export default defineConfig(({ mode }) => {
   const fileEnv = loadEnv(mode, process.cwd(), "");
-  const url =
-    fileEnv.VITE_SUPABASE_URL ||
-    process.env.VITE_SUPABASE_URL ||
-    process.env.NEXT_PUBLIC_SUPABASE_URL ||
-    "";
-  const anonKey =
-    fileEnv.VITE_SUPABASE_ANON_KEY ||
-    process.env.VITE_SUPABASE_ANON_KEY ||
-    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ||
-    "";
+  // A runner can hand over the Vault reference itself ("{{vault.NAME}}") when it does not
+  // resolve secrets; treating that as a real URL points the app at a host that cannot exist.
+  const resolve = (...values: (string | undefined)[]) =>
+    values.find((value) => value && !value.trim().startsWith("{{")) ?? "";
+  const url = resolve(fileEnv.VITE_SUPABASE_URL, process.env.VITE_SUPABASE_URL, process.env.NEXT_PUBLIC_SUPABASE_URL);
+  const anonKey = resolve(
+    fileEnv.VITE_SUPABASE_ANON_KEY,
+    process.env.VITE_SUPABASE_ANON_KEY,
+    process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+  );
 
   return {
     plugins: [react()],
