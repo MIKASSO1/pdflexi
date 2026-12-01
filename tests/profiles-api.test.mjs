@@ -197,4 +197,12 @@ test("google sign-in drives the header and onboarding from the session", () => {
   // The callback reason reaches the sheet as readable text, not a bare provider string.
   assert.match(modal, /setError\(authErrorMessage\(oauthError\)\)/);
   assert.match(modal, /Sign-in could not be completed \(\$\{raw\}\)/);
+
+  // Signing in no longer throws the person into the file studio: the editor opens only
+  // when the sign-in carried a file intent, and a callback that lands there goes home.
+  assert.match(app, /router\.navigate\('workspace'\);\s*\n\s*return;/);
+  assert.match(app, /if \(view === 'workspace' && callbackReturn\) router\.navigate\('homepage'\)/);
+  // The workspace branch renders the auth gate: without it #root went inert with no
+  // sheet on screen, which made the whole studio look frozen.
+  assert.match(app, /<Workspace ref=\{wsRef\}[\s\S]{0,600}\{authModal\}/);
 });

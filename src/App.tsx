@@ -128,9 +128,14 @@ export default function App() {
     if (intent?.name) {
       setFileName(intent.name);
       setPendingMsg(intent.msg);
+      router.navigate('workspace');
+      return;
     }
-    router.navigate('workspace');
-  }, [authView, authStatus, session, needsOnboarding, router]);
+    // A plain sign-in lands on the site, never in the editor. The workspace used to be
+    // pushed here unconditionally, so the first page after Google was the file studio.
+    // Only a callback that landed on the editor is moved back; a real deep link stays.
+    if (view === 'workspace' && callbackReturn) router.navigate('homepage');
+  }, [authView, authStatus, session, needsOnboarding, router, view, callbackReturn]);
 
   // OAUTH RETURN: a Google session with an unfinished profile resumes the planned
   // onboarding steps instead of browsing the site and skipping them. One automatic
@@ -310,14 +315,6 @@ export default function App() {
       navTo={navTo}
     />
   );
-  if (view === 'workspace' && session) {
-    return (
-      <Suspense fallback={<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", background: middleBg, color: middleMuted, fontSize: 14 }}>Opening the workspace…</div>}>
-        <Workspace ref={wsRef} activeTool={activeTool} fileName={fileName} setFileName={setFileName} setView={setView as (v: string) => void} initialFile={pendingFile} initialMsg={pendingMsg} onConsumed={() => setPendingMsg(undefined)} onLogout={() => { void signOut(); router.navigate('homepage'); }} />
-      </Suspense>
-    );
-  }
-
   // Plans is a modal over the site: the page underneath stays mounted and visible
   // at the edges, so closing it returns to the page the user came from.
   const baseView = view === 'plans' ? lastPageViewRef.current : view === 'workspace' ? 'homepage' : view;
@@ -339,6 +336,19 @@ export default function App() {
         : null;
   // The site behind the plans modal is decorative while it is open: no clicks, hidden from screen readers.
   const behind = (node: React.ReactElement) => plansModal ? <div aria-hidden="true" style={{ pointerEvents: 'none' }}>{node}</div> : node;
+  // The file studio keeps its own chrome, and it renders the auth gate too: a sign-in
+  // or onboarding sheet opened here must be visible, otherwise #root is inert with no
+  // way to close the gate and the whole page looks frozen.
+  if (view === 'workspace' && session) {
+    return (
+      <>
+        <Suspense fallback={<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", background: middleBg, color: middleMuted, fontSize: 14 }}>Opening the workspace…</div>}>
+          <Workspace ref={wsRef} activeTool={activeTool} fileName={fileName} setFileName={setFileName} setView={setView as (v: string) => void} initialFile={pendingFile} initialMsg={pendingMsg} onConsumed={() => setPendingMsg(undefined)} onLogout={() => { void signOut(); router.navigate('homepage'); }} />
+        </Suspense>
+        {authModal}
+      </>
+    );
+  }
   if (baseView === 'why-private') return <>{behind(<WhyPrivatePage {...pageProps} />)}{plansModal}{authModal}</>;
   if (baseView === 'privacy' || baseView === 'terms') return <>{behind(<LegalPage {...pageProps} />)}{plansModal}{authModal}</>;
   if (baseView === 'how') return <>{behind(<HowPage {...pageProps} />)}{plansModal}{authModal}</>;
