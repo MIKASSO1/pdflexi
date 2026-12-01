@@ -1,7 +1,7 @@
 import "./styles/mobile-homepage.css";
 import React, { useState, useRef, useEffect, Suspense, lazy } from "react";
 import Header, { UserMenu } from "./components/Header";
-import { readAuthCallback, useAuth } from "./features/auth/AuthProvider";
+import { hasAuthCallback, useAuth } from "./features/auth/AuthProvider";
 import AuthModal from "./features/auth/AuthModal";
 import Sidebar from "./components/Sidebar";
 import { WhyPrivatePage, LegalPage, HowPage, PlansPage } from "./features/pages/StaticPages";
@@ -104,7 +104,7 @@ export default function App() {
 
   // OAUTH RETURN: open the sheet as soon as a ?code= arrives, not after the exchange
   // resolves, so the return from Google is never a blank page while the network runs.
-  const [callbackReturn] = useState(() => Boolean(readAuthCallback().code));
+  const [callbackReturn] = useState(() => hasAuthCallback());
   const signingIn = callbackReturn && !authReady;
   useEffect(() => {
     if (signingIn) setAuthView((current) => current ?? 'login');

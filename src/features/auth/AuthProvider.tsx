@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
-import type { Session, SupabaseClient } from "@supabase/supabase-js";
+import type { EmailOtpType, Session, SupabaseClient } from "@supabase/supabase-js";
 import { setRouterAuthenticated } from "../../app/router";
 import { missingConfigMessage, supabase } from "../../lib/supabaseClient";
 
@@ -97,40 +97,79 @@ function avatarUrlOf(session: Session | null): string | null {
   return typeof url === "string" && /^https?:\/\//i.test(url) ? url : null;
 }
 
-type AuthCallback = { code: string | null; flowId: string | null; error: string | null };
+type AuthCallback = {
+  code: string | null;
+  flowId: string | null;
+  accessToken: string | null;
+  refreshToken: string | null;
+  tokenHash: string | null;
+  otpType: string | null;
+  error: string | null;
+};
 
-/** A PKCE code is single-use and StrictMode mounts the effect twice, so the exchange
- *  runs once per page load and every mount shares its outcome. */
+/** Read once at import time: by the time React effects run, the router (or the URL
+ *  cleanup) may already have rewritten the hash/query that carries the callback. */
+const AUTH_CALLBACK_AT_LOAD: AuthCallback = readAuthCallback();
+
+/** A callback is single-use and StrictMode mounts the effect twice, so it is consumed
+ *  once per page load and every mount shares the outcome. */
 let authRedirect: Promise<{ error: string | null }> | null = null;
 
 function consumeAuthRedirect(client: SupabaseClient): Promise<{ error: string | null }> {
   if (!authRedirect) {
     authRedirect = (async () => {
-      const { code, flowId, error } = readAuthCallback();
-      if (error) return { error };
-      if (!code) return { error: null };
-      const { error: exchangeError } = await client.auth.exchangeCodeForSession(code, flowId ? { flowId } : undefined);
-      return { error: exchangeError ? exchangeError.message : null };
+      const cb = AUTH_CALLBACK_AT_LOAD;
+      if (cb.error) return { error: cb.error };
+      if (cb.code) {
+        const { error } = await client.auth.exchangeCodeForSession(cb.code, cb.flowId ? { flowId: cb.flowId } : undefined);
+        return { error: error ? error.message : null };
+      }
+      // Supabase also returns implicit callbacks (#access_token=...) and email links
+      // (?token_hash=&type=). Both used to be dropped in silence: no session, no error.
+      if (cb.accessToken && cb.refreshToken) {
+        const { error } = await client.auth.setSession({ access_token: cb.accessToken, refresh_token: cb.refreshToken });
+        return { error: error ? error.message : null };
+      }
+      if (cb.tokenHash && cb.otpType) {
+        const { error } = await client.auth.verifyOtp({ token_hash: cb.tokenHash, type: cb.otpType as EmailOtpType });
+        return { error: error ? error.message : null };
+      }
+      return { error: null };
     })().catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));
   }
   return authRedirect;
 }
 
+/** True when the page was loaded with a sign-in result to consume. */
+export function hasAuthCallback(): boolean {
+  const cb = AUTH_CALLBACK_AT_LOAD;
+  return Boolean(cb.code || cb.error || (cb.accessToken && cb.refreshToken) || (cb.tokenHash && cb.otpType));
+}
+
 /**
  * The provider comes back as ?code=... (PKCE, with ?sb_flow_id= when several flows
- * were open) and reports a failed login as ?error_description=... instead. Both are
- * read once, before the URL is cleaned, so the exchange is explicit and any error is
- * something the user can see rather than a header that silently stays signed out.
+ * were open), as #access_token=... (implicit) or with ?error_description=... on
+ * failure. All are read once, before the URL is cleaned, so the sign-in is explicit
+ * and any error is something the user can see rather than a header that quietly
+ * stays signed out.
  */
 export function readAuthCallback(): AuthCallback {
-  if (typeof window === "undefined") return { code: null, flowId: null, error: null };
+  const empty: AuthCallback = {
+    code: null, flowId: null, accessToken: null, refreshToken: null, tokenHash: null, otpType: null, error: null,
+  };
+  if (typeof window === "undefined") return empty;
   const query = new URLSearchParams(window.location.search);
   const fragment = new URLSearchParams(window.location.hash.replace(/^#\/?/, ""));
   const pick = (key: string) => query.get(key) || fragment.get(key) || null;
   const raw = pick("error_description") || pick("error");
   return {
+    ...empty,
     code: pick("code"),
     flowId: pick("sb_flow_id"),
+    accessToken: pick("access_token"),
+    refreshToken: pick("refresh_token"),
+    tokenHash: pick("token_hash"),
+    otpType: pick("type"),
     error: raw ? decodeURIComponent(raw.replace(/\+/g, " ")) : null,
   };
 }
@@ -140,7 +179,7 @@ function stripAuthParams() {
   if (typeof window === "undefined") return;
   const url = new URL(window.location.href);
   let touched = false;
-  for (const key of ["code", "state", "sb_flow_id", "error", "error_code", "error_description"]) {
+  for (const key of ["code", "state", "sb_flow_id", "token_hash", "type", "error", "error_code", "error_description"]) {
     if (url.searchParams.has(key)) {
       url.searchParams.delete(key);
       touched = true;
@@ -163,7 +202,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>("loading");
   const [ready, setReady] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
-  const [oauthError, setOauthError] = useState<string | null>(() => readAuthCallback().error);
+  const [oauthError, setOauthError] = useState<string | null>(() => AUTH_CALLBACK_AT_LOAD.error);
   // Which user id the profile lookup finished for (success or error). The onboarding
   // gate waits for this so a page refresh never shows onboarding to a complete user.
   const [profileUserId, setProfileUserId] = useState<string | null>(null);

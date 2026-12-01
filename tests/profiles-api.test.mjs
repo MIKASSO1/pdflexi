@@ -154,9 +154,13 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(client, /autoRefreshToken: true/);
   assert.match(client, /detectSessionInUrl: false/);
   assert.match(client, /flowType: "pkce"/);
-  assert.match(provider, /exchangeCodeForSession\(code, flowId \? \{ flowId \} : undefined\)/);
+  // Every callback shape is consumed explicitly, and a failure reaches the sheet.
+  assert.match(provider, /exchangeCodeForSession\(cb\.code, cb\.flowId \? \{ flowId: cb\.flowId \} : undefined\)/);
+  assert.match(provider, /client\.auth\.setSession\(\{ access_token: cb\.accessToken, refresh_token: cb\.refreshToken \}\)/);
+  assert.match(provider, /client\.auth\.verifyOtp\(\{ token_hash: cb\.tokenHash/);
   assert.match(provider, /setOauthError\(redirect\.error\)/);
   assert.match(app, /if \(oauthError\) setAuthView/);
+  assert.match(app, /if \(signingIn\) setAuthView/);
 
   // Auth state comes from Supabase, never from a literal user.
   assert.match(provider, /onAuthStateChange\(/);
