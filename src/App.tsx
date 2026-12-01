@@ -137,25 +137,42 @@ export default function App() {
     if (view === 'workspace' && callbackReturn) router.navigate('homepage');
   }, [authView, authStatus, session, needsOnboarding, router, view, callbackReturn]);
 
+  // TEMPORARY: the person is still evaluating the site, so the onboarding gate may be
+  // dismissed for the whole browser (one dismissal per user id). Restore the hard gate
+  // by deleting ONBOARDING_DISMISS_KEY handling here and in the effect above it.
+  const ONBOARDING_DISMISS_KEY = 'pdflexi-onboarding-dismissed';
+  const [onboardingDismissed, setOnboardingDismissed] = useState(() => {
+    if (typeof window === 'undefined') return false;
+    try { return window.localStorage.getItem(ONBOARDING_DISMISS_KEY) !== null; } catch { return false; }
+  });
+  const dismissOnboarding = () => {
+    setOnboardingDismissed(true);
+    try { window.localStorage.setItem(ONBOARDING_DISMISS_KEY, session?.user.id ?? 'anon'); } catch { /* storage blocked: dismissal lasts this page only */ }
+    setAuthView(null);
+  };
+
   // OAUTH RETURN: a Google session with an unfinished profile resumes the planned
   // onboarding steps instead of browsing the site and skipping them. One automatic
   // open per user; after that the Profile item in the header reopens the same steps.
   useEffect(() => {
     if (authView !== null) return;
+    if (onboardingDismissed) return;
     if (!session || !needsOnboarding) return;
     if (autoOnboardedRef.current === session.user.id) return;
     autoOnboardedRef.current = session.user.id;
     setAuthView('login');
-  }, [authView, session, needsOnboarding]);
+  }, [authView, session, needsOnboarding, onboardingDismissed]);
 
   // The workspace is only for finished profiles: an unfinished Google session that
-  // lands there (deep link, refresh) is sent back to the onboarding steps.
+  // lands there (deep link, refresh) is sent back to the onboarding steps — unless
+  // the gate was dismissed for this evaluation period.
   useEffect(() => {
     if (view !== 'workspace') return;
+    if (onboardingDismissed) return;
     if (!session || !needsOnboarding) return;
     if (authView !== null) return;
     setAuthView('login');
-  }, [view, session, needsOnboarding, authView]);
+  }, [view, session, needsOnboarding, authView, onboardingDismissed]);
 
   // Logging out must leave no onboarding gate or profile sheet behind.
   useEffect(() => {
@@ -332,7 +349,7 @@ export default function App() {
     : !session
       ? (authView === null ? null : <AuthModal initialMode={authView} onClose={closeAuth} />)
       : (authView !== null || profileEdit)
-        ? <AuthModal key={profileEdit ? 'profile-edit' : 'onboarding'} initialMode={authView ?? 'login'} forceOnboarding={profileEdit} onClose={closeAuth} />
+        ? <AuthModal key={profileEdit ? 'profile-edit' : 'onboarding'} initialMode={authView ?? 'login'} forceOnboarding={profileEdit} onClose={profileEdit ? closeAuth : dismissOnboarding} />
         : null;
   // The site behind the plans modal is decorative while it is open: no clicks, hidden from screen readers.
   const behind = (node: React.ReactElement) => plansModal ? <div aria-hidden="true" style={{ pointerEvents: 'none' }}>{node}</div> : node;
