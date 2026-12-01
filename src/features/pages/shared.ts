@@ -42,7 +42,8 @@ export const tierExamples = (tiers: Record<number, number>) =>
     .join("; ");
 
 export interface StaticPageProps {
-  view: 'homepage' | 'workspace' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private';
+  view: 'homepage' | 'workspace' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private'
+    | 'profile' | 'account-settings' | 'billing' | 'notifications' | 'recent-files' | 'company-settings';
   isSun: boolean;
   outerBg: string;
   middleBg: string;

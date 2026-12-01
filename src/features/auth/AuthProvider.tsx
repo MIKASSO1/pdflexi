@@ -16,6 +16,13 @@ export type Profile = {
   interests: string[] | null;
   interest_other: string | null;
   onboarding_completed: boolean;
+  /** Account area (migration 0004): the plan, the credit meter and the company billing details. */
+  plan: string | null;
+  credits_total: number | null;
+  credits_used: number | null;
+  credits_reset_at: string | null;
+  company_name: string | null;
+  billing_email: string | null;
 };
 
 export type OnboardingPayload = {
@@ -51,6 +58,8 @@ type AuthContextValue = {
   signOut: () => Promise<void>;
   saveOnboarding: (payload: OnboardingPayload) => Promise<void>;
   retryProfile: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
+  updateProfileFields: (fields: Partial<Record<keyof Profile, unknown>>) => Promise<void>;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -420,6 +429,31 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     await loadProfile(session.user.id, session.user.email ?? null, name);
   }, [session, loadProfile]);
 
+  /** Re-reads the profile row (plan, credits, company details) after the account pages
+   *  write to it, so the header and the menu show what the database holds. */
+  const refreshProfile = useCallback(async () => {
+    const client = supabase;
+    if (!client || !session) return;
+    const { data } = await client.from("profiles").select("*").eq("id", session.user.id).maybeSingle();
+    if (data) setProfile(data as Profile);
+  }, [session]);
+
+  const updateProfileFields = useCallback(
+    async (fields: Partial<Record<keyof Profile, unknown>>) => {
+      const client = supabase;
+      if (!client || !session) throw new Error("Sign in first.");
+      const { data, error } = await client
+        .from("profiles")
+        .update({ ...fields, updated_at: new Date().toISOString() })
+        .eq("id", session.user.id)
+        .select("*")
+        .single();
+      if (error) throw new Error(friendlyProfileError(error.message));
+      setProfile(data as Profile);
+    },
+    [session],
+  );
+
   const clearOAuthError = useCallback(() => setOauthError(null), []);
 
   const displayName = useMemo(() => displayNameOf(session, profile), [session, profile]);
@@ -446,6 +480,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signOut,
       saveOnboarding,
       retryProfile,
+      refreshProfile,
+      updateProfileFields,
     }),
     [
       session,
@@ -465,6 +501,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signOut,
       saveOnboarding,
       retryProfile,
+      refreshProfile,
+      updateProfileFields,
     ],
   );
 

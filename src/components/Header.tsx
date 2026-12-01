@@ -35,7 +35,6 @@ interface HeaderProps {
 
 export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerBorder, sideBg, sideBorder, sideText, sideMuted, isLoggedIn, userName, userAvatar, authReady = true, onAuthRequest, view, handleUserClick, navTo, userMenuOpen, setUserMenuOpen, setMobileMenuOpen, circleOpen, setCircleOpen, rightActive, setRightActive, rightHover, setRightHover, setShowHelpPopup, setShowSettingsPopup }: HeaderProps) {
   const headerText = isCanvasSun ? '#FFFFFF' : '#1D4ED8';
-  const headerSubText = isCanvasSun ? 'rgba(255,255,255,0.75)' : '#475569';
   const displayName = (userName ?? '').trim() || 'Your account';
   const initial = displayName.charAt(0).toUpperCase() || 'U';
   const [bellOpen, setBellOpen] = useState(false);
@@ -101,11 +100,6 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
               ) : (
                 <span style={{ width: "32px", height: "32px", borderRadius: "999px", background: "#2563EB", display: "grid", placeItems: "center", color: "white", fontWeight: 600, fontSize: "13px", flexShrink: 0 }}>{initial}</span>
               )}
-              <span style={{ lineHeight: 1.25, textAlign: "left" }} className="hideOnSmall">
-                <span style={{ display: "block", fontSize: "13px", fontWeight: 600, color: headerText }}>{displayName}</span>
-                <span style={{ display: "block", fontSize: "11px", fontWeight: 500, color: headerSubText }}>Signed in</span>
-              </span>
-              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={headerText} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="hideOnSmall" style={{ transform: userMenuOpen ? "rotate(180deg)" : "none", transition: "transform 120ms ease-out" }}><path d="m6 9 6 6 6-6" /></svg>
             </button>
           </>
         ) : authReady ? (
@@ -153,82 +147,66 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
 interface UserMenuProps {
   userMenuOpen: boolean;
   setUserMenuOpen: (v: boolean) => void;
-  menuRecentOpen: boolean;
-  setMenuRecentOpen: (v: boolean) => void;
-  menuProjectsOpen: boolean;
-  setMenuProjectsOpen: (v: boolean) => void;
-  accountType: 'personal' | 'professional' | 'company';
   isSun: boolean;
   sideText: string;
   sideMuted: string;
   sideCard: string;
   sideCardBorder: string;
-  navTo: (v: 'homepage' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private') => void;
-  /** The signed-in account: these three replace the old hardcoded "Kamal" identity. */
-  userName?: string | null;
-  userEmail?: string | null;
-  userAvatar?: string | null;
-  onProfile?: () => void;
-  onLogout?: () => void;
+  /** The signed-in account, read from the Supabase session and profile row. */
+  name?: string | null;
+  email?: string | null;
+  plan?: string | null;
+  unread: number;
+  fileCount: number;
+  onClose: () => void;
+  onProfile: () => void;
+  onAccountSettings: () => void;
+  onRecentFiles: () => void;
+  onBilling: () => void;
+  onNotifications: () => void;
+  onPrivacy: () => void;
+  onCompanySettings: () => void;
+  onLogout: () => void;
 }
 
-export function UserMenu({ userMenuOpen, setUserMenuOpen, menuRecentOpen, setMenuRecentOpen, menuProjectsOpen, setMenuProjectsOpen, accountType, isSun, sideText, sideMuted, sideCard, sideCardBorder, navTo, userName, userEmail, userAvatar, onProfile, onLogout }: UserMenuProps) {
-  const accountName = (userName ?? '').trim() || 'Your account';
-  const accountInitial = accountName.charAt(0).toUpperCase() || 'U';
-  const runAndClose = (action?: () => void) => { setUserMenuOpen(false); action?.(); };
-  return userMenuOpen ? (
+export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, isSun, name, email, plan, unread, fileCount, onClose, onProfile, onAccountSettings, onRecentFiles, onBilling, onNotifications, onPrivacy, onCompanySettings, onLogout }: UserMenuProps) {
+  if (!userMenuOpen) return null;
+  const itemStyle: React.CSSProperties = { padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", background: "none", border: "none", width: "100%", fontFamily: "inherit", textAlign: "left" };
+  const run = (action: () => void) => { onClose(); action(); };
+  const planLabels: Record<string, string> = { free: "Free", core: "Core", professional: "Professional", enterprise: "Enterprise" };
+  const planLabel = planLabels[plan ?? "free"] ?? "Free";
+  const showSupport = plan === "professional" || plan === "enterprise";
+  const showCompany = plan === "enterprise";
+  return (
     <>
-      <div onClick={() => setUserMenuOpen(false)} style={{ position: "fixed", inset: 0, background: "transparent", zIndex: 199 }} />
+      <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "transparent", zIndex: 199 }} />
       <div role="menu" aria-label="Account" style={{ position: "fixed", right: "16px", top: "65px", width: "292px", maxHeight: "calc(100vh - 32px)", overflow: "visible", background: isSun ? '#FFFFFF' : '#1A1A24', border: `1px solid ${sideCardBorder}`, borderRadius: "16px", padding: "6px", zIndex: 200, boxShadow: isSun ? "0 20px 40px rgba(0,0,0,0.15)" : "0 20px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05)" }}>
-        <div style={{ padding: "10px", borderBottom: `1px solid ${sideCardBorder}`, marginBottom: "4px", display: "flex", gap: "10px", alignItems: "center" }}>
-          {userAvatar ? (
-            <img src={userAvatar} alt="" width={36} height={36} referrerPolicy="no-referrer" style={{ width: "36px", height: "36px", borderRadius: "999px", objectFit: "cover", flexShrink: 0 }} />
-          ) : (
-            <div style={{ width: "36px", height: "36px", borderRadius: "999px", background: "#7C3AED", display: "grid", placeItems: "center", color: "white", fontWeight: 700, fontSize: "14px", flexShrink: 0 }}>{accountInitial}</div>
-          )}
-          <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: "13px", fontWeight: 600, color: sideText, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{accountName}</div><div style={{ fontSize: "11px", color: sideMuted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{userEmail || "Signed in"}</div></div>
-          <span style={{ fontSize: "11px", fontWeight: 700, color: accountType === 'company' ? (isSun ? "#111" : "#F3F4F6") : accountType === 'professional' ? (isSun ? "#1E40AF" : "#BFDBFE") : (isSun ? "#6D28D9" : "#C4B5FD"), background: accountType === 'company' ? (isSun ? "#F3F4F6" : "rgba(243,244,246,0.14)") : accountType === 'professional' ? (isSun ? "#EFF6FF" : "rgba(59,130,246,0.22)") : (isSun ? "rgba(124,58,237,0.1)" : "rgba(124,58,237,0.3)"), padding: "3px 8px", borderRadius: "999px", whiteSpace: "nowrap" }}>{accountType === 'company' ? "Enterprise" : accountType === 'professional' ? "Teams" : "Free plan"}</span>
+        <div style={{ padding: "10px", borderBottom: `1px solid ${sideCardBorder}`, marginBottom: "4px", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <div style={{ fontSize: "13px", fontWeight: 600, color: sideText, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name || "Your account"}</div>
+            <div style={{ fontSize: "11px", color: sideMuted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{email || "—"}</div>
+          </div>
+          <span style={{ fontSize: "11px", fontWeight: 700, color: plan === "enterprise" ? (isSun ? "#111" : "#F3F4F6") : plan === "professional" ? (isSun ? "#1E40AF" : "#BFDBFE") : plan === "core" ? (isSun ? "#3730A3" : "#C7D2FE") : (isSun ? "#6D28D9" : "#C4B5FD"), background: plan === "enterprise" ? (isSun ? "#F3F4F6" : "rgba(243,244,246,0.14)") : plan === "professional" ? (isSun ? "#EFF6FF" : "rgba(59,130,246,0.22)") : plan === "core" ? (isSun ? "#EEF2FF" : "rgba(99,102,241,0.24)") : (isSun ? "rgba(124,58,237,0.1)" : "rgba(124,58,237,0.3)"), padding: "3px 8px", borderRadius: "999px", whiteSpace: "nowrap" }}>{planLabel}</span>
         </div>
         <div style={{ padding: "6px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600 }}>MY ACCOUNT</div>
-        <div role="button" tabIndex={0} onClick={() => runAndClose(onProfile)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); runAndClose(onProfile); } }} style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center" }}><span>👤 My Profile</span><span style={{ fontSize: "10px", color: sideMuted }}>Name • Email • Language ▸</span></div>
-        <div style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center" }}><span>⚙ Account Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>Password • Preferences ▸</span></div>
-        <div style={{ padding: "8px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600 }}>MY FILES</div>
-        <div style={{ position: "relative" }}>
-          <div onClick={() => { setMenuRecentOpen(!menuRecentOpen); setMenuProjectsOpen(false); }} style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center", background: menuRecentOpen ? sideCard : "transparent" }}><span>📁 My Recent Files</span><span style={{ fontSize: "11px", color: sideMuted }}>◂ 3 recent</span></div>
-          {menuRecentOpen && (
-            <div style={{ position: "absolute", right: "100%", top: "-6px", marginRight: "10px", width: "260px", background: isSun ? '#FFFFFF' : '#1A1A24', border: `1px solid ${sideCardBorder}`, borderRadius: "12px", padding: "8px", zIndex: 210, boxShadow: isSun ? "0 20px 40px rgba(0,0,0,0.15)" : "0 20px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05)" }}>
-              <div style={{ padding: "6px 8px 8px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600 }}>MY RECENT FILES</div>
-              {[{ n: "Contract-Tangier-2024.pdf", d: "2h ago" }, { n: "Q3 Invoices.pdf", d: "Yesterday" }, { n: "Report-2024.pdf", d: "3 days ago" }].map(f => (
-                <div key={f.n} onClick={() => { navTo('homepage'); setUserMenuOpen(false); }} style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between" }}><span style={{ whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis", maxWidth: "170px" }}>📄 {f.n}</span><span style={{ fontSize: "10px", color: sideMuted, flexShrink: 0 }}>{f.d}</span></div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div style={{ position: "relative", borderBottom: `1px solid ${sideCardBorder}`, paddingBottom: "4px", marginBottom: "4px" }}>
-          <div onClick={() => { setMenuProjectsOpen(!menuProjectsOpen); setMenuRecentOpen(false); }} style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center", background: menuProjectsOpen ? sideCard : "transparent" }}><span>📁 Projects (2)</span><span style={{ fontSize: "11px", color: sideMuted }}>◂</span></div>
-          {menuProjectsOpen && (
-            <div style={{ position: "absolute", right: "100%", top: "-6px", marginRight: "10px", width: "260px", background: isSun ? '#FFFFFF' : '#1A1A24', border: `1px solid ${sideCardBorder}`, borderRadius: "12px", padding: "8px", zIndex: 210, boxShadow: isSun ? "0 20px 40px rgba(0,0,0,0.15)" : "0 20px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05)" }}>
-              <div style={{ padding: "6px 8px 8px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600 }}>PROJECTS (2)</div>
-              {[["Q3 Reports", "4 files"], ["Invoices 2024", "6 files"]].map(p => (
-                <div key={p[0]} style={{ padding: "8px 10px", fontSize: "12px", color: sideMuted, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between" }}><span>📁 {p[0]}</span><span style={{ fontSize: "10px", color: sideMuted }}>{p[1]}</span></div>
-              ))}
-            </div>
-          )}
-        </div>
-        <div style={{ padding: "8px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600 }}>CREDITS & PLAN</div>
-        <div style={{ margin: "2px 6px 6px", background: sideCard, border: `1px solid ${sideCardBorder}`, borderRadius: "10px", padding: "10px" }}>
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><span style={{ fontSize: "12px", fontWeight: 600, color: sideText }}>⚡ Credits</span><span style={{ fontSize: "11px", color: sideMuted }}>12 / 20</span></div>
-          <div style={{ marginTop: "8px", height: "6px", background: isSun ? "#E5E7EB" : "rgba(255,255,255,0.1)", borderRadius: "999px", overflow: "hidden" }}><div style={{ width: "60%", height: "100%", background: "#7C3AED", borderRadius: "999px" }} /></div>
-          <div style={{ display: "flex", justifyContent: "space-between", marginTop: "8px", fontSize: "10px", color: sideMuted }}><span>Used: 8</span><span>Remaining: 12</span><span>Resets: Monthly</span></div>
-          <div style={{ fontSize: "10px", color: sideMuted, marginTop: "6px", lineHeight: 1.5 }}>AI tools only • Local tools are free, no credits needed • Demo data</div>
-          <button onClick={() => navTo('plans')} style={{ marginTop: "8px", width: "100%", background: "#7C3AED", color: "white", border: "none", borderRadius: "999px", padding: "7px", fontSize: "11px", fontWeight: 600, cursor: "pointer" }}>Upgrade to Pro • $12 / month</button>
-        </div>
-        <div onClick={() => navTo('plans')} style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center" }}><span>💳 Billing & Plans</span><span style={{ fontSize: "10px", color: sideMuted }}>Free plan • Upgrade ▸</span></div>
-        <div style={{ padding: "6px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600 }}>SETTINGS</div>
-        <div style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between" }}>🔔 Notifications <span style={{ fontSize: "10px", background: "#7C3AED", color: "white", padding: "2px 6px", borderRadius: "999px" }}>3</span></div>
-        <div onClick={() => navTo('privacy')} style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px" }}>🔒 Privacy & Terms</div>
-        <div role="button" tabIndex={0} onClick={() => { runAndClose(); void onLogout?.(); }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); runAndClose(); void onLogout?.(); } }} style={{ padding: "8px 10px", fontSize: "12px", color: "#F87171", cursor: "pointer", borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px", borderRadius: "6px" }}>🚪 Log out</div>
+        <button type="button" role="menuitem" onClick={() => run(onProfile)} style={itemStyle}><span>👤 My Profile</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+        <button type="button" role="menuitem" onClick={() => run(onAccountSettings)} style={itemStyle}><span>⚙ Account Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+        <button type="button" role="menuitem" onClick={() => run(onRecentFiles)} style={itemStyle}><span>📁 My Recent Files</span>{typeof fileCount === "number" && fileCount > 0 ? <span style={{ fontSize: "10px", color: sideMuted }}>{fileCount}</span> : null}</button>
+        <button type="button" role="menuitem" onClick={() => run(onBilling)} style={itemStyle}><span>💳 Billing &amp; Plans</span><span style={{ fontSize: "10px", color: sideMuted }}>{planLabel} ▸</span></button>
+        {showSupport && (
+          <a role="menuitem" href="mailto:support@pdflexi.com?subject=Priority%20support" onClick={onClose} style={{ ...itemStyle, textDecoration: "none" }}><span>🎧 Priority Support</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></a>
+        )}
+        {showCompany && (
+          <button type="button" role="menuitem" onClick={() => run(onCompanySettings)} style={itemStyle}><span>🏢 Company Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+        )}
+        <div style={{ padding: "6px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600, borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px" }}>SETTINGS</div>
+        <button type="button" role="menuitem" onClick={() => run(onNotifications)} style={itemStyle}>
+          <span>🔔 Notifications</span>
+          {unread > 0 ? <span style={{ fontSize: "10px", background: "#7C3AED", color: "white", padding: "2px 6px", borderRadius: "999px" }}>{unread}</span> : null}
+        </button>
+        <button type="button" role="menuitem" onClick={() => run(onPrivacy)} style={itemStyle}><span>🔒 Privacy &amp; Terms</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+        <button type="button" role="menuitem" onClick={() => { onClose(); void onLogout(); }} style={{ ...itemStyle, color: "#F87171", borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px" }}>🚪 Log out</button>
       </div>
     </>
-  ) : null;
+  );
 }

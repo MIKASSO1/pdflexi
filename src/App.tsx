@@ -5,6 +5,10 @@ import { hasAuthCallback, useAuth } from "./features/auth/AuthProvider";
 import AuthModal from "./features/auth/AuthModal";
 import Sidebar from "./components/Sidebar";
 import { WhyPrivatePage, LegalPage, HowPage, PlansPage } from "./features/pages/StaticPages";
+import { ProfilePage, AccountSettingsPage, BillingPage, NotificationsPage, RecentFilesPage, CompanySettingsPage } from "./features/account/AccountPages";
+import type { ViewName } from "./app/router";
+import { loadNotifications, loadUserFiles, planOf } from "./lib/accountData";
+import { supabase } from "./lib/supabaseClient";
 import { HomePage } from "./features/home/HomePage";
 import { RightBar } from "./features/shell/RightBar";
 import { chatPlaceholders, getFileInfo } from "./data/showcase";
@@ -30,7 +34,7 @@ export default function App() {
   const router = routerRef.current;
   // Landing: the homepage always opens first. A leftover #/workspace (e.g. after a
   // refresh while editing) would otherwise restore the workspace instead of the home page.
-  const [view, setView] = useState<'homepage' | 'workspace' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private'>(() => {
+  const [view, setView] = useState<ViewName>(() => {
     const initial = router.allowed(router.current()) ? router.current() : 'homepage';
     if (initial === 'workspace') {
       router.navigate('homepage', { replace: true });
@@ -50,6 +54,9 @@ export default function App() {
     if (view === 'homepage' || view === 'how' || view === 'privacy' || view === 'terms' || view === 'why-private') lastPageViewRef.current = view;
   }, [view]);
   const [pendingFile, setPendingFile] = useState<any | null>(null);
+  // The menu badge must be a real count: it is re-read from the user's notifications
+  const [unreadNotifications, setUnreadNotifications] = useState(0);
+  const [recentFileCount, setRecentFileCount] = useState(0);
   const [pendingMsg, setPendingMsg] = useState<string | undefined>(undefined);
   const [fileName, setFileName] = useState("No file selected yet");
   const [dragOver, setDragOver] = useState(false);
@@ -61,15 +68,26 @@ export default function App() {
   const [userMenuOpen, setUserMenuOpen] = useState(false); // مغلوق عند فتح الموقع - يفتحه المستخدم بيده
   const [circleOpen, setCircleOpen] = useState(false);
   const [sidebarRecentOpen, setSidebarRecentOpen] = useState(false);
-  const [menuProjectsOpen, setMenuProjectsOpen] = useState(false); // مغلوق عند فتح الموقع
-  const [menuRecentOpen, setMenuRecentOpen] = useState(false); // مغلوق عند فتح الموقع
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [typedText, setTypedText] = useState("");
   const [isDeleting, setIsDeleting] = useState(false);
   const [loopNum, setLoopNum] = useState(0);
   const [showAllPdfs, setShowAllPdfs] = useState(false);
-  const { session, status: authStatus, ready: authReady, needsOnboarding, signOut, displayName, avatarUrl, oauthError } = useAuth();
+  const { session, status: authStatus, ready: authReady, needsOnboarding, signOut, displayName, avatarUrl, oauthError, profile } = useAuth();
   const isLoggedIn = Boolean(session); // GUEST BY DEFAULT - Sign In + Get Started show. Set by the Supabase session.
+  // The menu badge must be a real count: it is re-read from the user's own rows
+  // whenever the session changes or the account pages are left.
+  useEffect(() => {
+    if (!supabase || !session) { setUnreadNotifications(0); setRecentFileCount(0); return; }
+    let active = true;
+    loadNotifications(supabase, session.user.id)
+      .then((rows) => { if (active) setUnreadNotifications(rows.filter((row) => !row.read).length); })
+      .catch(() => { if (active) setUnreadNotifications(0); });
+    loadUserFiles(supabase, session.user.id)
+      .then((files) => { if (active) setRecentFileCount(files.length); })
+      .catch(() => { if (active) setRecentFileCount(0); });
+    return () => { active = false; };
+  }, [session?.user.id, view]);
   const [authView, setAuthView] = useState<'login' | 'signup' | null>(null);
   const [profileEdit, setProfileEdit] = useState(false);
   const autoOnboardedRef = useRef<string | null>(null);
@@ -262,7 +280,8 @@ export default function App() {
     goWorkspace(fileName === "No file selected yet" ? "My PDF.pdf" : fileName, `I want to ${tool.en}`);
   };
   const handleUserClick = () => { setUserMenuOpen(!userMenuOpen); setShowSettingsPopup(false); setShowHelpPopup(false); };
-  const navTo = (v: 'homepage' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private') => { router.navigate(v); setMobileMenuOpen(false); setUserMenuOpen(false); setShowSettingsPopup(false); setShowHelpPopup(false); window.scrollTo(0,0); };
+  const navTo = (v: ViewName) => { router.navigate(v); setMobileMenuOpen(false); setUserMenuOpen(false); setShowSettingsPopup(false); setShowHelpPopup(false); window.scrollTo(0,0); };
+  const profilePlan = planOf(profile?.plan);
 
   useEffect(() => {
     const current = chatPlaceholders[loopNum % chatPlaceholders.length];
@@ -280,7 +299,31 @@ export default function App() {
   }, [typedText, isDeleting, loopNum]);
 
 
-  const userMenu = <UserMenu userMenuOpen={userMenuOpen} setUserMenuOpen={setUserMenuOpen} menuRecentOpen={menuRecentOpen} setMenuRecentOpen={setMenuRecentOpen} menuProjectsOpen={menuProjectsOpen} setMenuProjectsOpen={setMenuProjectsOpen} accountType={accountType} isSun={isSun} sideText={sideText} sideMuted={sideMuted} sideCard={sideCard} sideCardBorder={sideCardBorder} navTo={navTo} userName={displayName} userEmail={session?.user.email ?? null} userAvatar={avatarUrl} onProfile={() => { if (needsOnboarding) setAuthView('login'); else setProfileEdit(true); }} onLogout={async () => { setProfileEdit(false); setAuthView(null); await signOut(); router.navigate('homepage'); }} />;
+  const userMenu = (
+    <UserMenu
+      userMenuOpen={userMenuOpen}
+      setUserMenuOpen={setUserMenuOpen}
+      isSun={isSun}
+      sideText={sideText}
+      sideMuted={sideMuted}
+      sideCard={sideCard}
+      sideCardBorder={sideCardBorder}
+      name={displayName}
+      email={session?.user.email ?? null}
+      plan={profilePlan}
+      unread={unreadNotifications}
+      fileCount={recentFileCount}
+      onClose={() => setUserMenuOpen(false)}
+      onProfile={() => navTo('profile')}
+      onAccountSettings={() => navTo('account-settings')}
+      onRecentFiles={() => navTo('recent-files')}
+      onBilling={() => navTo('billing')}
+      onNotifications={() => navTo('notifications')}
+      onPrivacy={() => navTo('privacy')}
+      onCompanySettings={() => navTo('company-settings')}
+      onLogout={async () => { setProfileEdit(false); setAuthView(null); await signOut(); router.navigate('homepage'); }}
+    />
+  );
 
   const sidebarContent = <Sidebar isSun={true} sideText={sideText} sideMuted={sideMuted} sideFaint={sideFaint} sideCard={sideCard} sideCardBorder={sideCardBorder} setMobileMenuOpen={setMobileMenuOpen} accountType={accountType} setAccountType={setAccountType} setChat={setChat} freeOpen={freeOpen} setFreeOpen={setFreeOpen} proOpen={proOpen} setProOpen={setProOpen} handleToolClick={handleToolClick} goWorkspace={goWorkspace} navTo={navTo} sidebarRecentOpen={sidebarRecentOpen} setSidebarRecentOpen={setSidebarRecentOpen} activeTool={activeTool} />;
 
@@ -366,6 +409,22 @@ export default function App() {
       </>
     );
   }
+  // Account pages are full pages of their own: the site chrome would duplicate the
+  // "Back to site" control they already carry.
+  const accountPage = (() => {
+    const params = { onBack: () => navTo('homepage'), onNavigate: navTo } as const;
+    switch (view) {
+      case 'profile': return <ProfilePage {...params} />;
+      case 'account-settings': return <AccountSettingsPage {...params} />;
+      case 'billing': return <BillingPage {...params} />;
+      case 'notifications': return <NotificationsPage {...params} />;
+      case 'recent-files': return <RecentFilesPage {...params} />;
+      case 'company-settings': return <CompanySettingsPage {...params} />;
+      default: return null;
+    }
+  })();
+  if (accountPage) return <>{accountPage}{authModal}</>;
+
   if (baseView === 'why-private') return <>{behind(<WhyPrivatePage {...pageProps} />)}{plansModal}{authModal}</>;
   if (baseView === 'privacy' || baseView === 'terms') return <>{behind(<LegalPage {...pageProps} />)}{plansModal}{authModal}</>;
   if (baseView === 'how') return <>{behind(<HowPage {...pageProps} />)}{plansModal}{authModal}</>;

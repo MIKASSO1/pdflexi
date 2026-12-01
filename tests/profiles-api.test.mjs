@@ -167,19 +167,34 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(provider, /onAuthStateChange\(/);
   assert.doesNotMatch(header, /kamalhohoud2/);
 
-  // Signed in: avatar + name + the account menu with My Profile and Log out.
+  // Signed in: the header shows only the account icon, and the menu carries the account.
   assert.match(header, /userAvatar \? \(/);
   assert.match(header, /role="menu"/);
   assert.match(header, />👤 My Profile</);
+  assert.match(header, />⚙ Account Settings</);
+  assert.match(header, />📁 My Recent Files</);
+  assert.match(header, />💳 Billing &amp; Plans</);
+  assert.match(header, />🔔 Notifications</);
+  assert.match(header, />🔒 Privacy &amp; Terms</);
   assert.match(header, />🚪 Log out</);
-  // The menu shows the signed-in identity, not a hardcoded person.
-  assert.match(header, /\{accountName\}/);
-  assert.match(header, /\{userEmail \|\| "Signed in"\}/);
-  assert.match(app, /userName=\{displayName\}/);
-  assert.match(app, /userEmail=\{session\?\.user\.email \?\? null\}/);
+  // Removed for good: the fake projects and the credits block moved to Billing.
+  assert.doesNotMatch(header, /Projects \(2\)/);
+  assert.doesNotMatch(header, /CREDITS & PLAN/);
+  // No avatar inside the menu itself, only the name and the real email.
+  const menuSource = header.slice(header.indexOf("export function UserMenu"));
+  assert.doesNotMatch(menuSource, /<img/);
+  assert.match(header, /\{name \|\| "Your account"\}/);
+  assert.match(header, /\{email \|\| "—"\}/);
+  // The badge is one of the four plans and the extras follow the plan.
+  assert.match(header, /const planLabels: Record<string, string> = \{ free: "Free", core: "Core", professional: "Professional", enterprise: "Enterprise" \}/);
+  assert.match(header, /const showSupport = plan === "professional" \|\| plan === "enterprise"/);
+  assert.match(header, /const showCompany = plan === "enterprise"/);
+  assert.match(app, /name=\{displayName\}/);
+  assert.match(app, /email=\{session\?\.user\.email \?\? null\}/);
+  assert.match(app, /plan=\{profilePlan\}/);
   assert.match(app, /onLogout=\{async \(\) => \{/);
   // Log out goes through the real session.
-  assert.match(header, /void onLogout\?\.\(\)/);
+  assert.match(header, /void onLogout\(\)/);
 
   // Returned from Google with an incomplete profile: onboarding opens, not the dashboard.
   assert.match(app, /if \(!session \|\| !needsOnboarding\) return;/);

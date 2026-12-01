@@ -9,7 +9,13 @@ export type ViewName =
   | "plans"
   | "privacy"
   | "terms"
-  | "why-private";
+  | "why-private"
+  | "profile"
+  | "account-settings"
+  | "billing"
+  | "notifications"
+  | "recent-files"
+  | "company-settings";
 
 const PATH_TO_VIEW: Record<string, ViewName> = {
   "": "homepage",
@@ -20,6 +26,12 @@ const PATH_TO_VIEW: Record<string, ViewName> = {
   "/privacy": "privacy",
   "/terms": "terms",
   "/why-private": "why-private",
+  "/profile": "profile",
+  "/account-settings": "account-settings",
+  "/billing": "billing",
+  "/notifications": "notifications",
+  "/recent-files": "recent-files",
+  "/company-settings": "company-settings",
 };
 
 const VIEW_TO_PATH: Record<ViewName, string> = {
@@ -30,11 +42,25 @@ const VIEW_TO_PATH: Record<ViewName, string> = {
   privacy: "/privacy",
   terms: "/terms",
   "why-private": "/why-private",
+  profile: "/profile",
+  "account-settings": "/account-settings",
+  billing: "/billing",
+  notifications: "/notifications",
+  "recent-files": "/recent-files",
+  "company-settings": "/company-settings",
 };
 
 // Routes that require a signed-in user. The router itself cannot read the
 // Supabase session, so the auth provider reports it through setRouterAuthenticated.
-const REQUIRE_AUTH: ReadonlySet<ViewName> = new Set<ViewName>(["workspace"]);
+const REQUIRE_AUTH: ReadonlySet<ViewName> = new Set<ViewName>([
+  "workspace",
+  "profile",
+  "account-settings",
+  "billing",
+  "notifications",
+  "recent-files",
+  "company-settings",
+]);
 
 let authenticated = false;
 
