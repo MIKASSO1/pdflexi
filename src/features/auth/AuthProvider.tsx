@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import type { EmailOtpType, Session, SupabaseClient } from "@supabase/supabase-js";
 import { setRouterAuthenticated } from "../../app/router";
-import { missingConfigMessage, supabase } from "../../lib/supabaseClient";
+import { AUTH_STORAGE_KEY, missingConfigMessage, supabase } from "../../lib/supabaseClient";
 
 export type AccountType = "personal" | "enterprise";
 
@@ -115,24 +115,56 @@ const AUTH_CALLBACK_AT_LOAD: AuthCallback = readAuthCallback();
  *  once per page load and every mount shares the outcome. */
 let authRedirect: Promise<{ error: string | null }> | null = null;
 
+/** A failed exchange leaves the PKCE verifier behind when the callback carried no flow
+ *  id (the SDK only knows which slot to delete when it can name the flow), so clear it
+ *  here: a stale verifier would be picked up by the next sign-in attempt. */
+function clearOrphanedVerifiers() {
+  if (typeof window === "undefined") return;
+  try {
+    const store = window.localStorage;
+    const keys: string[] = [];
+    for (let i = 0; i < store.length; i += 1) {
+      const key = store.key(i);
+      if (key && key.startsWith(`${AUTH_STORAGE_KEY}-flow`) && key.endsWith("-code-verifier")) keys.push(key);
+    }
+    keys.push(`${AUTH_STORAGE_KEY}-flows-code-verifier`, `${AUTH_STORAGE_KEY}-code-verifier`);
+    for (const key of keys) store.removeItem(key);
+  } catch {
+    /* storage can be blocked; the sign-in error is already being reported */
+  }
+}
+
 function consumeAuthRedirect(client: SupabaseClient): Promise<{ error: string | null }> {
   if (!authRedirect) {
     authRedirect = (async () => {
       const cb = AUTH_CALLBACK_AT_LOAD;
       if (cb.error) return { error: cb.error };
+      const failed = (message: string) => {
+        // Kept on the console so a production report carries the real cause even after
+        // the sheet has been dismissed.
+        console.warn("[auth] sign-in callback failed:", message);
+        clearOrphanedVerifiers();
+        return { error: message };
+      };
       if (cb.code) {
-        const { error } = await client.auth.exchangeCodeForSession(cb.code, cb.flowId ? { flowId: cb.flowId } : undefined);
-        return { error: error ? error.message : null };
+        let { error } = await client.auth.exchangeCodeForSession(cb.code, cb.flowId ? { flowId: cb.flowId } : undefined);
+        // The SDK looks the verifier up in the slot named by ?sb_flow_id and fails fast
+        // when that slot is missing. Retry once without the flow id: that path uses the
+        // fixed key the SDK dual-writes, which recovers flow ids from older links.
+        if (error && cb.flowId && /verifier|pkce|flow/i.test(error.message)) {
+          ({ error } = await client.auth.exchangeCodeForSession(cb.code));
+        }
+        return error ? failed(error.message) : { error: null };
       }
       // Supabase also returns implicit callbacks (#access_token=...) and email links
       // (?token_hash=&type=). Both used to be dropped in silence: no session, no error.
       if (cb.accessToken && cb.refreshToken) {
         const { error } = await client.auth.setSession({ access_token: cb.accessToken, refresh_token: cb.refreshToken });
-        return { error: error ? error.message : null };
+        return error ? failed(error.message) : { error: null };
       }
       if (cb.tokenHash && cb.otpType) {
         const { error } = await client.auth.verifyOtp({ token_hash: cb.tokenHash, type: cb.otpType as EmailOtpType });
-        return { error: error ? error.message : null };
+        return error ? failed(error.message) : { error: null };
       }
       return { error: null };
     })().catch((err: unknown) => ({ error: err instanceof Error ? err.message : String(err) }));

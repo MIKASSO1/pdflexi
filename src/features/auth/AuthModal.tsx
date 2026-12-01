@@ -32,6 +32,12 @@ export function authErrorMessage(error: unknown): string {
   if (/user already registered/i.test(raw)) return "An account already exists for that email. Sign in instead.";
   if (/password should be at least/i.test(raw)) return "Passwords need at least 6 characters.";
   if (/rate limit|too many/i.test(raw)) return "Too many attempts. Wait a minute and try again.";
+  if (/unable to exchange external code|exchange external code/i.test(raw)) {
+    return `Sign-in could not be completed (${raw}). Supabase swapped your Google code and Google refused it: in Supabase → Authentication → Providers → Google the Authorized redirect URI must be https://<your-project>.supabase.co/auth/v1/callback and the client secret must match. Then sign in again.`;
+  }
+  if (/code verifier|pkce|flow state/i.test(raw)) {
+    return `Sign-in could not be completed (${raw}). The code verifier saved when the Google window opened is missing from this browser: retry here without clearing site data, and allow local storage for pdflexi.vercel.app.`;
+  }
   if (/failed to fetch|network/i.test(raw)) return "Could not reach the server. Check your connection and try again.";
   return raw || "Something went wrong. Try again.";
 }
@@ -100,7 +106,11 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
   // A failed Google/Microsoft round trip comes back as ?error_description=...; show it once.
   useEffect(() => {
     if (!oauthError) return;
-    setError(oauthError);
+    // The providers screen is the only one that shows this message, so land there
+    // before handing the text over.
+    setScreen("providers");
+    setBusy(null);
+    setError(authErrorMessage(oauthError));
     clearOAuthError();
   }, [oauthError, clearOAuthError]);
 

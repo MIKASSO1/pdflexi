@@ -145,6 +145,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   const header = src("src/components/Header.tsx");
   const app = src("src/App.tsx");
   const provider = src("src/features/auth/AuthProvider.tsx");
+  const modal = src("src/features/auth/AuthModal.tsx");
   const client = src("src/lib/supabaseClient.ts");
 
   // Session survives a refresh on the deployed host: stored locally, PKCE callback.
@@ -178,4 +179,16 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(app, /if \(!session \|\| !needsOnboarding\) return;/);
   assert.match(app, /setAuthView\('login'\)/);
   assert.match(app, /forceOnboarding=\{profileEdit\}/);
+
+  // The sheet must survive a failed exchange: it closes only when a session exists,
+  // otherwise the modal's own clearOAuthError() tore it down and hid the reason.
+  assert.match(app, /if \(!callbackReturn \|\| signingIn \|\| !session\) return;/);
+  // A verifier-missing failure is retried without the flow id, and the leftovers are
+  // cleared so the next attempt does not inherit a spent verifier.
+  assert.match(provider, /exchangeCodeForSession\(cb\.code\)/);
+  assert.match(provider, /clearOrphanedVerifiers\(\)/);
+  assert.match(provider, /console\.warn\("\[auth\] sign-in callback failed:"/);
+  // The callback reason reaches the sheet as readable text, not a bare provider string.
+  assert.match(modal, /setError\(authErrorMessage\(oauthError\)\)/);
+  assert.match(modal, /Sign-in could not be completed \(\$\{raw\}\)/);
 });

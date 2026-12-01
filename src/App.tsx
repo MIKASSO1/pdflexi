@@ -109,10 +109,13 @@ export default function App() {
   useEffect(() => {
     if (signingIn) setAuthView((current) => current ?? 'login');
   }, [signingIn]);
+  // Close only once a session actually exists. Closing on "no error" tore the sheet
+  // down the moment the modal took the message, which made every failed return look
+  // like it had silently done nothing.
   useEffect(() => {
-    if (!callbackReturn || signingIn || oauthError) return;
+    if (!callbackReturn || signingIn || !session) return;
     setAuthView((current) => (current === 'login' ? null : current));
-  }, [callbackReturn, signingIn, oauthError]);
+  }, [callbackReturn, signingIn, session]);
 
   // AUTH: once signed in, finish onboarding or continue to the workspace.
   useEffect(() => {

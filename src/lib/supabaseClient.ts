@@ -25,6 +25,8 @@ export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);
 // detectSessionInUrl stays off: the callback is exchanged explicitly in
 // AuthProvider, where a failure is surfaced instead of being swallowed while the
 // header quietly stays signed out.
+export const AUTH_STORAGE_KEY = "pdflexi-auth";
+
 export const supabase: SupabaseClient | null = isSupabaseConfigured
   ? createClient(supabaseUrl, supabaseAnonKey, {
       auth: {
@@ -32,7 +34,7 @@ export const supabase: SupabaseClient | null = isSupabaseConfigured
         autoRefreshToken: true,
         detectSessionInUrl: false,
         flowType: "pkce",
-        storageKey: "pdflexi-auth",
+        storageKey: AUTH_STORAGE_KEY,
       },
     })
   : null;
