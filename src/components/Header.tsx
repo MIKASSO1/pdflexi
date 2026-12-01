@@ -13,16 +13,14 @@ interface HeaderProps {
   sideMuted: string;
   isLoggedIn: boolean;
   userName?: string;
-  userEmail?: string | null;
   userAvatar?: string | null;
   /** False while the stored session is still being restored — the auth slot stays empty so it never flashes "Sign In". */
   authReady?: boolean;
-  onProfile?: () => void;
-  onLogout?: () => void;
   onAuthRequest?: (mode: 'login' | 'signup') => void;
   view: string;
   handleUserClick: () => void;
   navTo: (v: 'homepage' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private') => void;
+  userMenuOpen: boolean;
   setUserMenuOpen: (v: boolean) => void;
   setMobileMenuOpen: (v: boolean) => void;
   circleOpen: boolean;
@@ -35,13 +33,12 @@ interface HeaderProps {
   setShowSettingsPopup: (v: boolean) => void;
 }
 
-export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerBorder, sideBg, sideBorder, sideText, sideMuted, isLoggedIn, userName, userEmail, userAvatar, authReady = true, onProfile, onLogout, onAuthRequest, view, handleUserClick, navTo, setUserMenuOpen, setMobileMenuOpen, circleOpen, setCircleOpen, rightActive, setRightActive, rightHover, setRightHover, setShowHelpPopup, setShowSettingsPopup }: HeaderProps) {
+export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerBorder, sideBg, sideBorder, sideText, sideMuted, isLoggedIn, userName, userAvatar, authReady = true, onAuthRequest, view, handleUserClick, navTo, userMenuOpen, setUserMenuOpen, setMobileMenuOpen, circleOpen, setCircleOpen, rightActive, setRightActive, rightHover, setRightHover, setShowHelpPopup, setShowSettingsPopup }: HeaderProps) {
   const headerText = isCanvasSun ? '#FFFFFF' : '#1D4ED8';
   const headerSubText = isCanvasSun ? 'rgba(255,255,255,0.75)' : '#475569';
   const displayName = (userName ?? '').trim() || 'Your account';
   const initial = displayName.charAt(0).toUpperCase() || 'U';
   const [bellOpen, setBellOpen] = useState(false);
-  const [profileOpen, setProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState<{ id: number; title: string; time: string; read: boolean }[]>([]);
   const unreadCount = notifications.filter((n) => !n.read).length;
   return (
@@ -91,62 +88,25 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
                 </div>
               )}
             </div>
-            <div style={{ position: "relative", flexShrink: 0 }}>
-              <button
-                type="button"
-                onClick={() => { setBellOpen(false); setProfileOpen((v) => !v); }}
-                aria-haspopup="menu"
-                aria-expanded={profileOpen}
-                aria-label={`Account menu for ${displayName}`}
-                style={{ display: "flex", alignItems: "center", gap: "9px", background: "none", border: "none", padding: 0, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit", borderRadius: "999px" }}
-              >
-                {userAvatar ? (
-                  <img src={userAvatar} alt="" width={32} height={32} referrerPolicy="no-referrer" style={{ width: "32px", height: "32px", borderRadius: "999px", objectFit: "cover", flexShrink: 0, border: `1px solid ${headerBorder}` }} />
-                ) : (
-                  <span style={{ width: "32px", height: "32px", borderRadius: "999px", background: "#2563EB", display: "grid", placeItems: "center", color: "white", fontWeight: 600, fontSize: "13px", flexShrink: 0 }}>{initial}</span>
-                )}
-                <span style={{ lineHeight: 1.25, textAlign: "left" }} className="hideOnSmall">
-                  <span style={{ display: "block", fontSize: "13px", fontWeight: 600, color: headerText }}>{displayName}</span>
-                  <span style={{ display: "block", fontSize: "11px", fontWeight: 500, color: headerSubText }}>Signed in</span>
-                </span>
-                <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={headerText} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="hideOnSmall" style={{ transform: profileOpen ? "rotate(180deg)" : "none", transition: "transform 120ms ease-out" }}><path d="m6 9 6 6 6-6" /></svg>
-              </button>
-              {profileOpen && (
-                <>
-                  <div onClick={() => setProfileOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 189, cursor: "default" }} />
-                  <div
-                    role="menu"
-                    aria-label="Account"
-                    style={{ position: "absolute", top: "calc(100% + 10px)", right: 0, minWidth: "220px", background: isCanvasSun ? "#0B1430" : "#FFFFFF", border: `1px solid ${headerBorder}`, borderRadius: "12px", boxShadow: "0 16px 40px rgba(15,23,42,0.18)", padding: "6px", zIndex: 190 }}
-                  >
-                    <div style={{ padding: "10px 12px 8px", borderBottom: `1px solid ${headerBorder}` }}>
-                      <div style={{ fontSize: "13px", fontWeight: 700, color: isCanvasSun ? "#FFFFFF" : "#0F172A", overflow: "hidden", textOverflow: "ellipsis" }}>{displayName}</div>
-                      {userEmail && (
-                        <div style={{ fontSize: "11.5px", color: isCanvasSun ? "rgba(255,255,255,0.7)" : "#64748B", overflow: "hidden", textOverflow: "ellipsis", marginTop: "2px" }}>{userEmail}</div>
-                      )}
-                    </div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => { setProfileOpen(false); (onProfile ?? handleUserClick)(); }}
-                      style={{ display: "flex", alignItems: "center", gap: "9px", width: "100%", minHeight: "40px", padding: "9px 12px", marginTop: "4px", background: "none", border: "none", borderRadius: "8px", cursor: "pointer", fontFamily: "inherit", fontSize: "13px", fontWeight: 500, color: isCanvasSun ? "#FFFFFF" : "#0F172A", textAlign: "left" }}
-                    >
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="4" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" /></svg>
-                      Profile
-                    </button>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      onClick={() => { setProfileOpen(false); void onLogout?.(); }}
-                      style={{ display: "flex", alignItems: "center", gap: "9px", width: "100%", minHeight: "40px", padding: "9px 12px", background: "none", border: "none", borderRadius: "8px", cursor: "pointer", fontFamily: "inherit", fontSize: "13px", fontWeight: 500, color: isCanvasSun ? "#FFFFFF" : "#0F172A", textAlign: "left" }}
-                    >
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4" /><path d="m16 17 5-5-5-5" /><path d="M21 12H9" /></svg>
-                      Log out
-                    </button>
-                  </div>
-                </>
+            <button
+              type="button"
+              onClick={() => { setBellOpen(false); handleUserClick(); }}
+              aria-haspopup="menu"
+              aria-expanded={userMenuOpen}
+              aria-label={`Account menu for ${displayName}`}
+              style={{ display: "flex", alignItems: "center", gap: "9px", background: "none", border: "none", padding: 0, cursor: "pointer", whiteSpace: "nowrap", fontFamily: "inherit", borderRadius: "999px", flexShrink: 0 }}
+            >
+              {userAvatar ? (
+                <img src={userAvatar} alt="" width={32} height={32} referrerPolicy="no-referrer" style={{ width: "32px", height: "32px", borderRadius: "999px", objectFit: "cover", flexShrink: 0, border: `1px solid ${headerBorder}` }} />
+              ) : (
+                <span style={{ width: "32px", height: "32px", borderRadius: "999px", background: "#2563EB", display: "grid", placeItems: "center", color: "white", fontWeight: 600, fontSize: "13px", flexShrink: 0 }}>{initial}</span>
               )}
-            </div>
+              <span style={{ lineHeight: 1.25, textAlign: "left" }} className="hideOnSmall">
+                <span style={{ display: "block", fontSize: "13px", fontWeight: 600, color: headerText }}>{displayName}</span>
+                <span style={{ display: "block", fontSize: "11px", fontWeight: 500, color: headerSubText }}>Signed in</span>
+              </span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke={headerText} strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" className="hideOnSmall" style={{ transform: userMenuOpen ? "rotate(180deg)" : "none", transition: "transform 120ms ease-out" }}><path d="m6 9 6 6 6-6" /></svg>
+            </button>
           </>
         ) : authReady ? (
           <>
@@ -204,20 +164,33 @@ interface UserMenuProps {
   sideCard: string;
   sideCardBorder: string;
   navTo: (v: 'homepage' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private') => void;
+  /** The signed-in account: these three replace the old hardcoded "Kamal" identity. */
+  userName?: string | null;
+  userEmail?: string | null;
+  userAvatar?: string | null;
+  onProfile?: () => void;
+  onLogout?: () => void;
 }
 
-export function UserMenu({ userMenuOpen, setUserMenuOpen, menuRecentOpen, setMenuRecentOpen, menuProjectsOpen, setMenuProjectsOpen, accountType, isSun, sideText, sideMuted, sideCard, sideCardBorder, navTo }: UserMenuProps) {
+export function UserMenu({ userMenuOpen, setUserMenuOpen, menuRecentOpen, setMenuRecentOpen, menuProjectsOpen, setMenuProjectsOpen, accountType, isSun, sideText, sideMuted, sideCard, sideCardBorder, navTo, userName, userEmail, userAvatar, onProfile, onLogout }: UserMenuProps) {
+  const accountName = (userName ?? '').trim() || 'Your account';
+  const accountInitial = accountName.charAt(0).toUpperCase() || 'U';
+  const runAndClose = (action?: () => void) => { setUserMenuOpen(false); action?.(); };
   return userMenuOpen ? (
     <>
       <div onClick={() => setUserMenuOpen(false)} style={{ position: "fixed", inset: 0, background: "transparent", zIndex: 199 }} />
-      <div style={{ position: "fixed", right: "16px", top: "65px", width: "292px", maxHeight: "calc(100vh - 32px)", overflow: "visible", background: isSun ? '#FFFFFF' : '#1A1A24', border: `1px solid ${sideCardBorder}`, borderRadius: "16px", padding: "6px", zIndex: 200, boxShadow: isSun ? "0 20px 40px rgba(0,0,0,0.15)" : "0 20px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05)" }}>
+      <div role="menu" aria-label="Account" style={{ position: "fixed", right: "16px", top: "65px", width: "292px", maxHeight: "calc(100vh - 32px)", overflow: "visible", background: isSun ? '#FFFFFF' : '#1A1A24', border: `1px solid ${sideCardBorder}`, borderRadius: "16px", padding: "6px", zIndex: 200, boxShadow: isSun ? "0 20px 40px rgba(0,0,0,0.15)" : "0 20px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05)" }}>
         <div style={{ padding: "10px", borderBottom: `1px solid ${sideCardBorder}`, marginBottom: "4px", display: "flex", gap: "10px", alignItems: "center" }}>
-          <div style={{ width: "36px", height: "36px", borderRadius: "999px", background: "#7C3AED", display: "grid", placeItems: "center", color: "white", fontWeight: 700, fontSize: "14px", flexShrink: 0 }}>K</div>
-          <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: "13px", fontWeight: 600, color: sideText }}>{accountType === 'company' ? "Kamal • Acme Law" : accountType === 'professional' ? "Kamal • Lawyer" : "Kamal"}</div><div style={{ fontSize: "11px", color: sideMuted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{accountType === 'company' ? "kamal@acme-law.com • Admin" : "kamal@pdflexi.com"}</div></div>
+          {userAvatar ? (
+            <img src={userAvatar} alt="" width={36} height={36} referrerPolicy="no-referrer" style={{ width: "36px", height: "36px", borderRadius: "999px", objectFit: "cover", flexShrink: 0 }} />
+          ) : (
+            <div style={{ width: "36px", height: "36px", borderRadius: "999px", background: "#7C3AED", display: "grid", placeItems: "center", color: "white", fontWeight: 700, fontSize: "14px", flexShrink: 0 }}>{accountInitial}</div>
+          )}
+          <div style={{ flex: 1, minWidth: 0 }}><div style={{ fontSize: "13px", fontWeight: 600, color: sideText, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{accountName}</div><div style={{ fontSize: "11px", color: sideMuted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{userEmail || "Signed in"}</div></div>
           <span style={{ fontSize: "10px", fontWeight: 700, color: accountType === 'company' ? "#111" : accountType === 'professional' ? "#1E40AF" : "#7C3AED", background: accountType === 'company' ? "#F3F4F6" : accountType === 'professional' ? "#EFF6FF" : "rgba(124,58,237,0.1)", padding: "3px 8px", borderRadius: "999px", whiteSpace: "nowrap" }}>{accountType === 'company' ? "Enterprise" : accountType === 'professional' ? "Teams" : "Free plan"}</span>
         </div>
         <div style={{ padding: "6px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600 }}>MY ACCOUNT</div>
-        <div style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center" }}><span>👤 My Profile</span><span style={{ fontSize: "10px", color: sideMuted }}>Name • Email • Language ▸</span></div>
+        <div role="button" tabIndex={0} onClick={() => runAndClose(onProfile)} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); runAndClose(onProfile); } }} style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center" }}><span>👤 My Profile</span><span style={{ fontSize: "10px", color: sideMuted }}>Name • Email • Language ▸</span></div>
         <div style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center" }}><span>⚙ Account Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>Password • Preferences ▸</span></div>
         <div style={{ padding: "8px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600 }}>MY FILES</div>
         <div style={{ position: "relative" }}>
@@ -254,7 +227,7 @@ export function UserMenu({ userMenuOpen, setUserMenuOpen, menuRecentOpen, setMen
         <div style={{ padding: "6px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600 }}>SETTINGS</div>
         <div style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between" }}>🔔 Notifications <span style={{ fontSize: "10px", background: "#7C3AED", color: "white", padding: "2px 6px", borderRadius: "999px" }}>3</span></div>
         <div onClick={() => navTo('privacy')} style={{ padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px" }}>🔒 Privacy & Terms</div>
-        <div style={{ padding: "8px 10px", fontSize: "12px", color: "#F87171", cursor: "pointer", borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px", borderRadius: "6px" }}>🚪 Log out</div>
+        <div role="button" tabIndex={0} onClick={() => { runAndClose(); void onLogout?.(); }} onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); runAndClose(); void onLogout?.(); } }} style={{ padding: "8px 10px", fontSize: "12px", color: "#F87171", cursor: "pointer", borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px", borderRadius: "6px" }}>🚪 Log out</div>
       </div>
     </>
   ) : null;

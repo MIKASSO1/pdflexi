@@ -167,13 +167,19 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(provider, /onAuthStateChange\(/);
   assert.doesNotMatch(header, /kamalhohoud2/);
 
-  // Signed in: avatar + name + dropdown with Profile and Log out.
+  // Signed in: avatar + name + the account menu with My Profile and Log out.
   assert.match(header, /userAvatar \? \(/);
   assert.match(header, /role="menu"/);
-  assert.match(header, />\s*Profile\s*</);
-  assert.match(header, />\s*Log out\s*</);
-  assert.match(app, /userAvatar=\{avatarUrl\}/);
+  assert.match(header, />👤 My Profile</);
+  assert.match(header, />🚪 Log out</);
+  // The menu shows the signed-in identity, not a hardcoded person.
+  assert.match(header, /\{accountName\}/);
+  assert.match(header, /\{userEmail \|\| "Signed in"\}/);
+  assert.match(app, /userName=\{displayName\}/);
+  assert.match(app, /userEmail=\{session\?\.user\.email \?\? null\}/);
   assert.match(app, /onLogout=\{async \(\) => \{/);
+  // Log out goes through the real session.
+  assert.match(header, /void onLogout\?\.\(\)/);
 
   // Returned from Google with an incomplete profile: onboarding opens, not the dashboard.
   assert.match(app, /if \(!session \|\| !needsOnboarding\) return;/);
