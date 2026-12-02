@@ -6,7 +6,6 @@ import { useModalA11y } from "./useModalA11y";
 import AccountTypeStep from "./AccountTypeStep";
 import PersonalPurposeStep from "./PersonalPurposeStep";
 import EnterpriseIndustryStep, { INDUSTRIES } from "./EnterpriseIndustryStep";
-import InterestsStep from "./InterestsStep";
 
 export type AuthMode = "login" | "signup";
 
@@ -279,8 +278,8 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
 
   const stageIndex =
     stage === "accountType" ? 1 : stage === "company" || stage === "details" ? 2 : 3;
-  // Company runs three steps (type → company → interests); personal keeps four.
-  const totalSteps = accountType === "enterprise" ? 3 : 4;
+  // Both paths run three steps: type → about → inbox.
+  const totalSteps = 3;
 
   const saveCompany = async (skip: boolean) => {
     if (!skip && companyName.trim().length < 2) {
@@ -329,10 +328,6 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       setObError("Tell us the company name.");
       return;
     }
-    if (otherActive && interestOther.trim().length < 2) {
-      setObError("Write your field, or tap Other again to hide the box.");
-      return;
-    }
     setObError(null);
     const answers = {
       accountType: accountType!,
@@ -341,8 +336,8 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       purpose: accountType === "personal" ? purpose : undefined,
       industry: accountType === "enterprise" ? industry || undefined : undefined,
       remember,
-      interests,
-      interestOther: otherActive ? interestOther : undefined,
+      interests: [],
+      interestOther: undefined,
     };
     if (!session) {
       // Draft mode: keep the answers and send the person to their inbox; the
@@ -381,7 +376,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   const backFromCheckEmail = () => {
     setResendNote(null);
     if (mode === "signup") {
-      setStage(accountType === "enterprise" ? "company" : "interests");
+      setStage(accountType === "enterprise" ? "company" : "details");
       setDraftOnboarding(true);
       return;
     }
@@ -552,41 +547,8 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                 <button type="button" className="authGhost" onClick={() => setStage("accountType")}>
                   Back
                 </button>
-                <button type="button" className="authPrimary" onClick={() => setStage("interests")} disabled={saving}>
-                  Continue
-                </button>
-              </div>
-            </>
-          )}
-
-          {stage === "interests" && (
-            <>
-              <h2 className="authTitle" id="auth-title">Fields of interest</h2>
-              <p className="authSub">Pick the fields you work with most. Choose Other if yours is not listed.</p>
-              <InterestsStep
-                interests={interests}
-                onToggle={(item) =>
-                  setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
-                }
-                other={interestOther}
-                onOther={setInterestOther}
-                otherActive={otherActive}
-                onOtherActive={(value) => {
-                  setOtherActive(value);
-                  if (!value) setInterestOther("");
-                }}
-              />
-              {obError && (
-                <p className="authError" role="alert">
-                  {obError}
-                </p>
-              )}
-              <div style={{ display: "flex", gap: 10, marginTop: 18 }}>
-                <button type="button" className="authGhost" onClick={() => setStage("details")}>
-                  Back
-                </button>
                 <button type="button" className="authPrimary" onClick={saveDetails} disabled={saving}>
-                  {saving ? "Saving…" : "Finish"}
+                  Continue
                 </button>
               </div>
             </>
