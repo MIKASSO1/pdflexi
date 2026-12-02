@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { Component, useEffect, useRef, useState, type ErrorInfo, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import "../../styles/auth.css";
 import { useAuth } from "./AuthProvider";
@@ -73,10 +73,34 @@ function GitHubMark() {
   );
 }
 
+class SheetBoundary extends Component<{ onClose: () => void; children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  componentDidCatch(error: Error, info: ErrorInfo) {
+    console.error("Auth sheet failed to render", error, info.componentStack);
+  }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="authOverlay" role="alertdialog" aria-label="Sign in">
+        <div className="authSheet">
+          <h2 className="authTitle">Something went wrong</h2>
+          <p className="authSub">The sign-in sheet could not be shown. Close it and try again.</p>
+          <button type="button" className="authPrimary" onClick={this.props.onClose}>
+            Close
+          </button>
+        </div>
+      </div>
+    );
+  }
+}
+
 type Screen = "providers" | "email" | "checkEmail";
 type ObStage = "accountType" | "details" | "interests";
 
-export default function AuthModal({ initialMode, onClose, forceOnboarding = false }: Props) {
+function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props) {
   const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, saveOnboarding } = useAuth();
   const sheetRef = useRef<HTMLDivElement>(null);
 
@@ -182,12 +206,13 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
         // The App-level effect closes the sheet once the session lands.
       } else {
         const { needsEmailConfirmation } = await signUpWithPassword(email.trim(), password, name.trim());
-        // No session yet, so the profile cannot be saved — the steps still open right
-        // away and hold the answers until the confirmation link brings the session.
-        if (needsEmailConfirmation) {
-          setDraftOnboarding(true);
-          setStage("accountType");
-        }
+        // Show the steps straight away in both cases: with a session they save as they
+        // go; without one (confirm email on) they hold the answers until the link
+        // brings the session. Waiting on the App-level effect left the sheet blank
+        // whenever the session did not arrive.
+        setDraftOnboarding(true);
+        setStage("accountType");
+        if (needsEmailConfirmation) setNotice("We emailed you a confirmation link — finish the steps below in the meantime.");
       }
     } catch (err) {
       setError(authErrorMessage(err));
@@ -576,5 +601,13 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
       </div>
     </div>,
     document.body,
+  );
+}
+
+export default function AuthModal(props: Props) {
+  return (
+    <SheetBoundary onClose={props.onClose}>
+      <AuthModalInner {...props} />
+    </SheetBoundary>
   );
 }
