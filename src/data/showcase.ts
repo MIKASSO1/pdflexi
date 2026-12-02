@@ -36,14 +36,17 @@ export const freeTools = [
   { id: 6, en: "PDF to Excel", icon: "📊" }, { id: 7, en: "Excel to PDF", icon: "📈" }, { id: 8, en: "PDF to JPG", icon: "🖼️" }, { id: 9, en: "JPG to PDF", icon: "🖌️" }, { id: 10, en: "Delete Pages", icon: "🗑️" },
   { id: 11, en: "Rotate Pages", icon: "🔄" }, { id: 12, en: "Reorder Pages", icon: "↕️" }, { id: 13, en: "Watermark", icon: "💧" }, { id: 14, en: "Page Numbers", icon: "🔢" }, { id: 15, en: "Protect PDF", icon: "🛡️" },
   { id: 16, en: "Unlock PDF", icon: "🔑" }, { id: 17, en: "Sign PDF", icon: "✍️" }, { id: 18, en: "Edit PDF", icon: "✏️" }, { id: 19, en: "Repair PDF", icon: "🛠️" }, { id: 20, en: "OCR - Extract Text", icon: "👁️" },
+  { id: 21, en: "Extract Images (Original Quality)", icon: "🖼️" }, { id: 22, en: "Extract Tables (Basic)", icon: "📋" }, { id: 23, en: "Redact Sensitive Info (Basic)", icon: "🕶️" }, { id: 24, en: "Auto Rename from Title", icon: "🏷️" }, { id: 25, en: "PDF to JSON (Basic)", icon: "{ }" },
 ];
 
 export const proTools = [
-  { id: 21, en: "Chat with PDF", icon: "💬" }, { id: 22, en: "Summarize Contract in 3 Lines", icon: "⚡" }, { id: 23, en: "Detect Risky Clauses", icon: "⚠️" }, { id: 24, en: "Detect Forgery", icon: "🕵️" }, { id: 25, en: "Compare Two Contracts", icon: "⚖️" },
-  { id: 26, en: "Extract Invoices to Excel", icon: "🧾" }, { id: 27, en: "Fill Form by Chat", icon: "📋" }, { id: 28, en: "Translate PDF - Keep Design", icon: "🌍" }, { id: 29, en: "Smart CV from Job Offer", icon: "🚀" }, { id: 30, en: "Bulk Stamp 100 Docs", icon: "📦" },
+  { id: 26, en: "Chat with PDF", icon: "💬" }, { id: 27, en: "Summarize Contract in 3 Lines", icon: "⚡" }, { id: 28, en: "Detect Risky Clauses", icon: "⚠️" }, { id: 29, en: "Detect Forgery", icon: "🕵️" }, { id: 30, en: "Compare Two Contracts", icon: "⚖️" },
+  { id: 31, en: "Extract Invoices to Excel", icon: "🧾" }, { id: 32, en: "Fill Form by Chat", icon: "📋" }, { id: 33, en: "Translate PDF - Keep Design", icon: "🌍" }, { id: 34, en: "Smart CV from Job Offer", icon: "🚀" }, { id: 35, en: "Bulk Stamp 100 Docs", icon: "📦" },
+  { id: 36, en: "Bank Statement to Excel", icon: "🏦" }, { id: 37, en: "Smart Split by Content", icon: "🧠" }, { id: 38, en: "Generate Quiz & Flashcards", icon: "❓" }, { id: 39, en: "Simplify & Rewrite Text", icon: "✍️" }, { id: 40, en: "Extract Tables (AI)", icon: "📊" },
+  { id: 41, en: "Redact Sensitive Info (AI)", icon: "🕶️" }, { id: 42, en: "More AI Tools", icon: "➕", more: true },
 ];
 
-export const wsIconColor: Record<number, string> = { 1: "#7C3AED", 2: "#2563EB", 3: "#D97706", 4: "#2563EB", 5: "#059669", 6: "#059669", 7: "#059669", 8: "#DB2777", 9: "#DB2777", 10: "#DC2626", 11: "#4F46E5", 12: "#4F46E5", 13: "#0891B2", 14: "#7C3AED", 15: "#D97706", 16: "#D97706", 17: "#7C3AED", 18: "#2563EB", 19: "#DC2626", 20: "#4F46E5", 21: "#7C3AED", 22: "#D97706", 23: "#DC2626", 24: "#4F46E5", 25: "#2563EB", 26: "#059669", 27: "#0891B2", 28: "#059669", 29: "#DB2777", 30: "#D97706" };
+export const wsIconColor: Record<number, string> = { 1: "#7C3AED", 2: "#2563EB", 3: "#D97706", 4: "#2563EB", 5: "#059669", 6: "#059669", 7: "#059669", 8: "#DB2777", 9: "#DB2777", 10: "#DC2626", 11: "#4F46E5", 12: "#4F46E5", 13: "#0891B2", 14: "#7C3AED", 15: "#D97706", 16: "#D97706", 17: "#7C3AED", 18: "#2563EB", 19: "#DC2626", 20: "#4F46E5", 21: "#DB2777", 22: "#059669", 23: "#DC2626", 24: "#7C3AED", 25: "#0891B2", 26: "#7C3AED", 27: "#D97706", 28: "#DC2626", 29: "#4F46E5", 30: "#2563EB", 31: "#059669", 32: "#0891B2", 33: "#059669", 34: "#DB2777", 35: "#D97706", 36: "#059669", 37: "#2563EB", 38: "#7C3AED", 39: "#D97706", 40: "#059669", 41: "#DC2626" };
 
 export const recentFiles = [
   { name: "Contract-Tangier-2024.pdf", time: "2h ago", color: "#8B5CF6" },
