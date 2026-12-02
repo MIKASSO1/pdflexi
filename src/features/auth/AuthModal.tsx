@@ -18,6 +18,7 @@ type Props = {
 };
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+const ONBOARDING_DRAFT_KEY = "pdflexi-onboarding-draft";
 
 export function authErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? "");
@@ -108,8 +109,27 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
   const [otherActive, setOtherActive] = useState(() => Boolean(prefill?.interest_other));
   const [obError, setObError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Answers given before the email is confirmed have no session to save into; they
+  // ride in localStorage and are written the moment the confirmed session lands.
+  const [draftOnboarding, setDraftOnboarding] = useState(false);
 
   useModalA11y(sheetRef, onClose);
+
+  useEffect(() => {
+    if (!session || !configured) return;
+    let raw: string | null = null;
+    try { raw = window.localStorage.getItem(ONBOARDING_DRAFT_KEY); } catch { return; }
+    if (!raw) return;
+    try {
+      const draft = JSON.parse(raw) as Parameters<typeof saveOnboarding>[0];
+      window.localStorage.removeItem(ONBOARDING_DRAFT_KEY);
+      saveOnboarding(draft).catch(() => {
+        try { window.localStorage.setItem(ONBOARDING_DRAFT_KEY, raw as string); } catch { /* nothing to restore */ }
+      });
+    } catch {
+      window.localStorage.removeItem(ONBOARDING_DRAFT_KEY);
+    }
+  }, [session, configured, saveOnboarding]);
 
   // A failed Google/Microsoft round trip comes back as ?error_description=...; show it once.
   useEffect(() => {
@@ -162,7 +182,12 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
         // The App-level effect closes the sheet once the session lands.
       } else {
         const { needsEmailConfirmation } = await signUpWithPassword(email.trim(), password, name.trim());
-        if (needsEmailConfirmation) setScreen("checkEmail");
+        // No session yet, so the profile cannot be saved — the steps still open right
+        // away and hold the answers until the confirmation link brings the session.
+        if (needsEmailConfirmation) {
+          setDraftOnboarding(true);
+          setStage("accountType");
+        }
       }
     } catch (err) {
       setError(authErrorMessage(err));
@@ -202,18 +227,28 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
       return;
     }
     setObError(null);
+    const answers = {
+      accountType: accountType!,
+      workspaceName: workspaceName.trim() || undefined,
+      companyName: accountType === "enterprise" ? companyName.trim() : undefined,
+      purpose: accountType === "personal" ? purpose : undefined,
+      industry: accountType === "enterprise" ? industry || undefined : undefined,
+      remember,
+      interests,
+      interestOther: otherActive ? interestOther : undefined,
+    };
+    if (!session) {
+      // Draft mode: keep the answers and send the person to their inbox; the
+      // session that the confirmation link creates writes them in one go.
+      try { window.localStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(answers)); } catch { /* storage blocked */ }
+      setDraftOnboarding(false);
+      setStage("accountType");
+      setScreen("checkEmail");
+      return;
+    }
     setSaving(true);
     try {
-      await saveOnboarding({
-        accountType: accountType!,
-        workspaceName: workspaceName.trim() || undefined,
-        companyName: accountType === "enterprise" ? companyName.trim() : undefined,
-        purpose: accountType === "personal" ? purpose : undefined,
-        industry: accountType === "enterprise" ? industry || undefined : undefined,
-        remember,
-        interests,
-        interestOther: otherActive ? interestOther : undefined,
-      });
+      await saveOnboarding(answers);
       // App closes the sheet and opens the workspace once onboarding_completed lands.
       if (forceOnboarding) onClose();
     } catch (err) {
@@ -225,7 +260,7 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
 
   // The same sheet continues into onboarding once the session exists, and it is the
   // profile editor when reopened from the account menu.
-  if (session && (needsOnboarding || forceOnboarding)) {
+  if (draftOnboarding || (session && (needsOnboarding || forceOnboarding))) {
     return createPortal(
       <div
         className="authOverlay"
