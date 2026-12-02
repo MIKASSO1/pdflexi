@@ -7,13 +7,13 @@ export const GUTTER_CSS = `
 .wsToolsItem{width:100%;text-align:left;background:#fff;border:none;padding:5px 8px;font-size:12.5px;cursor:pointer;display:flex;gap:8px;align-items:center;border-radius:8px;white-space:nowrap;overflow:hidden;min-height:32px}
 .wsToolsItem:hover{background:#F9FAFB}
 @media (min-width:900px){
-.wsToolsDropdown{width:600px;overflow:visible;max-height:none;padding:10px 12px 12px}
-.wsToolsGrid{grid-template-columns:1fr 1fr;gap:4px 12px}
+.wsToolsDropdown{width:760px;overflow:visible;max-height:none;padding:10px 12px 12px}
+.wsToolsGrid{grid-template-columns:1fr 1fr;gap:2px 14px}
 .wsToolsDropdownHead{font-size:12px;padding:6px 8px 10px}
-.wsToolsItem{padding:9px 10px;font-size:13px;min-height:40px;gap:10px;white-space:normal;overflow:visible;align-items:center}
-.wsToolsItem span:nth-child(2){flex:1;min-width:0;line-height:1.35;white-space:normal}
-.wsToolsIcon{width:20px;min-width:20px;font-size:16px}
-.wsToolsItem span:last-child{flex-shrink:0;margin-left:8px!important;font-size:10px!important;letter-spacing:.04em;white-space:nowrap}
+.wsToolsItem{padding:7px 8px;font-size:12.5px;min-height:0;gap:10px;white-space:normal;overflow:visible;align-items:flex-start;line-height:1.5}
+.wsToolsItem span:nth-child(2){flex:1 1 auto;min-width:0;line-height:1.5;white-space:normal;padding-top:1px}
+.wsToolsIcon{width:auto;min-width:22px;font-size:15px;line-height:1.7;overflow:visible;display:inline-block;text-align:center}
+.wsToolsItem span:last-child{flex-shrink:0;margin-left:6px!important;margin-top:2px;font-size:9.5px!important;letter-spacing:.04em;white-space:nowrap;color:#4B5563!important;background:#F3F4F6;padding:1px 5px;border-radius:6px}
 .wsToolsIcon{filter:saturate(1.4) contrast(1.05);-webkit-filter:saturate(1.4) contrast(1.05)}
 }
 @media (max-width:899px){.wsToolsDropdown{width:calc(100vw - 32px);max-width:360px;max-height:70vh;overflow-y:auto}.wsToolsGrid{grid-template-columns:1fr}}
