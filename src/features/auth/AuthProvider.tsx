@@ -61,7 +61,7 @@ type AuthContextValue = {
   clearOAuthError: () => void;
   signInWithPassword: (email: string, password: string) => Promise<void>;
   signUpWithPassword: (email: string, password: string, fullName: string) => Promise<{ needsEmailConfirmation: boolean }>;
-  signInWithOAuth: (provider: "google" | "azure") => Promise<void>;
+  signInWithOAuth: (provider: "google" | "azure" | "github") => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   saveOnboarding: (payload: OnboardingPayload) => Promise<void>;
@@ -384,7 +384,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return { needsEmailConfirmation: !data.session };
   }, []);
 
-  const signInWithOAuth = useCallback(async (provider: "google" | "azure") => {
+  const signInWithOAuth = useCallback(async (provider: "google" | "azure" | "github") => {
     if (!supabase) throw new Error(missingConfigMessage());
     const { error } = await supabase.auth.signInWithOAuth({ provider, options: { redirectTo: redirectTo() } });
     if (error) throw error;

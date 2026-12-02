@@ -189,6 +189,18 @@
   background: var(--au-surface);
 }
 
+.authProviders--row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-top: 12px;
+}
+.authProvider--compact {
+  font-weight: 600;
+  font-size: 13.5px;
+  padding: 0 10px;
+}
+
 .authProvider--email {
   margin-top: 0;
 }

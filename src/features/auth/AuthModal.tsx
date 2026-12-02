@@ -64,6 +64,14 @@ function MicrosoftMark() {
   );
 }
 
+function GitHubMark() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+      <path d="M12 .5A11.5 11.5 0 0 0 8.4 22.9c.6.1.8-.2.8-.6v-2c-3.2.7-3.9-1.4-3.9-1.4-.5-1.3-1.3-1.7-1.3-1.7-1-.7.1-.7.1-.7 1.1.1 1.7 1.2 1.7 1.2 1 1.7 2.7 1.2 3.3.9.1-.7.4-1.2.7-1.5-2.6-.3-5.3-1.3-5.3-5.8 0-1.3.5-2.3 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.4 11.4 0 0 1 6 0C17.5 4.9 18.5 5.2 18.5 5.2c.6 1.7.2 2.9.1 3.2.8.9 1.2 1.9 1.2 3.2 0 4.5-2.7 5.5-5.3 5.8.4.4.8 1.1.8 2.2v3.3c0 .4.2.7.8.6A11.5 11.5 0 0 0 12 .5Z" />
+    </svg>
+  );
+}
+
 type Screen = "providers" | "email" | "checkEmail";
 type ObStage = "accountType" | "details" | "interests";
 
@@ -81,7 +89,7 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
   const [fieldErrors, setFieldErrors] = useState<{ name?: string; email?: string; password?: string }>({});
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [busy, setBusy] = useState<null | "email" | "google" | "azure" | "reset">(null);
+  const [busy, setBusy] = useState<null | "email" | "google" | "azure" | "github" | "reset">(null);
 
   // Onboarding half (same sheet, later stages)
   // Profile edit prefills the steps from the saved profile instead of starting blank.
@@ -121,7 +129,7 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
     setFieldErrors({});
   };
 
-  const runOAuth = async (provider: "google" | "azure") => {
+  const runOAuth = async (provider: "google" | "azure" | "github") => {
     setError(null);
     setNotice(null);
     setBusy(provider);
@@ -376,8 +384,13 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
               <button type="button" className="authProvider authProvider--google" onClick={() => runOAuth("google")} disabled={busy !== null || !configured}>
                 <GoogleMark /> {busy === "google" ? "Opening…" : "Continue with Google"}
               </button>
-              <button type="button" className="authProvider authProvider--microsoft" onClick={() => runOAuth("azure")} disabled={busy !== null || !configured}>
-                <MicrosoftMark /> {busy === "azure" ? "Opening…" : "Continue with Microsoft"}
+            </div>
+            <div className="authProviders authProviders--row">
+              <button type="button" className="authProvider authProvider--compact" onClick={() => runOAuth("azure")} disabled={busy !== null || !configured}>
+                <MicrosoftMark /> {busy === "azure" ? "Opening…" : "Microsoft"}
+              </button>
+              <button type="button" className="authProvider authProvider--compact" onClick={() => runOAuth("github")} disabled={busy !== null || !configured}>
+                <GitHubMark /> {busy === "github" ? "Opening…" : "GitHub"}
               </button>
             </div>
 
