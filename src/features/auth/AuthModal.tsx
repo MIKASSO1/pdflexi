@@ -631,11 +631,11 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
             <p className="authSub authSub--center" id="auth-sub">
               We sent a link to {email.trim()}. Open it{mode === "signup" ? " to activate your account" : " to reset your password"} — this sheet continues where you left off.
             </p>
-            <button type="button" className="authPrimary" onClick={backFromCheckEmail}>
-              Back
-            </button>
-            <div className="authStack">
-              {mode === "signup" && (
+            <a className="authPrimary authPrimary--link" href={mailAppHref} target="_blank" rel="noreferrer">
+              Open email app
+            </a>
+            {mode === "signup" && (
+              <div className="authStack">
                 <button
                   type="button"
                   className="authGhost"
@@ -644,17 +644,17 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                 >
                   {resendBusy ? "Sending…" : resendLeft > 0 ? `Resend email in ${resendLeft}s` : "Resend email"}
                 </button>
-              )}
-              <a className="authGhost authGhost--link" href={mailAppHref} target="_blank" rel="noreferrer">
-                Open email app
-              </a>
-            </div>
+              </div>
+            )}
             {resendNote && (
               <p className="authNotice" role="status">
                 {resendNote}
               </p>
             )}
             <p className="authTerms">You can update these answers anytime from your workspace.</p>
+            <button type="button" className="authBackLink" onClick={backFromCheckEmail}>
+              Back
+            </button>
           </>
         ) : screen === "providers" ? (
           <>
