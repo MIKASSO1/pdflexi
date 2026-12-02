@@ -342,11 +342,11 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
 
         {screen === "checkEmail" ? (
           <>
-            <span className="authBrand">
-              <span className="authMark" aria-hidden="true">P</span> PDFlexi
-            </span>
-            <h2 className="authTitle" id="auth-title">Check your email</h2>
-            <p className="authSub" id="auth-sub">
+            <div className="authLogo">
+              <span className="authMark authMark--lg" aria-hidden="true">P</span>
+            </div>
+            <h2 className="authTitle authTitle--center" id="auth-title">Check your email</h2>
+            <p className="authSub authSub--center" id="auth-sub">
               We sent a link to {email.trim()}. Open it{mode === "signup" ? " to activate your account" : " to reset your password"} — this sheet continues where you left off.
             </p>
             <button type="button" className="authPrimary" onClick={() => setScreen(mode === "signup" ? "providers" : "email")}>
@@ -356,13 +356,13 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
           </>
         ) : screen === "providers" ? (
           <>
-            <span className="authBrand">
-              <span className="authMark" aria-hidden="true">P</span> PDFlexi
-            </span>
-            <h2 className="authTitle" id="auth-title">
+            <div className="authLogo">
+              <span className="authMark authMark--lg" aria-hidden="true">P</span>
+            </div>
+            <h2 className="authTitle authTitle--center" id="auth-title">
               {mode === "signup" ? "Create your account" : "Welcome back"}
             </h2>
-            <p className="authSub" id="auth-sub">
+            <p className="authSub authSub--center" id="auth-sub">
               {mode === "signup" ? "One account for every PDF tool, Lexi included." : "Sign in to open your workspace."}
             </p>
 
@@ -373,11 +373,11 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
             )}
 
             <div className="authProviders">
-              <button type="button" className="authProvider" onClick={() => runOAuth("google")} disabled={busy !== null || !configured}>
-                <GoogleMark /> {busy === "google" ? "Opening…" : "Google"}
+              <button type="button" className="authProvider authProvider--google" onClick={() => runOAuth("google")} disabled={busy !== null || !configured}>
+                <GoogleMark /> {busy === "google" ? "Opening…" : "Continue with Google"}
               </button>
-              <button type="button" className="authProvider" onClick={() => runOAuth("azure")} disabled={busy !== null || !configured}>
-                <MicrosoftMark /> {busy === "azure" ? "Opening…" : "Microsoft"}
+              <button type="button" className="authProvider authProvider--microsoft" onClick={() => runOAuth("azure")} disabled={busy !== null || !configured}>
+                <MicrosoftMark /> {busy === "azure" ? "Opening…" : "Continue with Microsoft"}
               </button>
             </div>
 
@@ -386,6 +386,8 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
                 {error}
               </p>
             )}
+
+            <div className="authDivider">OR</div>
 
             <button type="button" className="authProvider authProvider--email" onClick={() => setScreen("email")} disabled={busy !== null}>
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -405,13 +407,13 @@ export default function AuthModal({ initialMode, onClose, forceOnboarding = fals
           </>
         ) : (
           <>
-            <span className="authBrand">
-              <span className="authMark" aria-hidden="true">P</span> PDFlexi
-            </span>
-            <h2 className="authTitle" id="auth-title">
+            <div className="authLogo">
+              <span className="authMark authMark--lg" aria-hidden="true">P</span>
+            </div>
+            <h2 className="authTitle authTitle--center" id="auth-title">
               {mode === "signup" ? "Create your account" : "Welcome back"}
             </h2>
-            <p className="authSub" id="auth-sub">
+            <p className="authSub authSub--center" id="auth-sub">
               {mode === "signup" ? "One account for every PDF tool, Lexi included." : "Sign in to open your workspace."}
             </p>
 

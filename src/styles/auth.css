@@ -2,21 +2,21 @@
    The page behind stays visible under a light scrim (no heavy blur, no black fill). */
 
 .authOverlay {
-  --au-bg: #12121a;
-  --au-surface: #1c1c25;
-  --au-surface-2: #23232e;
-  --au-border: #26262f;
-  --au-border-strong: #34343f;
+  --au-bg: #0c0c0d;
+  --au-surface: #18181a;
+  --au-surface-2: #212124;
+  --au-border: #262628;
+  --au-border-strong: #343438;
   --au-text: #f5f5f7;
-  --au-muted: #a0a0ae;
+  --au-muted: #9c9ca6;
   --au-accent: #7c3aed;
   --au-accent-hover: #8b5cf6;
   --au-accent-soft: rgba(124, 58, 237, 0.18);
   --au-danger: #fca5a5;
   --au-ok: #6ee7b7;
-  --au-radius: 18px;
-  --au-radius-sm: 10px;
-  --au-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
+  --au-radius: 26px;
+  --au-radius-sm: 12px;
+  --au-shadow: 0 30px 80px rgba(0, 0, 0, 0.6);
 
   position: fixed;
   inset: 0;
@@ -40,7 +40,7 @@
   border: 1px solid var(--au-border);
   border-radius: var(--au-radius);
   box-shadow: var(--au-shadow);
-  padding: 24px;
+  padding: 32px 26px 26px;
   animation: auRise 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -92,6 +92,11 @@
   text-transform: uppercase;
   color: var(--au-muted);
 }
+.authLogo {
+  display: flex;
+  justify-content: center;
+  margin: 6px 0 18px;
+}
 .authMark {
   width: 22px;
   height: 22px;
@@ -103,6 +108,12 @@
   font-size: 12px;
   font-weight: 800;
 }
+.authMark--lg {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  font-size: 22px;
+}
 
 .authTitle {
   margin: 16px 0 6px;
@@ -111,33 +122,45 @@
   letter-spacing: -0.02em;
   font-weight: 700;
 }
+.authTitle--center {
+  margin: 0 0 10px;
+  text-align: center;
+  font-size: 30px;
+  line-height: 1.15;
+  letter-spacing: -0.03em;
+  font-weight: 600;
+}
 .authSub {
   margin: 0 0 22px;
   font-size: 14px;
   line-height: 1.5;
   color: var(--au-muted);
 }
+.authSub--center {
+  text-align: center;
+  margin-bottom: 24px;
+}
 
 .authProviders {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 10px;
+  gap: 12px;
 }
 .authProvider {
   width: 100%;
-  min-height: 44px;
+  min-height: 52px;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 8px;
-  padding: 0 12px;
+  gap: 10px;
+  padding: 0 16px;
   font: inherit;
-  font-size: 13px;
-  font-weight: 600;
+  font-size: 14px;
+  font-weight: 500;
   color: var(--au-text);
   background: var(--au-surface);
   border: 1px solid var(--au-border);
-  border-radius: var(--au-radius-sm);
+  border-radius: 999px;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
 }
@@ -153,8 +176,21 @@
   cursor: not-allowed;
 }
 
+.authProvider--google {
+  background: #ffffff;
+  color: #111114;
+  border-color: #ffffff;
+}
+.authProvider--google:hover:not(:disabled) {
+  background: #ececf0;
+  border-color: #ececf0;
+}
+.authProvider--microsoft {
+  background: var(--au-surface);
+}
+
 .authProvider--email {
-  margin-top: 10px;
+  margin-top: 0;
 }
 
 .authDivider {
