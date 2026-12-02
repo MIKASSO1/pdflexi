@@ -265,7 +265,6 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     }
   };
 
-  const totalStages = 3;
   const stageIndex = stage === "accountType" ? 1 : stage === "details" ? 2 : 3;
 
   const saveDetails = async () => {
@@ -326,24 +325,18 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
             </svg>
           </button>
 
-          <div className="authRail" aria-hidden="true">
-            {Array.from({ length: totalStages }, (_, i) => (
-              <span key={i} className={i + 1 <= stageIndex ? "authRailDot is-done" : "authRailDot"} />
-            ))}
-            <span className="authRailCount">
-              {stageIndex} of {totalStages}
-            </span>
+          <div className="authSheetTop">
+            <span className="authStepLabel">Step {stageIndex} of 4</span>
           </div>
-
+          <div className="authStepBar" aria-hidden="true">
+            {[1, 2, 3, 4].map((n) => (
+              <span key={n} className={n <= stageIndex ? "authStepBarSeg is-done" : "authStepBarSeg"} />
+            ))}
+          </div>
           {stage === "accountType" && (
             <>
-              <h2 className="authTitle" id="auth-title">How will you use PDFlexi?</h2>
-              <p className="authSub">Pick the account type that fits. You can change this later.</p>
-              {notice && (
-                <p className="authNotice" role="status">
-                  {notice}
-                </p>
-              )}
+              <h2 className="authTitle authTitle--center" id="auth-title">How will you use PDFlexi?</h2>
+              <p className="authSub authSub--center">You can invite people anytime.</p>
               <AccountTypeStep value={accountType} onChange={setAccountType} workspaceName={workspaceName} onWorkspaceName={setWorkspaceName} />
               <button type="button" className="authPrimary" disabled={!accountType} onClick={() => setStage("details")} style={{ marginTop: 18 }}>
                 Continue
@@ -456,10 +449,22 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
         ) : screen === "providers" ? (
           <>
             <div className="authLogo">
-              <span className="authMark authMark--lg" aria-hidden="true">P</span>
+              <img className="authLogoImg" src="/favicon.svg" alt="PDFlexi" width={44} height={44} />
             </div>
-            <h2 className="authTitle authTitle--center" id="auth-title">
-              {mode === "signup" ? "Create your account" : "Welcome back"}
+            <h2 className="authTitle authTitle--hero" id="auth-title">
+              {mode === "signup" ? (
+                <>
+                  Create your
+                  <br />
+                  <span className="authTitleAccent">PDFlexi account</span>
+                </>
+              ) : (
+                <>
+                  Welcome back
+                  <br />
+                  <span className="authTitleAccent">to PDFlexi</span>
+                </>
+              )}
             </h2>
             <p className="authSub authSub--center" id="auth-sub">
               {mode === "signup" ? "One account for every PDF tool, Lexi included." : "Sign in to open your workspace."}
@@ -477,11 +482,11 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
               </button>
             </div>
             <div className="authProviders authProviders--row">
-              <button type="button" className="authProvider authProvider--compact" onClick={() => runOAuth("azure")} disabled={busy !== null || !configured}>
-                <MicrosoftMark /> {busy === "azure" ? "Opening…" : "Microsoft"}
-              </button>
               <button type="button" className="authProvider authProvider--compact" onClick={() => runOAuth("github")} disabled={busy !== null || !configured}>
                 <GitHubMark /> {busy === "github" ? "Opening…" : "GitHub"}
+              </button>
+              <button type="button" className="authProvider authProvider--compact" onClick={() => runOAuth("azure")} disabled={busy !== null || !configured}>
+                <MicrosoftMark /> {busy === "azure" ? "Opening…" : "Microsoft"}
               </button>
             </div>
 
@@ -498,7 +503,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                 <rect x="3" y="5" width="18" height="14" rx="2" />
                 <path d="m3 7 9 6 9-6" />
               </svg>
-              Continue with Email
+              Continue with an email code
             </button>
 
             <p className="authSwitch">
@@ -507,7 +512,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                 {mode === "signup" ? "Sign in" : "Create an account"}
               </button>
             </p>
-            <p className="authTerms">By continuing you agree to our Terms and Privacy Policy.</p>
+            <p className="authTerms">By continuing, you agree to our Terms of Service and Privacy Policy.</p>
           </>
         ) : (
           <>

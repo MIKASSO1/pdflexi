@@ -31,7 +31,7 @@
 
 .authSheet {
   position: relative;
-  width: min(100%, 400px);
+  width: min(100%, 470px);
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -40,12 +40,12 @@
   border: 1px solid var(--au-border);
   border-radius: var(--au-radius);
   box-shadow: var(--au-shadow);
-  padding: 32px 26px 26px;
+  padding: 34px 30px 26px;
   animation: auRise 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .authSheet--wide {
-  width: min(100%, 440px);
+  width: min(100%, 500px);
 }
 
 .authClose {
@@ -95,7 +95,13 @@
 .authLogo {
   display: flex;
   justify-content: center;
-  margin: 6px 0 18px;
+  margin: 4px 0 22px;
+}
+.authLogoImg {
+  display: block;
+  width: 44px;
+  height: 44px;
+  border-radius: 12px;
 }
 .authMark {
   width: 22px;
@@ -136,9 +142,48 @@
   line-height: 1.5;
   color: var(--au-muted);
 }
+.authTitle--hero {
+  margin: 0 0 12px;
+  text-align: center;
+  font-size: 34px;
+  line-height: 1.14;
+  letter-spacing: -0.035em;
+  font-weight: 600;
+}
+.authTitleAccent {
+  color: #3ecf9b;
+}
 .authSub--center {
   text-align: center;
   margin-bottom: 24px;
+}
+
+.authSheetTop {
+  display: flex;
+  justify-content: flex-start;
+  align-items: center;
+  min-height: 40px;
+  margin: -6px 60px 6px 2px;
+}
+.authStepLabel {
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  color: var(--au-muted);
+}
+.authStepBar {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 20px;
+}
+.authStepBarSeg {
+  flex: 1;
+  height: 3px;
+  border-radius: 999px;
+  background: var(--au-border-strong);
+}
+.authStepBarSeg.is-done {
+  background: var(--au-accent);
 }
 
 .authProviders {
@@ -148,18 +193,18 @@
 }
 .authProvider {
   width: 100%;
-  min-height: 52px;
+  min-height: 54px;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
   padding: 0 16px;
   font: inherit;
-  font-size: 14px;
+  font-size: 14.5px;
   font-weight: 500;
   color: var(--au-text);
-  background: var(--au-surface);
-  border: 1px solid var(--au-border);
+  background: #1c1c1e;
+  border: 1px solid #2a2a2d;
   border-radius: 999px;
   cursor: pointer;
   transition: background 140ms ease, border-color 140ms ease, transform 140ms ease;
@@ -342,7 +387,10 @@
   transform: translateY(1px);
 }
 .authPrimary:disabled {
-  opacity: 0.6;
+  opacity: 1;
+  color: #8b8b93;
+  background: #242428;
+  border-color: #2e2e33;
   cursor: not-allowed;
 }
 
@@ -438,7 +486,12 @@
 
 .authChoices {
   display: grid;
-  gap: 10px;
+  gap: 12px;
+}
+.authChoices--cards {
+  grid-template-columns: 1fr 1fr;
+  align-items: stretch;
+  gap: 12px;
 }
 .authChips {
   display: flex;
@@ -517,7 +570,37 @@
 }
 .authChoice[aria-pressed="true"] {
   border-color: var(--au-accent);
-  background: var(--au-accent-soft);
+  box-shadow: inset 0 0 0 2px var(--au-accent);
+  background: rgba(124, 58, 237, 0.14);
+}
+.authChoice--card {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+  min-height: 124px;
+  padding: 16px 14px;
+  border-radius: 16px;
+  text-align: left;
+}
+.authChoice--card .authChoiceIcon {
+  flex: 0 0 auto;
+  width: 40px;
+  height: 40px;
+  margin-bottom: 2px;
+}
+.authChoice--card .authChoiceBody {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.authChoice--card .authChoiceName {
+  font-size: 14px;
+  font-weight: 600;
+}
+.authChoice--card .authChoiceDesc {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--au-muted);
 }
 .authChoiceIcon {
   flex: 0 0 34px;
@@ -653,6 +736,12 @@
   }
   .authTitle {
     font-size: 22px;
+  }
+  .authTitle--hero {
+    font-size: 29px;
+  }
+  .authTitle--center {
+    font-size: 26px;
   }
 }
 
