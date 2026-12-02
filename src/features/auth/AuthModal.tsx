@@ -215,7 +215,33 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
         if (needsEmailConfirmation) setNotice("We emailed you a confirmation link — finish the steps below in the meantime.");
       }
     } catch (err) {
-      setError(authErrorMessage(err));
+      const raw = err instanceof Error ? err.message : String(err ?? "");
+      // Supabase stops sending confirmation mail after a few tries per hour. That is
+      // not something the person typed wrong, so it is a calm note: the form stays
+      // filled in and Create account can be pressed again right away.
+      if (/rate limit|too many/i.test(raw)) {
+        if (mode === "signup") {
+          // A retried signup for an email that already made it in still has to work:
+          // try the password the person just typed before asking them to do anything.
+          try {
+            await signInWithPassword(email.trim(), password);
+            return;
+          } catch {
+            /* fall through to the note */
+          }
+        }
+        setNotice("The email service is taking a short break. The steps below are open — your answers are kept and saved the moment the account is confirmed.");
+        setStage("accountType");
+        setDraftOnboarding(true);
+      } else if (mode === "signup" && /user already registered/i.test(raw)) {
+        try {
+          await signInWithPassword(email.trim(), password);
+        } catch {
+          setError(authErrorMessage(err));
+        }
+      } else {
+        setError(authErrorMessage(err));
+      }
     } finally {
       setBusy(null);
     }
@@ -313,6 +339,11 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
             <>
               <h2 className="authTitle" id="auth-title">How will you use PDFlexi?</h2>
               <p className="authSub">Pick the account type that fits. You can change this later.</p>
+              {notice && (
+                <p className="authNotice" role="status">
+                  {notice}
+                </p>
+              )}
               <AccountTypeStep value={accountType} onChange={setAccountType} workspaceName={workspaceName} onWorkspaceName={setWorkspaceName} />
               <button type="button" className="authPrimary" disabled={!accountType} onClick={() => setStage("details")} style={{ marginTop: 18 }}>
                 Continue
