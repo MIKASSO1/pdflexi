@@ -5,7 +5,7 @@ import { useAuth } from "./AuthProvider";
 import { useModalA11y } from "./useModalA11y";
 import AccountTypeStep from "./AccountTypeStep";
 import PersonalPurposeStep from "./PersonalPurposeStep";
-import EnterpriseIndustryStep from "./EnterpriseIndustryStep";
+import EnterpriseIndustryStep, { INDUSTRIES } from "./EnterpriseIndustryStep";
 import InterestsStep from "./InterestsStep";
 
 export type AuthMode = "login" | "signup";
@@ -98,10 +98,10 @@ class SheetBoundary extends Component<{ onClose: () => void; children: ReactNode
 }
 
 type Screen = "providers" | "email" | "checkEmail";
-type ObStage = "accountType" | "details" | "interests";
+type ObStage = "accountType" | "company" | "details" | "interests";
 
 function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props) {
-  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, saveOnboarding } = useAuth();
+  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding } = useAuth();
   const sheetRef = useRef<HTMLDivElement>(null);
 
   // Auth half
@@ -128,11 +128,21 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   const [purpose, setPurpose] = useState(() => prefill?.personal_purpose || "work");
   const [remember, setRemember] = useState(true);
   const [industry, setIndustry] = useState(() => prefill?.enterprise_industry || "");
+  const [industryOther, setIndustryOther] = useState(() => {
+    const saved = prefill?.enterprise_industry || "";
+    return saved && saved !== "Other" && !INDUSTRIES.includes(saved) ? saved : "";
+  });
+  const [industryOtherActive, setIndustryOtherActive] = useState(() => Boolean(industryOther));
   const [interests, setInterests] = useState<string[]>(() => prefill?.interests ?? []);
   const [interestOther, setInterestOther] = useState(() => prefill?.interest_other ?? "");
   const [otherActive, setOtherActive] = useState(() => Boolean(prefill?.interest_other));
   const [obError, setObError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // Where the account was created, so step 1 can go back to it.
+  const [entryScreen, setEntryScreen] = useState<Screen>("providers");
+  const [resendLeft, setResendLeft] = useState(0);
+  const [resendBusy, setResendBusy] = useState(false);
+  const [resendNote, setResendNote] = useState<string | null>(null);
   // Answers given before the email is confirmed have no session to save into; they
   // ride in localStorage and are written the moment the confirmed session lands.
   const [draftOnboarding, setDraftOnboarding] = useState(false);
@@ -212,6 +222,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
         // whenever the session did not arrive.
         setDraftOnboarding(true);
         setStage("accountType");
+        setEntryScreen("email");
         if (needsEmailConfirmation) setNotice("We emailed you a confirmation link — finish the steps below in the meantime.");
       }
     } catch (err) {
@@ -232,6 +243,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
         }
         setNotice("The email service is taking a short break. The steps below are open — your answers are kept and saved the moment the account is confirmed.");
         setStage("accountType");
+        setEntryScreen("email");
         setDraftOnboarding(true);
       } else if (mode === "signup" && /user already registered/i.test(raw)) {
         try {
@@ -265,7 +277,52 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     }
   };
 
-  const stageIndex = stage === "accountType" ? 1 : stage === "details" ? 2 : 3;
+  const stageIndex =
+    stage === "accountType" ? 1 : stage === "company" || stage === "details" ? 2 : 3;
+  // Company runs three steps (type → company → interests); personal keeps four.
+  const totalSteps = accountType === "enterprise" ? 3 : 4;
+
+  const saveCompany = async (skip: boolean) => {
+    if (!skip && companyName.trim().length < 2) {
+      setObError("Tell us the company name.");
+      return;
+    }
+    if (!skip && otherActive && interestOther.trim().length < 2) {
+      setObError("Write your field, or tap Other again to hide the box.");
+      return;
+    }
+    setObError(null);
+    const answers = {
+      accountType: "enterprise" as const,
+      workspaceName: workspaceName.trim() || undefined,
+      companyName: skip ? undefined : companyName.trim(),
+      purpose: undefined,
+      industry: skip
+        ? undefined
+        : industryOtherActive
+          ? industryOther.trim() || "Other"
+          : industry || undefined,
+      remember,
+      interests: skip ? [] : interests,
+      interestOther: !skip && otherActive ? interestOther : undefined,
+    };
+    if (!session) {
+      try { window.localStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(answers)); } catch { /* storage blocked */ }
+      setDraftOnboarding(false);
+      setStage("accountType");
+      setScreen("checkEmail");
+      return;
+    }
+    setSaving(true);
+    try {
+      await saveOnboarding(answers);
+      if (forceOnboarding) onClose();
+    } catch (err) {
+      setObError(authErrorMessage(err));
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const saveDetails = async () => {
     if (accountType === "enterprise" && companyName.trim().length < 2) {
@@ -308,6 +365,60 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     }
   };
 
+  // Step 1 goes back to where the account was created, so the flow can start over.
+  const backToStart = () => {
+    setObError(null);
+    if (draftOnboarding) {
+      setDraftOnboarding(false);
+      setStage("accountType");
+      setScreen(entryScreen);
+      return;
+    }
+    onClose();
+  };
+
+  // "Back" on the inbox screen returns one step, never to the sign-in form.
+  const backFromCheckEmail = () => {
+    setResendNote(null);
+    if (mode === "signup") {
+      setStage(accountType === "enterprise" ? "company" : "interests");
+      setDraftOnboarding(true);
+      return;
+    }
+    setScreen("email");
+  };
+
+  useEffect(() => {
+    if (resendLeft <= 0) return;
+    const timer = window.setTimeout(() => setResendLeft((value) => value - 1), 1000);
+    return () => window.clearTimeout(timer);
+  }, [resendLeft]);
+
+  const resendEmail = async () => {
+    if (resendLeft > 0 || resendBusy || !email.trim()) return;
+    setResendBusy(true);
+    setResendNote(null);
+    try {
+      await resendConfirmation(email.trim());
+      setResendLeft(60);
+      setResendNote("Sent again. It can take a minute to arrive.");
+    } catch (err) {
+      setResendNote(authErrorMessage(err));
+    } finally {
+      setResendBusy(false);
+    }
+  };
+
+  const mailAppHref = (() => {
+    const domain = email.trim().split("@")[1]?.toLowerCase() ?? "";
+    if (domain === "gmail.com" || domain === "googlemail.com") return "https://mail.google.com/";
+    if (/outlook\.|hotmail\.|live\.|msn\./.test(domain)) return "https://outlook.live.com/mail/0/";
+    if (/yahoo\./.test(domain)) return "https://mail.yahoo.com/";
+    if (/icloud\.|me\.com$|mac\.com$/.test(domain)) return "https://www.icloud.com/mail";
+    if (/proton\./.test(domain)) return "https://mail.proton.me/";
+    return `mailto:${email.trim()}`;
+  })();
+
   // The same sheet continues into onboarding once the session exists, and it is the
   // profile editor when reopened from the account menu.
   if (draftOnboarding || (session && (needsOnboarding || forceOnboarding))) {
@@ -326,10 +437,17 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
           </button>
 
           <div className="authSheetTop">
-            <span className="authStepLabel">Step {stageIndex} of 4</span>
+            {stage === "accountType" && (
+              <button type="button" className="authBackBtn" onClick={backToStart} aria-label="Back to the start">
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M19 12H5M11 6l-6 6 6 6" />
+                </svg>
+              </button>
+            )}
+            <span className="authStepLabel">Step {stageIndex} of {totalSteps}</span>
           </div>
           <div className="authStepBar" aria-hidden="true">
-            {[1, 2, 3, 4].map((n) => (
+            {Array.from({ length: totalSteps }, (_, index) => index + 1).map((n) => (
               <span key={n} className={n <= stageIndex ? "authStepBarSeg is-done" : "authStepBarSeg"} />
             ))}
           </div>
@@ -338,9 +456,62 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
               <h2 className="authTitle authTitle--center" id="auth-title">How will you use PDFlexi?</h2>
               <p className="authSub authSub--center">You can invite people anytime.</p>
               <AccountTypeStep value={accountType} onChange={setAccountType} workspaceName={workspaceName} onWorkspaceName={setWorkspaceName} />
-              <button type="button" className="authPrimary" disabled={!accountType} onClick={() => setStage("details")} style={{ marginTop: 18 }}>
+              <button
+                type="button"
+                className="authPrimary"
+                disabled={!accountType}
+                onClick={() => setStage(accountType === "enterprise" ? "company" : "details")}
+                style={{ marginTop: 18 }}
+              >
                 Continue
               </button>
+            </>
+          )}
+
+          {stage === "company" && (
+            <>
+              <h2 className="authTitle authTitle--center" id="auth-title">About your company</h2>
+              <p className="authSub authSub--center">This shapes your shared workspace.</p>
+              <EnterpriseIndustryStep
+                companyName={companyName}
+                onCompanyName={setCompanyName}
+                industry={industry}
+                onIndustry={setIndustry}
+                industryOther={industryOther}
+                onIndustryOther={setIndustryOther}
+                industryOtherActive={industryOtherActive}
+                onIndustryOtherActive={(value) => {
+                  setIndustryOtherActive(value);
+                  if (!value) setIndustryOther("");
+                }}
+                work={interests}
+                onToggleWork={(item) =>
+                  setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
+                }
+                other={interestOther}
+                onOther={setInterestOther}
+                otherActive={otherActive}
+                onOtherActive={(value) => {
+                  setOtherActive(value);
+                  if (!value) setInterestOther("");
+                }}
+              />
+              {obError && (
+                <p className="authError" role="alert">
+                  {obError}
+                </p>
+              )}
+              <div className="authActions">
+                <button type="button" className="authGhost" onClick={() => setStage("accountType")}>
+                  Back
+                </button>
+                <button type="button" className="authGhost authGhost--quiet" onClick={() => saveCompany(true)} disabled={saving}>
+                  Skip for now
+                </button>
+                <button type="button" className="authPrimary" onClick={() => saveCompany(false)} disabled={saving}>
+                  {saving ? "Saving…" : "Continue"}
+                </button>
+              </div>
             </>
           )}
 
@@ -353,7 +524,24 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
               {accountType === "personal" ? (
                 <PersonalPurposeStep purpose={purpose} onChange={setPurpose} remember={remember} onRemember={setRemember} />
               ) : (
-                <EnterpriseIndustryStep companyName={companyName} onCompanyName={setCompanyName} industry={industry} onIndustry={setIndustry} />
+                <EnterpriseIndustryStep
+                  companyName={companyName}
+                  onCompanyName={setCompanyName}
+                  industry={industry}
+                  onIndustry={setIndustry}
+                  industryOther={industryOther}
+                  onIndustryOther={setIndustryOther}
+                  industryOtherActive={industryOtherActive}
+                  onIndustryOtherActive={setIndustryOtherActive}
+                  work={interests}
+                  onToggleWork={(item) =>
+                    setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
+                  }
+                  other={interestOther}
+                  onOther={setInterestOther}
+                  otherActive={otherActive}
+                  onOtherActive={setOtherActive}
+                />
               )}
               {obError && (
                 <p className="authError" role="alert">
@@ -404,7 +592,9 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
             </>
           )}
 
-          <p className="authTerms">You can update these answers anytime from your workspace.</p>
+          {accountType !== "enterprise" && (
+            <p className="authTerms">You can update these answers anytime from your workspace.</p>
+          )}
         </div>
       </div>,
       document.body,
@@ -441,10 +631,30 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
             <p className="authSub authSub--center" id="auth-sub">
               We sent a link to {email.trim()}. Open it{mode === "signup" ? " to activate your account" : " to reset your password"} — this sheet continues where you left off.
             </p>
-            <button type="button" className="authPrimary" onClick={() => setScreen(mode === "signup" ? "providers" : "email")}>
+            <button type="button" className="authPrimary" onClick={backFromCheckEmail}>
               Back
             </button>
-            <p className="authTerms">Nothing arrived? Check spam, or resend from the link screen.</p>
+            <div className="authStack">
+              {mode === "signup" && (
+                <button
+                  type="button"
+                  className="authGhost"
+                  onClick={resendEmail}
+                  disabled={resendLeft > 0 || resendBusy || !email.trim()}
+                >
+                  {resendBusy ? "Sending…" : resendLeft > 0 ? `Resend email in ${resendLeft}s` : "Resend email"}
+                </button>
+              )}
+              <a className="authGhost authGhost--link" href={mailAppHref} target="_blank" rel="noreferrer">
+                Open email app
+              </a>
+            </div>
+            {resendNote && (
+              <p className="authNotice" role="status">
+                {resendNote}
+              </p>
+            )}
+            <p className="authTerms">You can update these answers anytime from your workspace.</p>
           </>
         ) : screen === "providers" ? (
           <>

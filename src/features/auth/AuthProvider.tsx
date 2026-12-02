@@ -63,6 +63,7 @@ type AuthContextValue = {
   signUpWithPassword: (email: string, password: string, fullName: string) => Promise<{ needsEmailConfirmation: boolean }>;
   signInWithOAuth: (provider: "google" | "azure" | "github") => Promise<void>;
   resetPassword: (email: string) => Promise<void>;
+  resendConfirmation: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   saveOnboarding: (payload: OnboardingPayload) => Promise<void>;
   retryProfile: () => Promise<void>;
@@ -396,6 +397,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     if (error) throw error;
   }, []);
 
+  const resendConfirmation = useCallback(async (email: string) => {
+    if (!supabase) throw new Error(missingConfigMessage());
+    const { error } = await supabase.auth.resend({ type: "signup", email, options: { emailRedirectTo: redirectTo() } });
+    if (error) throw error;
+  }, []);
+
   const signOut = useCallback(async () => {
     if (!supabase) return;
     await supabase.auth.signOut();
@@ -485,6 +492,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signUpWithPassword,
       signInWithOAuth,
       resetPassword,
+      resendConfirmation,
       signOut,
       saveOnboarding,
       retryProfile,
@@ -506,6 +514,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signUpWithPassword,
       signInWithOAuth,
       resetPassword,
+      resendConfirmation,
       signOut,
       saveOnboarding,
       retryProfile,

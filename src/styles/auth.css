@@ -410,6 +410,56 @@
 .authGhost:hover {
   background: var(--au-surface);
 }
+.authGhost--quiet {
+  border-color: transparent;
+  color: var(--au-muted);
+}
+.authGhost--link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+}
+.authActions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 18px;
+}
+.authActions .authPrimary {
+  margin-left: auto;
+  width: auto;
+  padding: 0 22px;
+}
+.authStack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+}
+.authBackBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  margin-right: 10px;
+  padding: 0;
+  color: var(--au-muted);
+  background: transparent;
+  border: 1px solid var(--au-border-strong);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: color 140ms ease, background 140ms ease;
+}
+.authBackBtn:hover {
+  color: var(--au-text);
+  background: var(--au-surface);
+}
+.authBackBtn:focus-visible {
+  outline: 2px solid #c4b5fd;
+  outline-offset: 2px;
+}
 
 .authSwitch {
   margin: 18px 0 0;
