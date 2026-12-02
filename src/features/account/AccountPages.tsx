@@ -6,17 +6,24 @@ import {
   formatBytes,
   formatDate,
   deleteAccount,
+  createApiKey,
+  inviteWorkspaceMember,
+  loadApiKeys,
   loadCreditUsage,
   loadInvoices,
   loadNotifications,
   loadUserFiles,
+  loadWorkspaceMembers,
   markAllNotificationsRead,
   markNotificationRead,
   planOf,
+  revokeApiKey,
+  type ApiKeyRow,
   type InvoiceRow,
   type NotificationRow,
   type UsagePoint,
   type UserFileRow,
+  type WorkspaceMemberRow,
 } from "../../lib/accountData";
 import { useAuth } from "../auth/AuthProvider";
 
@@ -957,6 +964,341 @@ export function CompanySettingsPage({ onBack }: PageProps) {
           <Row label="Credits in plan" value={String(profile?.credits_total ?? 0)} />
           <Row label="Renews on" value={formatDate(profile?.credits_reset_at ?? null)} />
         </div>
+      </Card>
+    </Shell>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Enterprise workspace pages                                          */
+/* ------------------------------------------------------------------ */
+
+const cellStyle: React.CSSProperties = {
+  padding: "10px 12px",
+  borderBottom: `1px solid ${BORDER}`,
+  fontSize: "12.5px",
+  textAlign: "left",
+  color: TEXT,
+};
+
+const headCellStyle: React.CSSProperties = { ...cellStyle, fontSize: "11px", letterSpacing: "0.06em", color: MUTED, textTransform: "uppercase" };
+
+const ghostButtonStyle: React.CSSProperties = {
+  ...buttonStyle,
+  background: "transparent",
+  border: `1px solid ${BORDER}`,
+  color: TEXT,
+  padding: "7px 12px",
+};
+
+export function WorkspaceSettingsPage({ onBack, onNavigate }: PageProps) {
+  const { profile, updateProfileFields } = useAuth();
+  const [workspaceName, setWorkspaceName] = useState(profile?.workspace_name ?? "");
+  const [company, setCompany] = useState(profile?.company_name ?? "");
+  const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setWorkspaceName(profile?.workspace_name ?? "");
+    setCompany(profile?.company_name ?? "");
+  }, [profile?.workspace_name, profile?.company_name]);
+
+  const save = async () => {
+    setBusy(true);
+    setError(null);
+    setSaved(false);
+    try {
+      await updateProfileFields({ workspace_name: workspaceName.trim() || null, company_name: company.trim() || null });
+      setSaved(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+    setBusy(false);
+  };
+
+  const plan = planOf(profile?.plan);
+
+  return (
+    <Shell title="Workspace Settings" subtitle="Settings for your Enterprise workspace." onBack={onBack}>
+      <Card>
+        <div style={{ display: "grid", gap: "14px" }}>
+          <Field label="Workspace name">
+            <input style={inputStyle} value={workspaceName} onChange={(e) => { setWorkspaceName(e.target.value); setSaved(false); }} placeholder="Acme Legal" />
+          </Field>
+          <Field label="Company name">
+            <input style={inputStyle} value={company} onChange={(e) => { setCompany(e.target.value); setSaved(false); }} placeholder="Acme Ltd." />
+          </Field>
+          <div style={{ display: "flex", gap: "10px", alignItems: "center", flexWrap: "wrap" }}>
+            <button type="button" onClick={save} disabled={busy} style={{ ...buttonStyle, opacity: busy ? 0.7 : 1 }}>{busy ? "Saving…" : "Save"}</button>
+            {saved && <Notice tone="ok">Saved.</Notice>}
+            {error && <Notice tone="error">{error}</Notice>}
+          </div>
+        </div>
+      </Card>
+      <Card>
+        <div style={{ display: "grid", gap: "8px", fontSize: "13px" }}>
+          <Row label="Plan" value={PLAN_LABEL[plan]} />
+          <Row label="Workspace admin" value={profile?.full_name || profile?.email || "—"} />
+          <Row label="Workspace ID" value={<code style={{ fontSize: "11.5px", color: MUTED }}>{profile?.id ?? "—"}</code>} />
+        </div>
+      </Card>
+      <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+        <button type="button" onClick={() => onNavigate("team-members")} style={ghostButtonStyle}>Team Members</button>
+        <button type="button" onClick={() => onNavigate("developer-api")} style={ghostButtonStyle}>Developer API</button>
+      </div>
+    </Shell>
+  );
+}
+
+export function TeamMembersPage({ onBack, onNavigate }: PageProps) {
+  const { session, profile } = useAuth();
+  const [rows, setRows] = useState<WorkspaceMemberRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [email, setEmail] = useState("");
+  const [role, setRole] = useState<"admin" | "member">("member");
+  const [inviteOpen, setInviteOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const reload = async () => {
+    if (!supabase || !session) return;
+    try {
+      setRows(await loadWorkspaceMembers(supabase, session.user.id));
+      setError(null);
+    } catch (err) {
+      setRows([]);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => { void reload(); }, [session?.user.id]);
+
+  const invite = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!supabase || !session) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      await inviteWorkspaceMember(supabase, email.trim(), role);
+      setNotice(`Invite sent to ${email.trim()}.`);
+      setEmail("");
+      setInviteOpen(false);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+    setBusy(false);
+  };
+
+  return (
+    <Shell title="Team Members" subtitle="People with access to this workspace." onBack={onBack}>
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap", marginBottom: "12px" }}>
+          <span style={{ fontSize: "13px", color: MUTED }}>{rows ? `${rows.length} invited` : "Loading…"}</span>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <button type="button" onClick={() => onNavigate("workspace-settings")} style={ghostButtonStyle}>Workspace Settings</button>
+            <button type="button" onClick={() => setInviteOpen((v) => !v)} style={buttonStyle} aria-expanded={inviteOpen}>Invite member</button>
+          </div>
+        </div>
+
+        {inviteOpen && (
+          <form onSubmit={invite} style={{ display: "grid", gap: "10px", background: "#0F0F14", border: `1px solid ${BORDER}`, borderRadius: "10px", padding: "12px", marginBottom: "12px" }}>
+            <Field label="Email address">
+              <input style={inputStyle} type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="teammate@company.com" />
+            </Field>
+            <Field label="Role">
+              <select style={inputStyle} value={role} onChange={(e) => setRole(e.target.value as "admin" | "member")}>
+                <option value="member">Member</option>
+                <option value="admin">Admin</option>
+              </select>
+            </Field>
+            <div style={{ display: "flex", gap: "8px", alignItems: "center", flexWrap: "wrap" }}>
+              <button type="submit" disabled={busy || !email.trim()} style={{ ...buttonStyle, opacity: busy || !email.trim() ? 0.6 : 1 }}>{busy ? "Inviting…" : "Send invite"}</button>
+              <button type="button" onClick={() => setInviteOpen(false)} style={ghostButtonStyle}>Cancel</button>
+            </div>
+          </form>
+        )}
+
+        {notice && <Notice tone="ok">{notice}</Notice>}
+        {error && <Notice tone="error">{error}</Notice>}
+
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "520px" }}>
+            <thead>
+              <tr>
+                <th style={headCellStyle}>Email</th>
+                <th style={headCellStyle}>Role</th>
+                <th style={headCellStyle}>Status</th>
+                <th style={headCellStyle}>Invited</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td style={cellStyle}>{profile?.email || session?.user.email || "—"}</td>
+                <td style={cellStyle}>Admin</td>
+                <td style={cellStyle}>Active</td>
+                <td style={cellStyle}>{formatDate(profile?.created_at ?? null)}</td>
+              </tr>
+              {(rows ?? []).map((row) => (
+                <tr key={row.id}>
+                  <td style={cellStyle}>{row.email}</td>
+                  <td style={cellStyle}>{row.role === "admin" ? "Admin" : "Member"}</td>
+                  <td style={cellStyle}>{row.status === "active" ? "Active" : row.status === "removed" ? "Removed" : "Invited"}</td>
+                  <td style={cellStyle}>{formatDate(row.invited_at)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {rows !== null && rows.length === 0 && !error && (
+          <p style={{ margin: "12px 0 0", fontSize: "13px", color: MUTED }}>No team members yet. Invite your first teammate.</p>
+        )}
+      </Card>
+    </Shell>
+  );
+}
+
+export function DeveloperApiPage({ onBack, onNavigate }: PageProps) {
+  const { session } = useAuth();
+  const [keys, setKeys] = useState<ApiKeyRow[] | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [name, setName] = useState("");
+  const [createOpen, setCreateOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [freshKey, setFreshKey] = useState<string | null>(null);
+  const [copied, setCopied] = useState(false);
+
+  const reload = async () => {
+    if (!supabase || !session) return;
+    try {
+      setKeys(await loadApiKeys(supabase, session.user.id));
+      setError(null);
+    } catch (err) {
+      setKeys([]);
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  useEffect(() => { void reload(); }, [session?.user.id]);
+
+  const create = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!supabase || !session) return;
+    setBusy(true);
+    setError(null);
+    setCopied(false);
+    try {
+      const created = await createApiKey(supabase, name.trim() || "Workspace key");
+      setFreshKey(created.api_key);
+      setName("");
+      setCreateOpen(false);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+    setBusy(false);
+  };
+
+  const revoke = async (id: string) => {
+    if (!supabase) return;
+    try {
+      await revokeApiKey(supabase, id);
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const copy = async () => {
+    if (!freshKey) return;
+    try {
+      await navigator.clipboard.writeText(freshKey);
+      setCopied(true);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  return (
+    <Shell title="Developer API" subtitle="Keys that let your own systems call the workspace." onBack={onBack}>
+      <Card>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", flexWrap: "wrap", marginBottom: "12px" }}>
+          <span style={{ fontSize: "13px", color: MUTED }}>The full key is shown once, when it is created.</span>
+          <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+            <button type="button" onClick={() => onNavigate("workspace-settings")} style={ghostButtonStyle}>Workspace Settings</button>
+            <button type="button" onClick={() => setCreateOpen((v) => !v)} style={buttonStyle} aria-expanded={createOpen}>Create new key</button>
+          </div>
+        </div>
+
+        {createOpen && (
+          <form onSubmit={create} style={{ display: "grid", gap: "10px", background: "#0F0F14", border: `1px solid ${BORDER}`, borderRadius: "10px", padding: "12px", marginBottom: "12px" }}>
+            <Field label="Key name">
+              <input style={inputStyle} value={name} onChange={(e) => setName(e.target.value)} placeholder="Production server" />
+            </Field>
+            <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+              <button type="submit" disabled={busy} style={{ ...buttonStyle, opacity: busy ? 0.6 : 1 }}>{busy ? "Creating…" : "Create key"}</button>
+              <button type="button" onClick={() => setCreateOpen(false)} style={ghostButtonStyle}>Cancel</button>
+            </div>
+          </form>
+        )}
+
+        {freshKey && (
+          <div style={{ display: "grid", gap: "8px", background: "rgba(124,58,237,0.12)", border: `1px solid ${ACCENT}`, borderRadius: "10px", padding: "12px", marginBottom: "12px" }}>
+            <span style={{ fontSize: "12px", color: MUTED }}>Copy this key now. It will not be shown again.</span>
+            <code style={{ fontSize: "12px", wordBreak: "break-all", color: TEXT }}>{freshKey}</code>
+            <div>
+              <button type="button" onClick={copy} style={ghostButtonStyle}>{copied ? "Copied" : "Copy key"}</button>
+            </div>
+          </div>
+        )}
+
+        {error && <Notice tone="error">{error}</Notice>}
+
+        <div style={{ overflowX: "auto" }}>
+          <table style={{ width: "100%", borderCollapse: "collapse", minWidth: "560px" }}>
+            <thead>
+              <tr>
+                <th style={headCellStyle}>Name</th>
+                <th style={headCellStyle}>Key</th>
+                <th style={headCellStyle}>Created</th>
+                <th style={headCellStyle}>Status</th>
+                <th style={headCellStyle}>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              {(keys ?? []).map((key) => (
+                <tr key={key.id}>
+                  <td style={cellStyle}>{key.name}</td>
+                  <td style={cellStyle}><code style={{ fontSize: "11.5px", color: MUTED }}>{key.key_prefix}…</code></td>
+                  <td style={cellStyle}>{formatDate(key.created_at)}</td>
+                  <td style={cellStyle}>{key.revoked_at ? "Revoked" : "Active"}</td>
+                  <td style={cellStyle}>
+                    {key.revoked_at ? <span style={{ color: MUTED }}>—</span> : (
+                      <button type="button" onClick={() => void revoke(key.id)} style={{ ...ghostButtonStyle, padding: "4px 10px", fontSize: "12px" }}>Revoke</button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {keys !== null && keys.length === 0 && !error && (
+          <p style={{ margin: "12px 0 0", fontSize: "13px", color: MUTED }}>No API keys yet. Create one to connect your own tools.</p>
+        )}
+      </Card>
+    </Shell>
+  );
+}
+
+export function WorkspaceAdminOnlyPage({ onBack }: PageProps) {
+  return (
+    <Shell title="Workspace" subtitle="This area is for Enterprise workspace admins." onBack={onBack}>
+      <Card>
+        <p style={{ margin: 0, fontSize: "13px", color: MUTED }}>
+          Upgrade to Enterprise, or ask your workspace admin for access.
+        </p>
       </Card>
     </Shell>
   );

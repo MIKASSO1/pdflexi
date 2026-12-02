@@ -28,6 +28,8 @@ export type Profile = {
   timezone: string | null;
   notify_email: boolean | null;
   notify_inapp: boolean | null;
+  /** Migration 0006: Enterprise workspaces are owned by an admin. */
+  workspace_role: "admin" | "member" | null;
   created_at: string | null;
 };
 

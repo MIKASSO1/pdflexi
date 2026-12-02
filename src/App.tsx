@@ -5,20 +5,30 @@ import { hasAuthCallback, useAuth } from "./features/auth/AuthProvider";
 import AuthModal from "./features/auth/AuthModal";
 import Sidebar from "./components/Sidebar";
 import { WhyPrivatePage, LegalPage, HowPage, PlansPage } from "./features/pages/StaticPages";
-import { ProfilePage, AccountSettingsPage, BillingPage, NotificationsPage, RecentFilesPage, CompanySettingsPage, DownloadAppPage } from "./features/account/AccountPages";
+import { ProfilePage, AccountSettingsPage, BillingPage, NotificationsPage, RecentFilesPage, CompanySettingsPage, DownloadAppPage, WorkspaceSettingsPage, TeamMembersPage, DeveloperApiPage, WorkspaceAdminOnlyPage } from "./features/account/AccountPages";
 import type { ViewName } from "./app/router";
 import { loadNotifications, loadUserFiles, planOf } from "./lib/accountData";
 import { supabase } from "./lib/supabaseClient";
 import { HomePage } from "./features/home/HomePage";
 import { RightBar } from "./features/shell/RightBar";
-import { chatPlaceholders, getFileInfo } from "./data/showcase";
+import { chatPlaceholders, proTools, getFileInfo } from "./data/showcase";
 import { createRouter } from "./app/router";
+import { consumeGuestRun, loadGuestFile, rememberGuestWork, saveGuestFile } from "./lib/guestSession";
 import { isMergeTool, runMergeFromPicker } from "./features/home/mergeTool";
 import { getPalette } from "./ui/theme";
 
 // CODE-SPLIT: pdf.js (~1 MB worker) is only needed inside the workspace, so it
 // is fetched on first navigation there instead of at first paint.
 const Workspace = lazy(() => import("./features/workspace/Workspace"));
+
+// The account pages are the only views that need a session; the workspace runs for
+// guests too (free tools in a guest session), so it is not in this set.
+const ACCOUNT_VIEWS: ReadonlySet<ViewName> = new Set<ViewName>([
+  'profile', 'account-settings', 'billing', 'notifications', 'recent-files',
+  'company-settings', 'workspace-settings', 'team-members', 'developer-api',
+]);
+
+const PRO_TOOL_NAMES = new Set(proTools.filter((tool: any) => !tool.more).map((tool: any) => tool.en as string));
 
 
 // FIX-V12-SHARP: mobile-only VECTOR page. The blur was NEVER about pixels:
@@ -32,14 +42,10 @@ export default function App() {
   const routerRef = useRef<ReturnType<typeof createRouter> | null>(null);
   if (routerRef.current === null) routerRef.current = createRouter();
   const router = routerRef.current;
-  // Landing: the homepage always opens first. A leftover #/workspace (e.g. after a
-  // refresh while editing) would otherwise restore the workspace instead of the home page.
+  // Landing: the homepage opens first. A leftover #/workspace now survives a refresh:
+  // the free tools work for guests, so an editor deep link is a real destination.
   const [view, setView] = useState<ViewName>(() => {
     const initial = router.allowed(router.current()) ? router.current() : 'homepage';
-    if (initial === 'workspace') {
-      router.navigate('homepage', { replace: true });
-      return 'homepage';
-    }
     return initial;
   });
   useEffect(() => router.subscribe((next) => setView(next)), [router]);
@@ -54,6 +60,8 @@ export default function App() {
     if (view === 'homepage' || view === 'how' || view === 'privacy' || view === 'terms' || view === 'why-private') lastPageViewRef.current = view;
   }, [view]);
   const [pendingFile, setPendingFile] = useState<any | null>(null);
+  // Mirror of pendingFile for effects that must read it without re-running on every file.
+  const pendingFileRef = useRef<any | null>(null);
   // The menu badge must be a real count: it is re-read from the user's notifications
   const [unreadNotifications, setUnreadNotifications] = useState(0);
   const [recentFileCount, setRecentFileCount] = useState(0);
@@ -92,7 +100,7 @@ export default function App() {
   const [authView, setAuthView] = useState<'login' | 'signup' | null>(null);
   const [profileEdit, setProfileEdit] = useState(false);
   const autoOnboardedRef = useRef<string | null>(null);
-  const pendingIntentRef = useRef<{ name?: string; msg?: string } | null>(null);
+  const pendingIntentRef = useRef<{ name?: string; msg?: string; tool?: string } | null>(null);
   // PREPARATION ONLY — Account organization preview. No real backend yet. When real auth/DB is built, this state becomes the real account type.
   const [accountType, setAccountType] = useState<'personal' | 'professional' | 'company'>('personal');
   const [showHelpPopup, setShowHelpPopup] = useState(false);
@@ -106,9 +114,10 @@ export default function App() {
   const fileRef = useRef<HTMLInputElement>(null);
   const chatFileRef = useRef<HTMLInputElement>(null);
 
-  // AUTH GUARD: /workspace needs a session. Guests land on the homepage with the sheet open.
+  // AUTH GUARD: account pages need a session; the workspace does not, because the 25
+  // free tools run in a guest session (PRO tools, saving and history ask for sign-in).
   useEffect(() => {
-    if (view !== 'workspace') return;
+    if (!ACCOUNT_VIEWS.has(view)) return;
     if (authStatus === 'loading') return;
     if (session) return;
     router.navigate('homepage', { replace: true });
@@ -145,14 +154,27 @@ export default function App() {
     const intent = pendingIntentRef.current;
     pendingIntentRef.current = null;
     if (intent?.name) {
+      if (intent.tool) setActiveTool(intent.tool);
       setFileName(intent.name);
       setPendingMsg(intent.msg);
+      // The file a guest picked before signing in comes back with the session.
+      const kept = pendingFileRef.current ? null : loadGuestFile();
+      if (kept) { setPendingFile(kept.file); setFileName(kept.file.name); }
       router.navigate('workspace');
       return;
     }
-    // A plain sign-in lands on the site, never in the editor. The workspace used to be
-    // pushed here unconditionally, so the first page after Google was the file studio.
-    // Only a callback that landed on the editor is moved back; a real deep link stays.
+    // A plain sign-in lands on the site. A guest who was already inside the workspace
+    // with a file keeps that file and tool: return them to it instead of the homepage.
+    if (view === 'workspace' && !pendingFileRef.current) {
+      const kept = loadGuestFile();
+      if (kept) {
+        if (kept.tool) setActiveTool(kept.tool);
+        setPendingFile(kept.file);
+        setFileName(kept.file.name);
+        router.navigate('workspace');
+        return;
+      }
+    }
     if (view === 'workspace' && callbackReturn) router.navigate('homepage');
   }, [authView, authStatus, session, needsOnboarding, router, view, callbackReturn]);
 
@@ -240,17 +262,35 @@ export default function App() {
   const loadFileForEdit = (f: any) => {
     setFileName(f.name || "");
     setPendingFile(f);
+    pendingFileRef.current = f;
     setPendingMsg(undefined);
+    // GUEST: the bytes must survive a Google redirect, so keep them until a session exists.
+    if (!session) void saveGuestFile(f);
     // Prefetch the workspace chunk while the user is still on the homepage, so the
     // editor (and its pdf.js dependency) is already downloaded when they open it.
     import("./features/workspace/Workspace").catch(() => {});
   };
+  const askToSignIn = (name: string, msg?: string, tool?: string) => {
+    rememberGuestWork(name, tool ?? activeTool ?? null);
+    pendingIntentRef.current = { name, msg, tool: tool ?? activeTool };
+    setMobileMenuOpen(false);
+    setAuthView('login');
+  };
   const goWorkspace = (name: string, msg?: string) => {
     if (!session) {
-      // /workspace is protected: remember what they wanted, sign in first.
-      pendingIntentRef.current = { name, msg };
+      // Free tools run for guests. Only the free-run limit sends them to sign-in,
+      // and the file + tool they were using are kept so they come back to them.
+      const run = consumeGuestRun(name, activeTool ?? null);
+      if (!run.allowed) {
+        pendingIntentRef.current = { name, msg, tool: activeTool };
+        setMobileMenuOpen(false);
+        setAuthView('login');
+        return;
+      }
+      setFileName(name);
+      setPendingMsg(msg);
+      router.navigate('workspace');
       setMobileMenuOpen(false);
-      setAuthView('login');
       return;
     }
     setFileName(name);
@@ -276,13 +316,23 @@ export default function App() {
   );
   const handleToolClick = (tool: any) => {
     setActiveTool(tool.en); setMobileMenuOpen(false);
-    if (tool.id >= 21) { alert(`${tool.en}\n\nThis is a PRO feature. Upgrade to Pro to unlock it.`); return; }
+    const isPro = Boolean(tool.more) || PRO_TOOL_NAMES.has(tool.en);
+    if (isPro) {
+      // PRO tools need an account and a plan; ask in the sheet, never a bare alert, and
+      // keep the file + tool so signing in returns to the same tool.
+      if (!session) { askToSignIn(fileName === "No file selected yet" ? "My PDF.pdf" : fileName, `I want to ${tool.en}`, tool.en); return; }
+      alert(`${tool.en}\n\nThis is a PRO feature. Upgrade to Pro to unlock it.`);
+      return;
+    }
     if (isMergeTool(tool)) { void runMergeFromPicker(); return; }
     goWorkspace(fileName === "No file selected yet" ? "My PDF.pdf" : fileName, `I want to ${tool.en}`);
   };
   const handleUserClick = () => { setUserMenuOpen(!userMenuOpen); setShowSettingsPopup(false); setShowHelpPopup(false); };
   const navTo = (v: ViewName) => { router.navigate(v); setMobileMenuOpen(false); setUserMenuOpen(false); setShowSettingsPopup(false); setShowHelpPopup(false); window.scrollTo(0,0); };
   const profilePlan = planOf(profile?.plan);
+  // Only an Enterprise account whose profile row carries the admin role sees the
+  // WORKSPACE section; migration 0006 makes the Enterprise owner an admin.
+  const isWorkspaceAdmin = Boolean(session) && profilePlan === "enterprise" && profile?.workspace_role === "admin";
 
   useEffect(() => {
     const current = chatPlaceholders[loopNum % chatPlaceholders.length];
@@ -323,6 +373,11 @@ export default function App() {
       onPrivacy={() => navTo('privacy')}
       onCompanySettings={() => navTo('company-settings')}
       onDownloadApp={() => navTo('download-app')}
+      isWorkspaceAdmin={isWorkspaceAdmin}
+      onWorkspaceSettings={() => navTo('workspace-settings')}
+      onTeamMembers={() => navTo('team-members')}
+      onDeveloperApi={() => navTo('developer-api')}
+      onHelp={() => { setUserMenuOpen(false); setShowHelpPopup(true); }}
       onLogout={() => setLogoutConfirmOpen(true)}
     />
   );
@@ -401,11 +456,13 @@ export default function App() {
   // The file studio keeps its own chrome, and it renders the auth gate too: a sign-in
   // or onboarding sheet opened here must be visible, otherwise #root is inert with no
   // way to close the gate and the whole page looks frozen.
-  if (view === 'workspace' && session) {
+  // Guests reach it too: the 25 free tools run in a guest session, and only PRO tools,
+  // saving or the free-run limit open the sign-in sheet — over the editor, not instead.
+  if (view === 'workspace') {
     return (
       <>
         <Suspense fallback={<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", background: middleBg, color: middleMuted, fontSize: 14 }}>Opening the workspace…</div>}>
-          <Workspace ref={wsRef} activeTool={activeTool} fileName={fileName} setFileName={setFileName} setView={setView as (v: string) => void} initialFile={pendingFile} initialMsg={pendingMsg} onConsumed={() => setPendingMsg(undefined)} onLogout={() => { void signOut(); router.navigate('homepage'); }} />
+          <Workspace ref={wsRef} activeTool={activeTool} fileName={fileName} setFileName={setFileName} setView={setView as (v: string) => void} initialFile={pendingFile} initialMsg={pendingMsg} onConsumed={() => setPendingMsg(undefined)} onLogout={() => { void signOut(); router.navigate('homepage'); }} signedIn={Boolean(session)} onRequireSignIn={() => { rememberGuestWork(fileName, activeTool); setAuthView('login'); }} />
         </Suspense>
         {authModal}
       </>
@@ -423,6 +480,9 @@ export default function App() {
       case 'recent-files': return <RecentFilesPage {...params} />;
       case 'company-settings': return <CompanySettingsPage {...params} />;
       case 'download-app': return <DownloadAppPage {...params} />;
+      case 'workspace-settings': return isWorkspaceAdmin ? <WorkspaceSettingsPage {...params} /> : <WorkspaceAdminOnlyPage {...params} />;
+      case 'team-members': return isWorkspaceAdmin ? <TeamMembersPage {...params} /> : <WorkspaceAdminOnlyPage {...params} />;
+      case 'developer-api': return isWorkspaceAdmin ? <DeveloperApiPage {...params} /> : <WorkspaceAdminOnlyPage {...params} />;
       default: return null;
     }
   })();

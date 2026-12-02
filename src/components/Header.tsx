@@ -167,10 +167,16 @@ interface UserMenuProps {
   onPrivacy: () => void;
   onCompanySettings: () => void;
   onDownloadApp: () => void;
+  /** Enterprise workspace admins only: the WORKSPACE section of the menu. */
+  isWorkspaceAdmin?: boolean;
+  onWorkspaceSettings?: () => void;
+  onTeamMembers?: () => void;
+  onDeveloperApi?: () => void;
+  onHelp?: () => void;
   onLogout: () => void;
 }
 
-export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, isSun, name, email, plan, unread, fileCount, onClose, onProfile, onAccountSettings, onRecentFiles, onBilling, onNotifications, onPrivacy, onCompanySettings, onDownloadApp, onLogout }: UserMenuProps) {
+export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, isSun, name, email, plan, unread, fileCount, onClose, onProfile, onAccountSettings, onRecentFiles, onBilling, onNotifications, onPrivacy, onCompanySettings, onDownloadApp, isWorkspaceAdmin = false, onWorkspaceSettings, onTeamMembers, onDeveloperApi, onHelp, onLogout }: UserMenuProps) {
   if (!userMenuOpen) return null;
   const itemStyle: React.CSSProperties = { padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", background: "none", border: "none", width: "100%", fontFamily: "inherit", textAlign: "left" };
   const run = (action: () => void) => { onClose(); action(); };
@@ -200,6 +206,14 @@ export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, is
         {showCompany && (
           <button type="button" role="menuitem" onClick={() => run(onCompanySettings)} style={itemStyle}><span>🏢 Company Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
         )}
+        {isWorkspaceAdmin && (
+          <>
+            <div style={{ padding: "6px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600, borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px" }}>WORKSPACE</div>
+            <button type="button" role="menuitem" onClick={() => run(() => onWorkspaceSettings?.())} style={itemStyle}><span>🗂 Workspace Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+            <button type="button" role="menuitem" onClick={() => run(() => onTeamMembers?.())} style={itemStyle}><span>👥 Team Members</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+            <button type="button" role="menuitem" onClick={() => run(() => onDeveloperApi?.())} style={itemStyle}><span>🔑 Developer API</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+          </>
+        )}
         <div style={{ padding: "6px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600, borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px" }}>SETTINGS</div>
         <button type="button" role="menuitem" onClick={() => run(onNotifications)} style={itemStyle}>
           <span>🔔 Notifications</span>
@@ -207,6 +221,8 @@ export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, is
         </button>
         <button type="button" role="menuitem" onClick={() => run(onPrivacy)} style={itemStyle}><span>🔒 Privacy &amp; Terms</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
         <button type="button" role="menuitem" onClick={() => run(onDownloadApp)} style={itemStyle}><span>⬇ Download App</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+        <div style={{ padding: "6px 10px 4px", fontSize: "10px", letterSpacing: "0.08em", color: sideMuted, fontWeight: 600, borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px" }}>SUPPORT</div>
+        <button type="button" role="menuitem" onClick={() => run(() => onHelp?.())} style={itemStyle}><span>💬 Help &amp; Support</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
         <button type="button" role="menuitem" onClick={() => { onClose(); onLogout(); }} style={{ ...itemStyle, color: "#F87171", borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px" }}>🚪 Log out</button>
       </div>
     </>

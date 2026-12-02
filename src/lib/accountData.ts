@@ -101,6 +101,78 @@ export async function loadCreditUsage(client: SupabaseClient, userId: string, da
   return points;
 }
 
+export type WorkspaceMemberRow = {
+  id: string;
+  email: string;
+  full_name: string | null;
+  role: "admin" | "member";
+  status: "invited" | "active" | "removed";
+  invited_at: string;
+  joined_at: string | null;
+};
+
+export type ApiKeyRow = {
+  id: string;
+  name: string;
+  key_prefix: string;
+  created_at: string;
+  last_used_at: string | null;
+  revoked_at: string | null;
+};
+
+/** Team members of the workspace the signed-in admin owns (RLS scopes the rows). */
+export async function loadWorkspaceMembers(client: SupabaseClient, ownerId: string): Promise<WorkspaceMemberRow[]> {
+  const { data, error } = await client
+    .from("workspace_members")
+    .select("id,email,full_name,role,status,invited_at,joined_at")
+    .eq("owner_id", ownerId)
+    .order("invited_at", { ascending: false })
+    .limit(100);
+  if (error) throw new Error(friendlyWorkspaceError(error.message));
+  return (data ?? []) as WorkspaceMemberRow[];
+}
+
+/** The invite goes through the SECURITY DEFINER function: auth, validation and the
+ *  admin check all run in the database, not in the browser. */
+export async function inviteWorkspaceMember(client: SupabaseClient, email: string, role: "admin" | "member"): Promise<WorkspaceMemberRow> {
+  const { data, error } = await client.rpc("invite_workspace_member", { p_email: email, p_role: role });
+  if (error) throw new Error(friendlyWorkspaceError(error.message));
+  return data as WorkspaceMemberRow;
+}
+
+export async function loadApiKeys(client: SupabaseClient, ownerId: string): Promise<ApiKeyRow[]> {
+  const { data, error } = await client
+    .from("developer_api_keys")
+    .select("id,name,key_prefix,created_at,last_used_at,revoked_at")
+    .eq("owner_id", ownerId)
+    .order("created_at", { ascending: false })
+    .limit(50);
+  if (error) throw new Error(friendlyWorkspaceError(error.message));
+  return (data ?? []) as ApiKeyRow[];
+}
+
+/** Returns the plaintext key once; only its hash stays in the database. */
+export async function createApiKey(client: SupabaseClient, name: string): Promise<{ api_key: string; key_prefix: string; created_at: string }> {
+  const { data, error } = await client.rpc("create_workspace_api_key", { p_name: name });
+  if (error) throw new Error(friendlyWorkspaceError(error.message));
+  const row = Array.isArray(data) ? data[0] : data;
+  if (!row?.api_key) throw new Error("The database did not return a key.");
+  return row as { api_key: string; key_prefix: string; created_at: string };
+}
+
+export async function revokeApiKey(client: SupabaseClient, id: string): Promise<void> {
+  const { error } = await client.rpc("revoke_workspace_api_key", { p_id: id });
+  if (error) throw new Error(friendlyWorkspaceError(error.message));
+}
+
+/** Postgres raises its own wording for the jump; show the useful part. */
+function friendlyWorkspaceError(message: string): string {
+  if (/relation .* does not exist|schema cache/i.test(message)) {
+    return "Workspace tables are not installed yet. Run supabase/migrations/0006_workspace_team_api.sql.";
+  }
+  return message.replace(/^.*?ERROR:\s*/i, "");
+}
+
 export async function loadInvoices(client: SupabaseClient, userId: string): Promise<InvoiceRow[]> {
   const { data, error } = await client
     .from("invoices")
