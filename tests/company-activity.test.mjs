@@ -9,7 +9,7 @@ const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf
 const step = read("src/features/auth/CompanyComplianceStep.tsx");
 const modal = read("src/features/auth/AuthModal.tsx");
 const provider = read("src/features/auth/AuthProvider.tsx");
-const migration = read("supabase/migrations/0008_company_activity.sql");
+const migration = read("supabase/migrations/0010_activity_blocklist.sql");
 
 function sourceFiles(dir) {
   const out = [];
@@ -21,14 +21,16 @@ function sourceFiles(dir) {
   return out;
 }
 
-test("Step 2 asks one activity question and offers no picker", () => {
-  assert.match(step, /What does your company do\?/);
+test("Step 2 asks one activity question and offers no picker or chips", () => {
+  assert.match(step, /Your field of work/);
   assert.match(step, /Describe your business activity in one sentence\./);
   assert.match(step, /authTextarea/);
   assert.doesNotMatch(step, /mainIndustry|subIndustry|otherMain|otherSub/);
   assert.doesNotMatch(step, /products|tax_id|website|phone/);
-  // The chips are kept on purpose.
-  assert.match(step, /Contracts/);
+  // The chips are gone: one field, nothing else.
+  assert.doesNotMatch(step, /Contracts|Invoices|Reports|Forms/);
+  assert.doesNotMatch(step, /authChip|role="checkbox"/);
+  assert.doesNotMatch(modal, /onToggleWork|workOther|WORK_AREAS/);
 });
 
 test("the signup payload sends the sentence, not a classification", () => {
@@ -43,6 +45,14 @@ test("the neutral rejection is the exact sentence the request asks for", () => {
   assert.match(migration, /Sorry, this activity is not supported on our platform at this time\./);
 });
 
+test("the blocklist lives in the database with row level security", () => {
+  assert.match(migration, /create table if not exists public\.activity_blocklist/);
+  assert.match(migration, /alter table public\.activity_blocklist enable row level security/);
+  assert.match(migration, /revoke all on table public\.activity_blocklist from public/);
+  assert.match(migration, /create or replace function public\.compliance_forbidden_keyword/);
+  assert.match(migration, /create or replace function public\.compliance_preview_activity/);
+});
+
 test("no client file decides compliance or reads the blocklist", () => {
   const files = sourceFiles(new URL("../src", import.meta.url).pathname);
   for (const code of files) {
@@ -50,4 +60,20 @@ test("no client file decides compliance or reads the blocklist", () => {
     assert.doesNotMatch(code, /compliance_classify_activity/);
     assert.doesNotMatch(code, /submit_company_registration[\s\S]{0,200}decision\s*===/);
   }
+});
+
+test("Step 2 asks the database to classify before the email step is shown", () => {
+  const start = modal.indexOf("const saveCompany");
+  const end = modal.indexOf("\n  const ", start + 10);
+  const saveCompany = modal.slice(start, end === -1 ? undefined : end);
+  // A new sign-up has no session yet, so the write-side RPC cannot run: the preflight does.
+  assert.match(saveCompany, /if \(!session\) \{[\s\S]{0,160}previewActivity\(/);
+  assert.ok(
+    saveCompany.indexOf("previewActivity(") < saveCompany.indexOf('setScreen("checkEmail")'),
+    "the preflight must run before the email step",
+  );
+  assert.match(saveCompany, /decision === "rejected"[\s\S]{0,160}return;/);
+  assert.match(saveCompany, /decision === "invalid"[\s\S]{0,160}return;/);
+  assert.match(provider, /rpc\("compliance_preview_activity"/);
+  assert.match(provider, /p_email/);
 });

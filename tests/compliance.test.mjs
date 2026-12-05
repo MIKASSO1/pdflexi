@@ -24,8 +24,11 @@ const SHIM = `
     if not exists (select 1 from pg_roles where rolname = 'authenticated') then
       create role authenticated;
     end if;
+    if not exists (select 1 from pg_roles where rolname = 'anon') then
+      create role anon;
+    end if;
   end $$;
-  grant usage on schema public, auth to authenticated;
+  grant usage on schema public, auth to authenticated, anon;
 `;
 
 function psql(sql, url = DB_URL) {
@@ -57,6 +60,9 @@ const USER = {
   custom: "a1000000-0000-4000-8000-000000000009",
   throwaway: "a1000000-0000-4000-8000-000000000010",
   legacy: "a1000000-0000-4000-8000-000000000011",
+  alcohol: "a1000000-0000-4000-8000-000000000012",
+  porkTrade: "a1000000-0000-4000-8000-000000000013",
+  mixed: "a1000000-0000-4000-8000-000000000014",
 };
 
 const ACTIVITY_MESSAGE = "Sorry, this activity is not supported on our platform at this time.";
@@ -76,6 +82,17 @@ function asUser(id, sql) {
 
 function asAdmin(sql) {
   return asUser(USER.admin, sql);
+}
+
+// A visitor with no session yet, exactly as the Step 2 preflight reaches Postgres.
+function asAnon(sql) {
+  return psql(
+    `begin;
+     set local role anon;
+     set local request.jwt.claim.role = 'anon';
+     select ${sql};
+     commit;`,
+  );
 }
 
 function payload(overrides = {}) {
@@ -116,7 +133,10 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   const profiles = readFileSync(new URL("../supabase/migrations/0001_profiles.sql", import.meta.url), "utf8");
   const compliance = readFileSync(new URL("../supabase/migrations/0007_halal_compliance.sql", import.meta.url), "utf8");
   const activity = readFileSync(new URL("../supabase/migrations/0008_company_activity.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, compliance, activity, compliance, activity]) psql(sql);
+  const preflight = readFileSync(new URL("../supabase/migrations/0009_activity_preflight.sql", import.meta.url), "utf8");
+  const blocklist = readFileSync(new URL("../supabase/migrations/0010_activity_blocklist.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, compliance, activity, preflight, blocklist,
+                     compliance, activity, preflight, blocklist]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -145,7 +165,10 @@ test("signups exist before the decision runs", { skip }, () => {
     ('${USER.testMode}', 'bad@test-bank.com'),
     ('${USER.custom}', 'hello@custom-mining.com'),
     ('${USER.throwaway}', 'temp@mailinator.com'),
-    ('${USER.legacy}', 'ops@legacy-trade.com')`);
+    ('${USER.legacy}', 'ops@legacy-trade.com'),
+    ('${USER.alcohol}', 'owner@cellar-traders.example'),
+    ('${USER.porkTrade}', 'owner@meat-traders.example'),
+    ('${USER.mixed}', 'ops@mixed-trade.example')`);
   psql(`update public.profiles set platform_role = 'super_admin' where id = '${USER.admin}'`);
   assert.equal(psql(`select platform_role from public.profiles where id = '${USER.admin}'`), "super_admin");
 });
@@ -159,11 +182,11 @@ test("one clear sentence is accepted and stored as pending verification", { skip
   assert.equal(psql("select count(*) from public.blocked_fingerprints"), "0");
 });
 
-test("the classifier accepts one match and sends zero or several to a human", { skip }, () => {
-  assert.equal(psql("select public.compliance_classify_activity('We sell clothing and textiles')::jsonb->>'decision'"), "supported");
+test("the classifier labels one match and accepts zero or several", { skip }, () => {
+  assert.equal(psql("select public.compliance_classify_activity('We sell clothing and textiles')::jsonb->>'decision'"), "accepted");
   assert.equal(psql("select public.compliance_classify_activity('We sell clothing and textiles')::jsonb->>'sub_slug'"), "trade-clothing");
-  assert.equal(psql("select public.compliance_classify_activity('We do several things across trade and services')::jsonb->>'decision'"), "review");
-  assert.equal(psql("select public.compliance_classify_activity('We offer accounting and marketing services')::jsonb->>'decision'"), "review");
+  assert.equal(psql("select public.compliance_classify_activity('We do several things across trade and services')::jsonb->>'decision'"), "accepted");
+  assert.equal(psql("select public.compliance_classify_activity('We offer accounting and marketing services')::jsonb->>'decision'"), "accepted");
   assert.equal(psql("select public.compliance_classify_activity('We sell clothes and run a consumer lending business')::jsonb->>'decision'"), "forbidden");
 });
 
@@ -245,15 +268,18 @@ test("TEST_MODE reports a rejection without touching the production blocklist", 
   asAdmin(`public.admin_set_test_mode(false)`);
 });
 
-test("an unclear activity goes to a human, and approval locks the industry", { skip }, () => {
-  assert.equal(submit(USER.custom, { activity: "We run a space mining operation" }), "manual_review");
-  assert.equal(psql(`select status || '|' || coalesce(industry_label, '') from public.companies where owner_id = '${USER.custom}'`), "manual_review|Custom review");
-  const reviewId = psql(`select q.id from public.manual_review_queue q join public.companies c on c.id = q.company_id where c.owner_id = '${USER.custom}'`);
-  asAdmin(`public.admin_resolve_review('${reviewId}', 'approve')`);
+test("an unclear activity is accepted with an Other label", { skip }, () => {
+  assert.equal(submit(USER.custom, { activity: "We run a space mining operation" }), "accepted");
   assert.equal(
-    psql(`select status || '|' || industry_locked || '|' || (probation_ends_at > now() + interval '29 days') from public.companies where owner_id = '${USER.custom}'`),
-    "approved|true|true",
+    psql(`select status || '|' || coalesce(industry_label, '') from public.companies where owner_id = '${USER.custom}'`),
+    "pending_verification|Other > Other",
   );
+  assert.equal(
+    psql(`select count(*) from public.manual_review_queue q join public.companies c on c.id = q.company_id where c.owner_id = '${USER.custom}'`),
+    "0",
+  );
+  // A certified company: the next tests start from an approved, locked industry.
+  psql(`update public.companies set status = 'approved', industry_locked = true where owner_id = '${USER.custom}'`);
 });
 
 test("a locked industry cannot be switched by the company itself", { skip }, () => {
@@ -320,6 +346,14 @@ test("the publishing gate scans the stored declaration and opens re-verification
   );
   assert.equal(psql(`select status from public.companies where id = '${companyId}'`), "reverification");
   assert.equal(psql(`select count(*) from public.manual_review_queue where company_id = '${companyId}' and status = 'open'`), "1");
+
+  // The review queue still resolves a re-verification, and approval keeps the lock.
+  const reviewId = psql(`select id from public.manual_review_queue where company_id = '${companyId}' and status = 'open'`);
+  asAdmin(`public.admin_resolve_review('${reviewId}', 'approve')`);
+  assert.equal(
+    psql(`select status || '|' || industry_locked from public.companies where id = '${companyId}'`),
+    "approved|true",
+  );
 });
 
 test("strikes escalate warning, suspension, then a permanent ban", { skip }, () => {
@@ -329,4 +363,104 @@ test("strikes escalate warning, suspension, then a permanent ban", { skip }, () 
   assert.equal(asAdmin(`public.record_compliance_strike('${companyId}', 'third')::jsonb->>'kind'`), "ban");
   assert.equal(psql(`select status || '|' || strike_count from public.companies where id = '${companyId}'`), "banned|3");
   assert.equal(psql("select count(*) from public.blocked_fingerprints where label = 'acme-trade.com'"), "1");
+});
+
+test("the two reported sentences are refused before the email step", { skip }, () => {
+  const reported = ["We sell alcoholic beverages and wine", "We trade in selling pork meat"];
+  for (const activity of reported) {
+    const quoted = activity.replace(/'/g, "''");
+    // Signed out, as Step 2 is before the confirmation link: the preflight is the gate.
+    assert.equal(
+      asAnon(`public.compliance_preview_activity('${quoted}')::jsonb->>'decision'`),
+      "rejected",
+    );
+    assert.equal(
+      asAnon(`public.compliance_preview_activity('${quoted}')::jsonb->>'message'`),
+      ACTIVITY_MESSAGE,
+    );
+  }
+  // Signed in: the write-side RPC reaches the same verdict and stores no verification.
+  assert.equal(submit(USER.alcohol, { activity: reported[0] }), "rejected");
+  assert.equal(submit(USER.porkTrade, { activity: reported[1] }), "rejected");
+  assert.equal(
+    psql(`select count(*) from public.companies where owner_id in ('${USER.alcohol}', '${USER.porkTrade}') and status = 'rejected'`),
+    "2",
+  );
+});
+
+test("the blocklist table holds every restricted term, in full", { skip }, () => {
+  const terms = [
+    // Pork and its products
+    "pork", "pig", "pigs", "swine", "ham", "bacon", "lard", "pepperoni",
+    // Alcohol
+    "alcohol", "alcoholic", "wine", "beer", "liquor", "spirits", "vodka",
+    "whisky", "whiskey", "champagne", "brewery", "winery", "bar", "pub", "nightclub",
+    // Gambling
+    "gambling", "gamble", "betting", "bet", "casino", "lottery", "poker",
+    "slot", "slots", "bingo",
+    // Tobacco
+    "tobacco", "cigarette", "cigarettes", "cigar", "cigars", "vape", "vaping",
+    "e-cigarette", "hookah", "shisha",
+    // Interest-based banking and finance
+    "bank", "banking", "conventional bank", "commercial bank", "interest",
+    "lending", "loan", "loans", "credit card", "usury", "riba", "pawn", "payday loan",
+    // Drugs
+    "drugs", "drug", "cannabis", "marijuana", "cocaine", "heroin", "narcotics",
+    // Adult content
+    "adult entertainment", "porn", "pornography", "escort", "strip club", "sex shop",
+    // Divination
+    "horoscope", "astrology", "fortune telling", "tarot",
+  ];
+  assert.equal(psql("select count(*) from public.activity_blocklist"), String(terms.length));
+  for (const term of terms) {
+    assert.equal(
+      psql(`select count(*) from public.activity_blocklist where term = '${term}'`),
+      "1",
+      `${term} must be in the blocklist`,
+    );
+  }
+});
+
+test("a normal sentence without a blocklisted word passes", { skip }, () => {
+  const sentence = "We repair bicycles and sell spare parts to local shops";
+  assert.equal(
+    asAnon(`public.compliance_preview_activity('${sentence}')::jsonb->>'decision'`),
+    "accepted",
+  );
+  assert.equal(submit(USER.gmail, { activity: sentence }), "accepted");
+  assert.equal(
+    psql(`select status from public.companies where owner_id = '${USER.gmail}'`),
+    "pending_verification",
+  );
+});
+
+test("the forbidden scan runs before the supported match", { skip }, () => {
+  const sentence = "We sell wine and clothing to retailers";
+  // "clothing" alone is supported; the forbidden word must win.
+  assert.equal(
+    asAnon(`public.compliance_preview_activity('${sentence}')::jsonb->>'decision'`),
+    "rejected",
+  );
+  assert.equal(submit(USER.mixed, { activity: sentence }), "rejected");
+});
+
+test("the preflight writes nothing and never echoes the matched word", { skip }, () => {
+  const before = psql("select count(*) from public.blocked_fingerprints");
+  const pork = asAnon("public.compliance_preview_activity('We trade in selling pork meat')::text");
+  const wine = asAnon("public.compliance_preview_activity('We sell alcoholic beverages and wine')::text");
+  assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
+  assert.equal(/pork|pig|ham|bacon/i.test(pork), false);
+  assert.equal(/alcohol|wine|beer|liquor/i.test(wine), false);
+});
+
+test("a whitelisted owner address passes the preflight, a short sentence does not", { skip }, () => {
+  asAdmin(`public.admin_add_whitelist('domain', 'owner-office.example', 'owner office')`);
+  assert.equal(
+    asAnon("public.compliance_preview_activity('We sell alcoholic beverages and wine', 'boss@owner-office.example')::jsonb->>'decision'"),
+    "accepted",
+  );
+  assert.equal(
+    asAnon("public.compliance_preview_activity('We do it')::jsonb->>'decision'"),
+    "invalid",
+  );
 });

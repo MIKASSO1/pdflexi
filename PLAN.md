@@ -68,57 +68,48 @@ Goal: a company can only finish onboarding through the decision function, and th
   Banking & Finance is refused with the neutral message and a fingerprint row appears at
   `#/admin/blocked`, where the owner unblocks it in one click.
 
-## Phase 2: One free-text activity box, classified server-side
-Goal: Step 2 asks one question — "What does your company do?" — and the database, not the browser,
-decides accept / reject / review.
+## Phase 2: One free-text activity box, a fixed blocklist, decided server-side
+Goal: Step 2 asks one question — "Your field of work" — and the database, not the browser, decides
+reject or accept. No chips, no pickers, no manual-review detour for a sign-up.
 
 **Screen (client, no decision logic)**
-- [x] Step 2 keeps the company name and the Contracts / Invoices / Reports / Forms chips, and
-      replaces the main-industry picker, the sub-industry picker, the three product slots and the
-      website / phone / tax-id fields with one required text box: label "What does your company
-      do?", helper "Describe your business activity in one sentence.", 10–600 characters, inline
-      error, no dead "Other" toggle. The taxonomy fetch and the industry state in `AuthModal.tsx`
-      and `CompanyComplianceStep.tsx` go away.
-- [x] Payload sent to `submit_company_registration`: `{ company_name, activity }`. `website`,
-      `phone`, `tax_id`, `products`, `main_industry` and `sub_industry` stay accepted by the RPC as
-      optional fields (company settings and future use) but Step 2 no longer sends them.
-- [x] The screen renders whatever `decision`/`message` the RPC returns. No religious wording in the
-      UI; the activity rejection reads exactly: "Sorry, this activity is not supported on our
-      platform at this time."
+- [x] Step 2 keeps the company name and one required text box, label "Your field of work", helper
+      "Describe your business activity in one sentence.", 10–600 characters, character counter,
+      inline error. The Contracts / Invoices / Reports / Forms chips, the industry pickers, the three
+      product slots and the website / phone / tax-id fields are gone.
+- [x] Payload sent to `submit_company_registration`: `{ company_name, activity }`.
+- [x] The screen renders whatever `decision`/`message` the RPC returns and only moves to "Check your
+      email" on `accepted`. The rejection reads exactly: "Sorry, this activity is not supported on
+      our platform at this time." No religious wording anywhere.
 
-**Server (new migration `supabase/migrations/0008_company_activity.sql`)**
-- [x] `companies.activity text` added; the review-queue snapshot stores the sentence.
-- [x] Taxonomy display names neutralised (no "Halal", no "non-interest"); supported sub-industries
-      get keyword lists so a clear declaration can be recognised.
-- [x] New `compliance_classify_activity(p_text text)` (security definer, stable): returns the
-      forbidden keyword, or the one supported sub-industry the text clearly matches, or `review`
-      when it matches nothing or several.
-- [x] `submit_company_registration` replaced (`create or replace`), same rules in the same order:
-      1. Super Admin and whitelist bypass first — still inside the RPC, still no fingerprints.
-      2. Blocked identities checked by hashed email / domain / website / phone / tax_id when
-         supplied; free-mail domains still not fingerprinted; unchanged generic message.
-      3. Forbidden keyword in the activity, or a forbidden taxonomy match → `rejected`, status
-         `rejected`, fingerprints written **unless** `compliance_test_mode()` is on. Message:
-         "Sorry, this activity is not supported on our platform at this time."
-      4. Clearly supported activity → `accepted`, `pending_verification`, classification and
-         `industry_label` stored.
-      5. Anything else → `manual_review` with a queue row.
-- [x] `assert_company_can_publish` also scans the stored `companies.activity`.
-- [x] Nothing new is decided in the client; no browser fingerprinting; TEST_MODE and the Super Admin
-      exemption stay inside the RPC / `compliance_test_mode()`.
+**Server (`supabase/migrations/0010_activity_blocklist.sql`, after 0008 and 0009)**
+- [x] `public.activity_blocklist(term, category)` holds the whole list, one row per term, RLS on and
+      no grants: the browser cannot read it. Categories: pork, alcohol, gambling, tobacco, finance,
+      drugs, adult, divination.
+- [x] `compliance_forbidden_keyword(text)` scans that table only, whole-word, longest term first.
+      The taxonomy's older keyword arrays no longer gate a registration.
+- [x] `compliance_classify_activity(text)` returns `forbidden` or `accepted`; a single supported
+      match still supplies `industry_label`, zero or several no longer send anyone to a human.
+- [x] `submit_company_registration` replaced: the blocklist scan runs first among the checks, before
+      disposable-inbox and fingerprint lookups. Restricted → `rejected` + the neutral message +
+      fingerprints (unless `compliance_test_mode()`); anything else → `accepted`,
+      `pending_verification`. Super Admin and the whitelist still bypass; a certified company that
+      edits its sentence is sent to re-verification instead of being blocked.
+- [x] `compliance_preview_activity(text, email)` (0009) answers rejected / invalid / accepted before
+      the email step, signed out, with no writes; the client fails closed if it errors.
+- [x] `assert_company_can_publish` scans the stored `companies.activity` with the same list.
 
 **Tests**
-- [x] `tests/compliance.test.mjs` (DB, runs when Postgres is available): forbidden sentence rejected
-      with the exact neutral message and a fingerprint; same sentence under TEST_MODE writes no
-      fingerprint; unclear sentence → `manual_review`; clear sentence → `accepted`; whitelisted and
-      Super Admin bypass; publish gate catches a stored activity; unblock still works.
-- [x] New `tests/company-activity.test.mjs` (always runs): one activity box in the step, no industry
-      picker or product slot sent, and no client reference to `blocked_fingerprints` or `test_mode`.
+- [x] `tests/compliance.test.mjs` (DB, real Postgres): every term of the list is present; the two
+      reported sentences are rejected before the email step; a forbidden word rejects and a normal
+      sentence passes; TEST_MODE writes no fingerprint; unclear sentence accepted with an `Other`
+      label; whitelisted and Super Admin bypass; publish gate and re-verification still work.
+- [x] `tests/company-activity.test.mjs` (always runs): one activity box, no chips, no picker, no
+      client reference to `blocked_fingerprints` or `test_mode`.
 
-Acceptance: "We sell clothing and textiles" → `pending_verification`; "We run a consumer lending
-business" → the neutral rejection with a fingerprint at `#/admin/blocked`; "We do several things
-across trade and services" → `manual_review`. The owner can unblock everything, including on his own
-accounts.
+Acceptance: "We sell alcoholic beverages and wine" and "We trade in selling pork meat" → the neutral
+rejection on Step 2, never "Check your email"; "We repair bicycles and sell spare parts" → accepted,
+`pending_verification`.
 
 ## Phase 3: Automated re-verification
 Cron scanning of published listings and website content against the forbidden keywords, automatic

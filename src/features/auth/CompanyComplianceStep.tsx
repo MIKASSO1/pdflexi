@@ -1,6 +1,5 @@
-import { useEffect, useRef } from "react";
+import { useRef } from "react";
 
-export const WORK_AREAS = ["Contracts", "Invoices", "Reports", "Forms"];
 export const ACTIVITY_MIN = 10;
 export const ACTIVITY_MAX = 600;
 
@@ -11,31 +10,14 @@ type Props = {
   onActivity: (value: string) => void;
   /** Inline validation text for the activity box; empty means valid. */
   activityError?: string | null;
-  work: string[];
-  onToggleWork: (value: string) => void;
-  workOther: string;
-  onWorkOther: (value: string) => void;
-  workOtherActive: boolean;
-  onWorkOtherActive: (value: boolean) => void;
 };
 
-// One sentence, decided by the database. This form only collects it: there is no
-// industry picker, no product slot and no client-side approval anywhere.
+// One sentence, decided by the database. This form only collects it: no industry
+// picker, no product slot, no chips and no client-side approval anywhere.
 export default function CompanyComplianceStep(props: Props) {
-  const {
-    companyName, onCompanyName,
-    activity, onActivity, activityError,
-    work, onToggleWork,
-    workOther, onWorkOther,
-    workOtherActive, onWorkOtherActive,
-  } = props;
+  const { companyName, onCompanyName, activity, onActivity, activityError } = props;
 
   const activityRef = useRef<HTMLTextAreaElement>(null);
-  const workRef = useRef<HTMLInputElement>(null);
-
-  useEffect(() => {
-    if (workOtherActive) workRef.current?.focus();
-  }, [workOtherActive]);
 
   const remaining = ACTIVITY_MAX - activity.length;
   const activityHintId = "auth-activity-hint";
@@ -64,7 +46,7 @@ export default function CompanyComplianceStep(props: Props) {
       </label>
 
       <label className="authField">
-        <span className="authLabel">What does your company do?</span>
+        <span className="authLabel">Your field of work</span>
         <textarea
           ref={activityRef}
           className="authInput authTextarea"
@@ -88,46 +70,6 @@ export default function CompanyComplianceStep(props: Props) {
           {activityError}
         </p>
       )}
-
-      <div className="authGroup" role="group" aria-label="What do you work with most?">
-        <span className="authLabel">What do you work with most?</span>
-        <div className="authChips">
-          {WORK_AREAS.map((item) => (
-            <button
-              key={item}
-              type="button"
-              className="authChip"
-              aria-pressed={work.includes(item)}
-              onClick={() => onToggleWork(item)}
-            >
-              {item}
-            </button>
-          ))}
-          <button
-            type="button"
-            className="authChip authChip--other"
-            aria-pressed={workOtherActive}
-            aria-expanded={workOtherActive}
-            onClick={() => onWorkOtherActive(!workOtherActive)}
-          >
-            Other
-          </button>
-        </div>
-        {workOtherActive && (
-          <label className="authField authField--tight">
-            <span className="authLabel">Your field</span>
-            <input
-              ref={workRef}
-              className="authInput"
-              type="text"
-              value={workOther}
-              onChange={(event) => onWorkOther(event.target.value)}
-              placeholder="e.g. Purchase orders"
-              maxLength={80}
-            />
-          </label>
-        )}
-      </div>
     </div>
   );
 }

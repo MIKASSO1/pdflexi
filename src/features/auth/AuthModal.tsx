@@ -100,7 +100,7 @@ type Screen = "providers" | "email" | "checkEmail";
 type ObStage = "accountType" | "company" | "details" | "interests";
 
 function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props) {
-  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding } = useAuth();
+  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding, previewActivity } = useAuth();
   const sheetRef = useRef<HTMLDivElement>(null);
 
   // Auth half
@@ -130,9 +130,6 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   // it, so the form collects the words and nothing else.
   const [activity, setActivity] = useState("");
   const [activityError, setActivityError] = useState<string | null>(null);
-  const [interests, setInterests] = useState<string[]>(() => prefill?.interests ?? []);
-  const [interestOther, setInterestOther] = useState(() => prefill?.interest_other ?? "");
-  const [otherActive, setOtherActive] = useState(() => Boolean(prefill?.interest_other));
   const [obError, setObError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // Where the account was created, so step 1 can go back to it.
@@ -154,8 +151,11 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     try {
       const draft = JSON.parse(raw) as Parameters<typeof saveOnboarding>[0];
       window.localStorage.removeItem(ONBOARDING_DRAFT_KEY);
-      saveOnboarding(draft).catch(() => {
-        try { window.localStorage.setItem(ONBOARDING_DRAFT_KEY, raw as string); } catch { /* nothing to restore */ }
+      saveOnboarding(draft).catch((err) => {
+        // A refused draft (for example a restricted sentence saved by an older build)
+        // is dropped instead of being retried on every page load, and the reason is shown.
+        try { window.localStorage.removeItem(ONBOARDING_DRAFT_KEY); } catch { /* storage blocked */ }
+        setObError(authErrorMessage(err));
       });
     } catch {
       window.localStorage.removeItem(ONBOARDING_DRAFT_KEY);
@@ -296,12 +296,31 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       setActivityError("Keep the description within 600 characters.");
       return;
     }
-    if (otherActive && interestOther.trim().length < 2) {
-      setObError("Write your field, or tap Other again to hide the box.");
-      return;
-    }
     setActivityError(null);
     setObError(null);
+    // Before the email is confirmed there is no session, so the write-side RPC cannot
+    // run yet. Ask the database to scan the sentence now; the email step is only
+    // reached for an accepted answer. The preflight writes nothing.
+    if (!session) {
+      setSaving(true);
+      try {
+        const answer = await previewActivity(activity.trim(), email.trim() || null);
+        if (answer.decision === "rejected") {
+          setObError(answer.message || "We cannot create an account with this information at this time.");
+          return;
+        }
+        if (answer.decision === "invalid") {
+          setActivityError(answer.message || "Describe your business activity in one sentence.");
+          return;
+        }
+      } catch (err) {
+        // Fail closed: if the classifier cannot answer, the signup does not advance.
+        setObError(authErrorMessage(err));
+        return;
+      } finally {
+        setSaving(false);
+      }
+    }
     const answers = {
       accountType: "enterprise" as const,
       workspaceName: workspaceName.trim() || undefined,
@@ -309,8 +328,8 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       purpose: undefined,
       industry: undefined,
       remember,
-      interests,
-      interestOther: otherActive ? interestOther : undefined,
+      interests: [],
+      interestOther: undefined,
       company: {
         company_name: companyName.trim(),
         activity: activity.trim(),
@@ -483,17 +502,6 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                   if (activityError) setActivityError(null);
                 }}
                 activityError={activityError}
-                work={interests}
-                onToggleWork={(item) =>
-                  setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
-                }
-                workOther={interestOther}
-                onWorkOther={setInterestOther}
-                workOtherActive={otherActive}
-                onWorkOtherActive={(value) => {
-                  setOtherActive(value);
-                  if (!value) setInterestOther("");
-                }}
               />
               {obError && (
                 <p className="authError" role="alert">

@@ -180,7 +180,7 @@ export default function BlockedIdentitiesPage({ onBack }: Props) {
       if (checkError) {
         setError(
           /could not find the function|schema cache/i.test(checkError.message)
-            ? "Company verification is not enabled yet. Apply the compliance migrations (0007 and 0008) first."
+            ? "Company verification is not enabled yet. Apply the compliance migrations (0007, 0008 and 0009) first."
             : checkError.message,
         );
         return;

@@ -94,6 +94,8 @@ type AuthContextValue = {
   resendConfirmation: (email: string) => Promise<void>;
   signOut: () => Promise<void>;
   saveOnboarding: (payload: OnboardingPayload) => Promise<void>;
+  /** Classify the Step 2 sentence without a session. Writes nothing; the RPC decides. */
+  previewActivity: (activity: string, email?: string | null) => Promise<{ decision: string; message?: string }>;
   retryProfile: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   updateProfileFields: (fields: Partial<Record<keyof Profile, unknown>>) => Promise<void>;
@@ -113,7 +115,7 @@ function friendlyProfileError(message: string): string {
 
 function companyErrorMessage(message: string): string {
   if (/could not find the function|schema cache|does not exist/i.test(message)) {
-    return "Company verification is not enabled yet. Apply the compliance migrations (0007 and 0008) in the Supabase SQL editor, then retry.";
+    return "Company verification is not enabled yet. Apply the compliance migrations (0007, 0008 and 0009) in the Supabase SQL editor, then retry.";
   }
   if (/sign in required|jwt/i.test(message)) {
     return "Your session expired. Sign in again and resubmit the company.";
@@ -534,6 +536,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const displayName = useMemo(() => displayNameOf(session, profile), [session, profile]);
   const avatarUrl = useMemo(() => avatarUrlOf(session), [session]);
 
+  const previewActivity = useCallback(async (activity: string, email?: string | null) => {
+    const client = supabase;
+    if (!client) throw new Error(companyErrorMessage("Company verification is not enabled yet."));
+    const { data, error } = await client.rpc("compliance_preview_activity", {
+      p_text: activity,
+      p_email: email ?? null,
+    });
+    if (error) throw new Error(companyErrorMessage(error.message));
+    if (!data || typeof data.decision !== "string") {
+      throw new Error("We could not check that description. Try again.");
+    }
+    return data as { decision: string; message?: string };
+  }, []);
+
   const value = useMemo<AuthContextValue>(
     () => ({
       session,
@@ -555,6 +571,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       resendConfirmation,
       signOut,
       saveOnboarding,
+      previewActivity,
       retryProfile,
       refreshProfile,
       updateProfileFields,
@@ -577,6 +594,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       resendConfirmation,
       signOut,
       saveOnboarding,
+      previewActivity,
       retryProfile,
       refreshProfile,
       updateProfileFields,
