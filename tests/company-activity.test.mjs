@@ -21,16 +21,19 @@ function sourceFiles(dir) {
   return out;
 }
 
-test("Step 2 asks one activity question and offers no picker or chips", () => {
+test("Step 2 asks one field of work, keeps the work-area chips, and offers no picker", () => {
   assert.match(step, /Your field of work/);
-  assert.match(step, /Describe your business activity in one sentence\./);
-  assert.match(step, /authTextarea/);
+  assert.match(step, /Write your field of work in a word or two\./);
+  assert.match(step, /type="text"/);
+  assert.doesNotMatch(step, /authTextarea/);
   assert.doesNotMatch(step, /mainIndustry|subIndustry|otherMain|otherSub/);
   assert.doesNotMatch(step, /products|tax_id|website|phone/);
-  // The chips are gone: one field, nothing else.
-  assert.doesNotMatch(step, /Contracts|Invoices|Reports|Forms/);
-  assert.doesNotMatch(step, /authChip|role="checkbox"/);
-  assert.doesNotMatch(modal, /onToggleWork|workOther|WORK_AREAS/);
+  // The chips stay: they are how the company says what it works with most.
+  assert.match(step, /What do you work with most\?/);
+  assert.match(step, /Contracts/);
+  assert.match(modal, /onToggleWork/);
+  // The example shows a field, not a sentence.
+  assert.doesNotMatch(step, /We sell clothing and textiles/);
 });
 
 test("the signup payload sends the sentence, not a classification", () => {

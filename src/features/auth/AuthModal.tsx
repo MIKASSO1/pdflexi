@@ -126,10 +126,13 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   const [companyName, setCompanyName] = useState(() => prefill?.workspace_name ?? "");
   const [purpose, setPurpose] = useState(() => prefill?.personal_purpose || "work");
   const [remember, setRemember] = useState(true);
-  // Company verification (Step 2): one declared sentence. The server classifies
+  // Company verification (Step 2): one declared field of work. The server scans
   // it, so the form collects the words and nothing else.
   const [activity, setActivity] = useState("");
   const [activityError, setActivityError] = useState<string | null>(null);
+  const [interests, setInterests] = useState<string[]>(() => prefill?.interests ?? []);
+  const [interestOther, setInterestOther] = useState(() => prefill?.interest_other ?? "");
+  const [otherActive, setOtherActive] = useState(() => Boolean(prefill?.interest_other));
   const [obError, setObError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   // Where the account was created, so step 1 can go back to it.
@@ -288,12 +291,16 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       setObError("Tell us the company name.");
       return;
     }
+    if (otherActive && interestOther.trim().length < 2) {
+      setObError("Write your field, or tap Other again to hide the box.");
+      return;
+    }
     if (activityLength < ACTIVITY_MIN) {
-      setActivityError("Describe your business activity in one sentence (at least 10 characters).");
+      setActivityError("Write your field of work.");
       return;
     }
     if (activityLength > ACTIVITY_MAX) {
-      setActivityError("Keep the description within 600 characters.");
+      setActivityError(`Keep your field of work within ${ACTIVITY_MAX} characters.`);
       return;
     }
     setActivityError(null);
@@ -310,7 +317,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
           return;
         }
         if (answer.decision === "invalid") {
-          setActivityError(answer.message || "Describe your business activity in one sentence.");
+          setActivityError(answer.message || "Write your field of work.");
           return;
         }
       } catch (err) {
@@ -328,8 +335,8 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       purpose: undefined,
       industry: undefined,
       remember,
-      interests: [],
-      interestOther: undefined,
+      interests,
+      interestOther: otherActive ? interestOther : undefined,
       company: {
         company_name: companyName.trim(),
         activity: activity.trim(),
@@ -492,7 +499,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
           {stage === "company" && (
             <>
               <h2 className="authTitle authTitle--center" id="auth-title">About your company</h2>
-              <p className="authSub authSub--center">Tell us in one sentence what the company does. This is checked before approval.</p>
+              <p className="authSub authSub--center">Tell us what the company does. This is checked before approval.</p>
               <CompanyComplianceStep
                 companyName={companyName}
                 onCompanyName={setCompanyName}
@@ -502,6 +509,17 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                   if (activityError) setActivityError(null);
                 }}
                 activityError={activityError}
+                work={interests}
+                onToggleWork={(item) =>
+                  setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
+                }
+                workOther={interestOther}
+                onWorkOther={setInterestOther}
+                workOtherActive={otherActive}
+                onWorkOtherActive={(value) => {
+                  setOtherActive(value);
+                  if (!value) setInterestOther("");
+                }}
               />
               {obError && (
                 <p className="authError" role="alert">

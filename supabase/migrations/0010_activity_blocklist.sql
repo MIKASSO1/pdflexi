@@ -218,9 +218,9 @@ begin
   end if;
 
   v_activity := regexp_replace(btrim(coalesce(p_payload ->> 'activity', '')), '\s+', ' ', 'g');
-  if length(v_activity) < 10 then
+  if length(v_activity) < 2 then
     return jsonb_build_object('decision', 'invalid', 'field', 'activity',
-                              'message', 'Write your field of work (at least 10 characters).');
+                              'message', 'Write your field of work.');
   end if;
   if length(v_activity) > 600 then
     return jsonb_build_object('decision', 'invalid', 'field', 'activity',
@@ -513,10 +513,10 @@ begin
     return jsonb_build_object('decision', 'accepted');
   end if;
 
-  if char_length(v_text) < 10 then
+  if char_length(v_text) < 2 then
     return jsonb_build_object(
       'decision', 'invalid',
-      'message', 'Write your field of work (at least 10 characters).'
+      'message', 'Write your field of work.'
     );
   end if;
 

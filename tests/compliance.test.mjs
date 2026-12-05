@@ -190,10 +190,10 @@ test("the classifier labels one match and accepts zero or several", { skip }, ()
   assert.equal(psql("select public.compliance_classify_activity('We sell clothes and run a consumer lending business')::jsonb->>'decision'"), "forbidden");
 });
 
-test("an activity box without a sentence is refused before anything is stored", { skip }, () => {
-  assert.equal(submit(USER.gmail, { activity: "We do it" }), "invalid");
+test("an empty activity box is refused before anything is stored", { skip }, () => {
+  assert.equal(submit(USER.gmail, { activity: "   " }), "invalid");
   assert.equal(
-    asUser(USER.gmail, `public.submit_company_registration('${payload({ activity: "We do it" })}'::jsonb)->>'field'`),
+    asUser(USER.gmail, `public.submit_company_registration('${payload({ activity: "   " })}'::jsonb)->>'field'`),
     "activity",
   );
   assert.equal(psql(`select count(*) from public.companies where owner_id = '${USER.gmail}'`), "0");
@@ -434,6 +434,15 @@ test("a normal sentence without a blocklisted word passes", { skip }, () => {
   );
 });
 
+test("a one-word field of work is enough, and a blocked word still stops it", { skip }, () => {
+  assert.equal(asAnon(`public.compliance_preview_activity('textiles')::jsonb->>'decision'`), "accepted");
+  assert.equal(asAnon(`public.compliance_preview_activity('wine')::jsonb->>'decision'`), "rejected");
+  assert.equal(
+    asAnon(`public.compliance_preview_activity('wine')::jsonb->>'message'`),
+    "Sorry, this activity is not supported on our platform at this time.",
+  );
+});
+
 test("the forbidden scan runs before the supported match", { skip }, () => {
   const sentence = "We sell wine and clothing to retailers";
   // "clothing" alone is supported; the forbidden word must win.
@@ -453,14 +462,14 @@ test("the preflight writes nothing and never echoes the matched word", { skip },
   assert.equal(/alcohol|wine|beer|liquor/i.test(wine), false);
 });
 
-test("a whitelisted owner address passes the preflight, a short sentence does not", { skip }, () => {
+test("a whitelisted owner address passes the preflight, a blank one does not", { skip }, () => {
   asAdmin(`public.admin_add_whitelist('domain', 'owner-office.example', 'owner office')`);
   assert.equal(
     asAnon("public.compliance_preview_activity('We sell alcoholic beverages and wine', 'boss@owner-office.example')::jsonb->>'decision'"),
     "accepted",
   );
   assert.equal(
-    asAnon("public.compliance_preview_activity('We do it')::jsonb->>'decision'"),
+    asAnon("public.compliance_preview_activity('   ')::jsonb->>'decision'"),
     "invalid",
   );
 });

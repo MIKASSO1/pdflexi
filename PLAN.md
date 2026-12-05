@@ -68,15 +68,16 @@ Goal: a company can only finish onboarding through the decision function, and th
   Banking & Finance is refused with the neutral message and a fingerprint row appears at
   `#/admin/blocked`, where the owner unblocks it in one click.
 
-## Phase 2: One free-text activity box, a fixed blocklist, decided server-side
+## Phase 2: One field of work, a fixed blocklist, decided server-side
 Goal: Step 2 asks one question — "Your field of work" — and the database, not the browser, decides
-reject or accept. No chips, no pickers, no manual-review detour for a sign-up.
+reject or accept. No pickers, no manual-review detour for a sign-up.
 
 **Screen (client, no decision logic)**
-- [x] Step 2 keeps the company name and one required text box, label "Your field of work", helper
-      "Describe your business activity in one sentence.", 10–600 characters, character counter,
-      inline error. The Contracts / Invoices / Reports / Forms chips, the industry pickers, the three
-      product slots and the website / phone / tax-id fields are gone.
+- [x] Step 2 keeps the company name, the Contracts / Invoices / Reports / Forms chips with the
+      Other box, and one required single-line field, label "Your field of work", helper "Write your
+      field of work in a word or two.", example "e.g. Textiles, logistics, restaurants", 2–80
+      characters, inline error. The industry pickers, the three product slots and the website /
+      phone / tax-id fields are gone.
 - [x] Payload sent to `submit_company_registration`: `{ company_name, activity }`.
 - [x] The screen renders whatever `decision`/`message` the RPC returns and only moves to "Check your
       email" on `accepted`. The rejection reads exactly: "Sorry, this activity is not supported on
@@ -104,7 +105,7 @@ reject or accept. No chips, no pickers, no manual-review detour for a sign-up.
       reported sentences are rejected before the email step; a forbidden word rejects and a normal
       sentence passes; TEST_MODE writes no fingerprint; unclear sentence accepted with an `Other`
       label; whitelisted and Super Admin bypass; publish gate and re-verification still work.
-- [x] `tests/company-activity.test.mjs` (always runs): one activity box, no chips, no picker, no
+- [x] `tests/company-activity.test.mjs` (always runs): one field of work, chips kept, no picker, no
       client reference to `blocked_fingerprints` or `test_mode`.
 
 Acceptance: "We sell alcoholic beverages and wine" and "We trade in selling pork meat" → the neutral
