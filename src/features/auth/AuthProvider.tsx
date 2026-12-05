@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useState, t
 import type { EmailOtpType, Session, SupabaseClient } from "@supabase/supabase-js";
 import { setRouterAuthenticated } from "../../app/router";
 import { AUTH_STORAGE_KEY, missingConfigMessage, supabase } from "../../lib/supabaseClient";
+import { deviceFingerprint } from "../../lib/deviceFingerprint";
 
 export type AccountType = "personal" | "enterprise";
 
@@ -460,6 +461,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       if (payload.accountType === "enterprise" && payload.company) {
         const { data, error } = await client.rpc("submit_company_registration", {
           p_payload: payload.company,
+          p_fingerprint: await deviceFingerprint(),
         });
         if (error) throw new Error(companyErrorMessage(error.message));
         const answer = (data ?? {}) as CompanyDecision;

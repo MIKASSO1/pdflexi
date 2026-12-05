@@ -137,8 +137,9 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   const blocklist = readFileSync(new URL("../supabase/migrations/0010_activity_blocklist.sql", import.meta.url), "utf8");
   const lockout = readFileSync(new URL("../supabase/migrations/0011_signup_rejection_lockout.sql", import.meta.url), "utf8");
   const device = readFileSync(new URL("../supabase/migrations/0012_device_fingerprint_block.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout, device,
-                     compliance, activity, preflight, blocklist, lockout, device]) psql(sql);
+  const writePath = readFileSync(new URL("../supabase/migrations/0013_write_path_device_block.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout, device, writePath,
+                     compliance, activity, preflight, blocklist, lockout, device, writePath]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -560,6 +561,26 @@ test("the preflight remembers real sign-ups only, and never the owner's own addr
 
   assert.equal(previewField("decision", "We sell alcoholic beverages and wine", "owner@pdflexi.app"), "accepted");
   assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
+});
+
+test("a signed-in submission is refused when the device is blocked, even with a supported sentence", { skip }, () => {
+  const device = "a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f801";
+
+  // The preflight has already refused this device.
+  const first = JSON.parse(previewWith("We trade in selling pork meat", "device@write-path.example", device));
+  assert.equal(first.decision, "rejected");
+
+  const answer = JSON.parse(
+    asUser(USER.supported, `public.submit_company_registration('${payload({ activity: "We sell stationery and general goods" })}'::jsonb, '${device}')`),
+  );
+  assert.equal(answer.decision, "rejected");
+  assert.equal(answer.code, "blocked_device");
+
+  // A different device still gets through the same call.
+  const other = JSON.parse(
+    asUser(USER.supported, `public.submit_company_registration('${payload({ activity: "We sell stationery and general goods" })}'::jsonb, '${"f".repeat(64)}')`),
+  );
+  assert.notEqual(other.code, "blocked_device");
 });
 
 test("TEST_MODE keeps a restricted test sign-up out of the real list", { skip }, () => {
