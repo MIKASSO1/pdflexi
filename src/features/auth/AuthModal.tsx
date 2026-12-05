@@ -99,6 +99,10 @@ class SheetBoundary extends Component<{ onClose: () => void; children: ReactNode
 type Screen = "providers" | "email" | "checkEmail";
 type ObStage = "accountType" | "company" | "details" | "interests";
 
+export const MISUSE_WARNING =
+  "⚠️ PDFlexi must not be used for forgery, falsifying official documents, or any unlawful activity. " +
+  "You are solely responsible for the files you upload and edit. Accounts found to be involved in such misuse will be permanently banned.";
+
 function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props) {
   const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding, previewActivity } = useAuth();
   const sheetRef = useRef<HTMLDivElement>(null);
@@ -706,6 +710,12 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
             <p className="authSub authSub--center" id="auth-sub">
               {mode === "signup" ? "One account for every PDF tool, Lexi included." : "Sign in to open your workspace."}
             </p>
+
+            {mode === "signup" && (
+              <p className="authWarning" role="note">
+                {MISUSE_WARNING}
+              </p>
+            )}
 
             <form onSubmit={onSubmit} noValidate>
               {mode === "signup" && (

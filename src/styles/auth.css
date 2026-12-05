@@ -548,6 +548,18 @@
   text-align: center;
 }
 
+.authWarning {
+  margin: 0 0 16px;
+  padding: 10px 12px;
+  border-radius: var(--au-radius-sm);
+  border: 1px solid rgba(245, 158, 11, 0.38);
+  background: rgba(245, 158, 11, 0.1);
+  color: #f8d9a0;
+  font-size: 12px;
+  line-height: 1.5;
+  text-align: left;
+}
+
 /* Progress rail (onboarding) */
 .authSteps {
   display: flex;

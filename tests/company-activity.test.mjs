@@ -80,3 +80,23 @@ test("Step 2 asks the database to classify before the email step is shown", () =
   assert.match(provider, /rpc\("compliance_preview_activity"/);
   assert.match(provider, /p_email/);
 });
+
+test("a rejected sign-up is locked out by address, not only by sentence", () => {
+  const lockout = read("supabase/migrations/0011_signup_rejection_lockout.sql");
+  assert.match(lockout, /create or replace function public\.compliance_preview_activity/);
+  assert.match(lockout, /f\.kind = 'email'[\s\S]{0,120}public\.compliance_hash\(v_email\)/);
+  assert.match(lockout, /public\.compliance_block_identity\([\s\S]{0,120}'email'/);
+  assert.match(lockout, /revoke all on function public\.compliance_block_identity/);
+  assert.match(lockout, /compliance_test_mode/);
+});
+
+test("the misuse warning is the exact sentence the request asks for, on the signup screen", () => {
+  const exact =
+    "⚠️ PDFlexi must not be used for forgery, falsifying official documents, or any unlawful activity. " +
+    "You are solely responsible for the files you upload and edit. Accounts found to be involved in such misuse will be permanently banned.";
+  // the two string literals are joined, then whitespace is collapsed, so the copy is compared as one sentence
+  const joined = modal.replace(/"\s*\+\s*\n\s*"/g, "").replace(/\s+/g, " ");
+  assert.ok(joined.includes(exact), "the warning must be the request's copy, word for word");
+  // shown only while registering, above the email form
+  assert.match(modal, /mode === "signup" && \(\s*<p className="authWarning"/);
+});

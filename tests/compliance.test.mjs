@@ -135,8 +135,9 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   const activity = readFileSync(new URL("../supabase/migrations/0008_company_activity.sql", import.meta.url), "utf8");
   const preflight = readFileSync(new URL("../supabase/migrations/0009_activity_preflight.sql", import.meta.url), "utf8");
   const blocklist = readFileSync(new URL("../supabase/migrations/0010_activity_blocklist.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, compliance, activity, preflight, blocklist,
-                     compliance, activity, preflight, blocklist]) psql(sql);
+  const lockout = readFileSync(new URL("../supabase/migrations/0011_signup_rejection_lockout.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout,
+                     compliance, activity, preflight, blocklist, lockout]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -472,4 +473,60 @@ test("a whitelisted owner address passes the preflight, a blank one does not", {
     asAnon("public.compliance_preview_activity('   ')::jsonb->>'decision'"),
     "invalid",
   );
+});
+
+const LOCK = {
+  retry: "a1000000-0000-4000-8000-000000000015",
+  spare: "a1000000-0000-4000-8000-000000000016",
+};
+
+function previewField(field, text, email) {
+  return asAnon(`public.compliance_preview_activity('${text}', '${email}')::jsonb->>'${field}'`);
+}
+
+test("a rejected sign-up is remembered and refused even with a supported field of work", { skip }, () => {
+  psql(`insert into auth.users (id, email) values
+    ('${LOCK.retry}', 'retry@lockout-trade.example'),
+    ('${LOCK.spare}', 'spare@lockout-trade.example')`);
+
+  assert.equal(previewField("decision", "We sell alcoholic beverages and wine", "retry@lockout-trade.example"), "rejected");
+  assert.equal(previewField("decision", "We trade in selling pork meat", "spare@lockout-trade.example"), "rejected");
+  assert.equal(
+    psql("select count(*) from public.blocked_fingerprints where source = 'preflight' and kind = 'email' and status = 'active'"),
+    "2",
+  );
+
+  // The address is remembered, not the sentence: a supported activity is still refused.
+  assert.equal(previewField("decision", "We repair bicycles and sell spare parts", "retry@lockout-trade.example"), "rejected");
+  assert.equal(previewField("blocked", "We repair bicycles and sell spare parts", "retry@lockout-trade.example"), "true");
+  assert.equal(
+    previewField("message", "We repair bicycles and sell spare parts", "retry@lockout-trade.example"),
+    ACTIVITY_MESSAGE,
+  );
+
+  // The write side agrees once that address holds a session.
+  assert.equal(submit(LOCK.retry, { company_name: "Retry Bikes", activity: "We repair bicycles and sell spare parts" }), "rejected");
+  assert.equal(psql(`select count(*) from public.companies where owner_id = '${LOCK.retry}'`), "0");
+
+  // Only that address was remembered: a colleague on the same domain still gets through.
+  assert.equal(previewField("decision", "We repair bicycles and sell spare parts", "colleague@lockout-trade.example"), "accepted");
+});
+
+test("the preflight remembers real sign-ups only, and never the owner's own address", { skip }, () => {
+  const before = psql("select count(*) from public.blocked_fingerprints");
+
+  assert.equal(previewField("decision", "We sell alcoholic beverages and wine", "stranger@no-signup.example"), "rejected");
+  assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
+
+  assert.equal(previewField("decision", "We sell alcoholic beverages and wine", "owner@pdflexi.app"), "accepted");
+  assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
+});
+
+test("TEST_MODE keeps a restricted test sign-up out of the real list", { skip }, () => {
+  asAdmin("public.admin_set_test_mode(true)");
+  const before = psql("select count(*) from public.blocked_fingerprints");
+  assert.equal(previewField("decision", "We sell alcoholic beverages and wine", "bad@test-bank.com"), "rejected");
+  assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
+  asAdmin("public.admin_set_test_mode(false)");
+  assert.equal(psql("select public.compliance_test_mode()"), "f");
 });
