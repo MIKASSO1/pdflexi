@@ -10,6 +10,7 @@ const step = read("src/features/auth/CompanyComplianceStep.tsx");
 const modal = read("src/features/auth/AuthModal.tsx");
 const provider = read("src/features/auth/AuthProvider.tsx");
 const migration = read("supabase/migrations/0010_activity_blocklist.sql");
+const css = read("src/styles/auth.css");
 
 function sourceFiles(dir) {
   const out = [];
@@ -97,6 +98,24 @@ test("the misuse warning is the exact sentence the request asks for, on the sign
   // the two string literals are joined, then whitespace is collapsed, so the copy is compared as one sentence
   const joined = modal.replace(/"\s*\+\s*\n\s*"/g, "").replace(/\s+/g, " ");
   assert.ok(joined.includes(exact), "the warning must be the request's copy, word for word");
-  // shown only while registering, above the email form
-  assert.match(modal, /mode === "signup" && \(\s*<p className="authWarning"/);
+  // shown only while registering, above the email form, and dismissible
+  assert.match(modal, /mode === "signup" && warningOpen && \(\s*<div className="authWarning"/);
+  assert.match(modal, /aria-label="Dismiss warning"/);
+  assert.match(css, /\.authWarningClose/);
+});
+
+test("a refused field of work locks the step: the box cannot be rewritten into an accepted one", () => {
+  const step = read("src/features/auth/CompanyComplianceStep.tsx");
+  const start = modal.indexOf("const saveCompany");
+  const end = modal.indexOf("\n  const ", start + 10);
+  const saveCompany = modal.slice(start, end === -1 ? undefined : end);
+  // the refusal is remembered, and Continue refuses to run again
+  assert.match(saveCompany, /decision === "rejected"[\s\S]{0,120}setActivityLocked\(true\)/);
+  assert.match(saveCompany, /if \(activityLocked\) return;/);
+  assert.match(modal, /disabled=\{saving \|\| activityLocked \|\| !companyComplete\}/);
+  assert.match(modal, /locked=\{activityLocked\}/);
+  // and the box itself is read-only while locked
+  assert.match(step, /locked\?: boolean/);
+  assert.match(step, /readOnly=\{locked\}/);
+  assert.match(step, /authInput--locked/);
 });

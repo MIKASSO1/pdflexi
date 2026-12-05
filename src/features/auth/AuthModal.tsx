@@ -134,6 +134,10 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   // it, so the form collects the words and nothing else.
   const [activity, setActivity] = useState("");
   const [activityError, setActivityError] = useState<string | null>(null);
+  // A refusal is final for this sign-up: once the database rejects the field of work,
+  // the box and Continue lock, so an accepted sentence typed over it proves nothing.
+  const [activityLocked, setActivityLocked] = useState(false);
+  const [warningOpen, setWarningOpen] = useState(true);
   const [interests, setInterests] = useState<string[]>(() => prefill?.interests ?? []);
   const [interestOther, setInterestOther] = useState(() => prefill?.interest_other ?? "");
   const [otherActive, setOtherActive] = useState(() => Boolean(prefill?.interest_other));
@@ -291,6 +295,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   const companyComplete = companyName.trim().length >= 2 && activityValid;
 
   const saveCompany = async () => {
+    if (activityLocked) return;
     if (companyName.trim().length < 2) {
       setObError("Tell us the company name.");
       return;
@@ -317,6 +322,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       try {
         const answer = await previewActivity(activity.trim(), email.trim() || null);
         if (answer.decision === "rejected") {
+          setActivityLocked(true);
           setObError(answer.message || "We cannot create an account with this information at this time.");
           return;
         }
@@ -358,7 +364,9 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       await saveOnboarding(answers);
       if (forceOnboarding) onClose();
     } catch (err) {
-      setObError(authErrorMessage(err));
+      const message = authErrorMessage(err);
+      if (/not supported on our platform/i.test(message)) setActivityLocked(true);
+      setObError(message);
     } finally {
       setSaving(false);
     }
@@ -513,6 +521,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                   if (activityError) setActivityError(null);
                 }}
                 activityError={activityError}
+                locked={activityLocked}
                 work={interests}
                 onToggleWork={(item) =>
                   setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
@@ -538,7 +547,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                   type="button"
                   className="authPrimary"
                   onClick={() => void saveCompany()}
-                  disabled={saving || !companyComplete}
+                  disabled={saving || activityLocked || !companyComplete}
                 >
                   {saving ? "Checking…" : "Continue"}
                 </button>
@@ -711,10 +720,20 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
               {mode === "signup" ? "One account for every PDF tool, Lexi included." : "Sign in to open your workspace."}
             </p>
 
-            {mode === "signup" && (
-              <p className="authWarning" role="note">
-                {MISUSE_WARNING}
-              </p>
+            {mode === "signup" && warningOpen && (
+              <div className="authWarning" role="note">
+                <span className="authWarningText">{MISUSE_WARNING}</span>
+                <button
+                  type="button"
+                  className="authWarningClose"
+                  onClick={() => setWarningOpen(false)}
+                  aria-label="Dismiss warning"
+                >
+                  <svg viewBox="0 0 12 12" width="12" height="12" aria-hidden="true" focusable="false">
+                    <path d="M2 2l8 8M10 2l-8 8" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" fill="none" />
+                  </svg>
+                </button>
+              </div>
             )}
 
             <form onSubmit={onSubmit} noValidate>

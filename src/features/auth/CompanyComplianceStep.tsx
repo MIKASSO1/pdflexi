@@ -11,6 +11,8 @@ type Props = {
   onActivity: (value: string) => void;
   /** Inline validation text for the activity box; empty means valid. */
   activityError?: string | null;
+  /** The database refused this sign-up, so the field can no longer be edited. */
+  locked?: boolean;
   work: string[];
   onToggleWork: (value: string) => void;
   workOther: string;
@@ -24,7 +26,7 @@ type Props = {
 export default function CompanyComplianceStep(props: Props) {
   const {
     companyName, onCompanyName,
-    activity, onActivity, activityError,
+    activity, onActivity, activityError, locked = false,
     work, onToggleWork,
     workOther, onWorkOther,
     workOtherActive, onWorkOtherActive,
@@ -60,12 +62,14 @@ export default function CompanyComplianceStep(props: Props) {
       <label className="authField">
         <span className="authLabel">Your field of work</span>
         <input
-          className="authInput"
+          className={locked ? "authInput authInput--locked" : "authInput"}
           type="text"
           value={activity}
           onChange={(event) => onActivity(event.target.value)}
           placeholder="e.g. Textiles, logistics, restaurants"
           maxLength={ACTIVITY_MAX}
+          readOnly={locked}
+          aria-disabled={locked}
           aria-invalid={Boolean(activityError)}
           aria-describedby={describedBy}
         />
