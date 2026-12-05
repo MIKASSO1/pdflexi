@@ -49,17 +49,17 @@ validation, automated website crawling, and the public directory.
 ## Phase 1: Compliance core, Step 2 screen, owner protection
 Goal: a company can only finish onboarding through the decision function, and the owner can unblock.
 
-- [ ] `supabase/migrations/0007_halal_compliance.sql`: taxonomy seed, companies, fingerprints,
+- [x] `supabase/migrations/0007_halal_compliance.sql`: taxonomy seed, companies, fingerprints,
       whitelist, review queue, documents, events, settings, role helper, decision RPC, publishing
       gate, strikes, admin RPCs, RLS and grants.
-- [ ] Step 2 "About your company": company name, supported main industry, exact sub-industry
+- [x] Step 2 "About your company": company name, supported main industry, exact sub-industry
       (no forbidden option), top declared products, website/phone/tax id, "+ Other" → manual review,
       mandatory fields, no Skip, Back arrow to step 1.
-- [ ] Client sends the payload to `submit_company_registration`; a rejection stops the flow with the
+- [x] Client sends the payload to `submit_company_registration`; a rejection stops the flow with the
       neutral message and the account is not completed.
-- [ ] `#/admin/blocked`: search, list, one-click unblock, whitelist add/remove, test mode toggle and
+- [x] `#/admin/blocked`: search, list, one-click unblock, whitelist add/remove, test mode toggle and
       the manual review queue — super admin only.
-- [ ] Postgres-backed tests for accept, reject, domain block, whitelist, super admin, test mode,
+- [x] Postgres-backed tests for accept, reject, domain block, whitelist, super admin, test mode,
       Other → review, industry lock, unblock and the publishing gate.
 - Acceptance: sign-up as a company with a supported classification completes; the same sign-up with
   Banking & Finance is refused with the neutral message and a fingerprint row appears at
