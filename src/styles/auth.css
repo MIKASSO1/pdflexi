@@ -32,7 +32,7 @@
 .authSheet {
   position: relative;
   box-sizing: border-box;
-  width: min(100%, 470px);
+  width: min(100%, 520px);
   max-height: calc(100dvh - 32px);
   overflow-y: auto;
   overscroll-behavior: contain;
@@ -41,12 +41,12 @@
   border: 1px solid var(--au-border);
   border-radius: var(--au-radius);
   box-shadow: var(--au-shadow);
-  padding: 34px 30px 26px;
+  padding: 36px 32px 28px;
   animation: auRise 220ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
 .authSheet--wide {
-  width: min(100%, 500px);
+  width: min(100%, 560px);
 }
 
 .authClose {
@@ -1019,73 +1019,129 @@
 
 /* Short screens: the whole sheet must fit without a scrollbar inside it.
    Every size below is trimmed just enough to keep the tallest stage (sign-up) complete. */
-@media (max-height: 800px) {
-  .authSheet,
-  .authSheet--wide {
-    padding: 20px 22px 18px;
+@media (max-height: 760px) {
+  /* The provider screen keeps its type and button size; only its rhythm tightens, so the
+     whole card still fits the window instead of scrolling inside it. */
+  .authSheet:not(.authSheet--dense) {
+    padding: 22px 26px 18px;
   }
-  .authLogo {
+  .authSheet:not(.authSheet--dense) .authLogo {
+    margin: 0 0 12px;
+  }
+  .authSheet:not(.authSheet--dense) .authSub--center {
+    margin-bottom: 14px;
+  }
+  .authSheet:not(.authSheet--dense) .authProviders,
+  .authSheet:not(.authSheet--dense) .authProviders--row {
+    gap: 9px;
+  }
+  .authSheet:not(.authSheet--dense) .authProvider {
+    min-height: 46px;
+  }
+  .authSheet:not(.authSheet--dense) .authDivider {
+    margin: 11px 0;
+  }
+  .authSheet:not(.authSheet--dense) .authSwitch {
+    margin-top: 12px;
+  }
+  .authSheet:not(.authSheet--dense) .authTerms {
+    margin-top: 10px;
+  }
+
+  /* Only the tall stages (the credential form and the onboarding steps) tighten up on a
+     short window; the provider screen keeps its full size. Nothing may exceed the viewport. */
+  .authSheet--dense {
+    padding: 22px 24px 20px;
+  }
+  .authSheet--dense .authLogo {
     margin: 0 0 10px;
   }
-  .authLogoImg {
-    width: 36px;
-    height: 36px;
-    border-radius: 11px;
-    font-size: 18px;
+  .authSheet--dense .authLogoImg {
+    width: 38px;
+    height: 38px;
+    border-radius: 12px;
+    font-size: 19px;
   }
-  .authTitle--center {
+  .authSheet--dense .authTitle--center {
     margin-bottom: 6px;
-    font-size: 22px;
+    font-size: 24px;
   }
-  .authSub,
-  .authSub--center {
+  .authSheet--dense .authSub,
+  .authSheet--dense .authSub--center {
     margin-bottom: 12px;
-    font-size: 12.5px;
+    font-size: 13px;
   }
-  .authWarning {
+  .authSheet--dense .authWarning {
     margin: 0 0 11px;
     padding: 7px 8px 7px 9px;
-    font-size: 10.5px;
+    font-size: 11px;
     line-height: 1.4;
   }
-  .authField {
+  .authSheet--dense .authField {
     margin-bottom: 9px;
   }
-  .authLabel {
+  .authSheet--dense .authLabel {
     margin-bottom: 4px;
-    font-size: 11.5px;
+    font-size: 12px;
   }
-  .authInput {
-    min-height: 38px;
+  .authSheet--dense .authInput {
+    min-height: 39px;
     padding: 8px 11px;
-    font-size: 13.5px;
+    font-size: 14px;
   }
-  .authStrength {
+  .authSheet--dense .authStrength {
     margin-top: 5px;
   }
-  .authPrimary {
-    min-height: 42px;
-    font-size: 13.5px;
+  .authSheet--dense .authPrimary {
+    min-height: 43px;
+    font-size: 14px;
   }
-  .authSwitch,
-  .authTerms {
+  .authSheet--dense .authSwitch,
+  .authSheet--dense .authTerms {
     margin-top: 10px;
-    font-size: 11.5px;
+    font-size: 12px;
   }
-  .authClose {
+  .authSheet--dense .authClose {
     top: 10px;
     right: 10px;
-    width: 32px;
-    height: 32px;
+    width: 34px;
+    height: 34px;
   }
-  .authSheetTop {
+  .authSheet--dense .authSheetTop {
     min-height: 26px;
     margin: -4px 56px 4px 2px;
   }
-  .authDivider {
+  .authSheet--dense .authDivider {
     margin: 10px 0;
   }
-  .authProvider {
-    min-height: 38px;
+  .authSheet--dense .authProvider {
+    min-height: 40px;
+  }
+}
+
+@media (max-height: 620px) {
+  .authSheet--dense {
+    padding: 16px 20px 16px;
+  }
+  .authSheet--dense .authLogoImg {
+    width: 32px;
+    height: 32px;
+    font-size: 16px;
+  }
+  .authSheet--dense .authTitle--center {
+    font-size: 21px;
+  }
+  .authSheet--dense .authWarning {
+    margin-bottom: 9px;
+    padding: 6px 8px;
+    font-size: 10.5px;
+  }
+  .authSheet--dense .authInput {
+    min-height: 36px;
+    font-size: 13.5px;
+  }
+  .authSheet--dense .authPrimary {
+    min-height: 40px;
+    font-size: 13.5px;
   }
 }

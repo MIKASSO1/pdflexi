@@ -136,8 +136,9 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   const preflight = readFileSync(new URL("../supabase/migrations/0009_activity_preflight.sql", import.meta.url), "utf8");
   const blocklist = readFileSync(new URL("../supabase/migrations/0010_activity_blocklist.sql", import.meta.url), "utf8");
   const lockout = readFileSync(new URL("../supabase/migrations/0011_signup_rejection_lockout.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout,
-                     compliance, activity, preflight, blocklist, lockout]) psql(sql);
+  const device = readFileSync(new URL("../supabase/migrations/0012_device_fingerprint_block.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout, device,
+                     compliance, activity, preflight, blocklist, lockout, device]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -510,6 +511,45 @@ test("a rejected sign-up is remembered and refused even with a supported field o
 
   // Only that address was remembered: a colleague on the same domain still gets through.
   assert.equal(previewField("decision", "We repair bicycles and sell spare parts", "colleague@lockout-trade.example"), "accepted");
+});
+
+const FP_SIGNUP = { first: "a1000000-0000-4000-8000-000000000017", second: "a1000000-0000-4000-8000-000000000018" };
+const FP_A = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+const FP_B = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+function previewWith(text, email, fingerprint) {
+  return asAnon(`public.compliance_preview_activity('${text}', '${email}', '${fingerprint}')::jsonb`);
+}
+
+test("a refused sign-up blocks the device as well as the address", { skip }, () => {
+  psql(`insert into auth.users (id, email) values
+    ('${FP_SIGNUP.first}', 'first@device-trade.example'),
+    ('${FP_SIGNUP.second}', 'second@device-trade.example')`);
+
+  const first = JSON.parse(previewWith("We sell alcoholic beverages and wine", "first@device-trade.example", FP_A));
+  assert.equal(first.decision, "rejected");
+  assert.equal(
+    psql("select count(*) from public.blocked_fingerprints where kind = 'fingerprint' and status = 'active' and source = 'preflight'"),
+    "1",
+  );
+
+  // A second inbox on the same device, with a supported sentence, is still refused.
+  const second = JSON.parse(previewWith("We repair bicycles and sell spare parts", "second@device-trade.example", FP_A));
+  assert.equal(second.decision, "rejected");
+  assert.equal(second.blocked, true);
+  assert.equal(second.message, ACTIVITY_MESSAGE);
+
+  // Another device on a fresh address gets through.
+  const other = JSON.parse(previewWith("We repair bicycles and sell spare parts", "fresh@device-trade.example", FP_B));
+  assert.equal(other.decision, "accepted");
+});
+
+test("a malformed device hash is ignored rather than stored", { skip }, () => {
+  assert.equal(psql("select public.compliance_signup_fingerprint('not-a-hash') is null"), "t");
+  assert.equal(psql(`select public.compliance_signup_fingerprint('${FP_A.toUpperCase()}')`), FP_A);
+  const before = psql("select count(*) from public.blocked_fingerprints");
+  JSON.parse(previewWith("We sell alcoholic beverages and wine", "anon@device-trade.example", "short"));
+  assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
 });
 
 test("the preflight remembers real sign-ups only, and never the owner's own address", { skip }, () => {

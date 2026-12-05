@@ -95,7 +95,7 @@ type AuthContextValue = {
   signOut: () => Promise<void>;
   saveOnboarding: (payload: OnboardingPayload) => Promise<void>;
   /** Classify the Step 2 sentence without a session. Writes nothing; the RPC decides. */
-  previewActivity: (activity: string, email?: string | null) => Promise<{ decision: string; message?: string }>;
+  previewActivity: (activity: string, email?: string | null, fingerprint?: string | null) => Promise<{ decision: string; message?: string }>;
   retryProfile: () => Promise<void>;
   refreshProfile: () => Promise<void>;
   updateProfileFields: (fields: Partial<Record<keyof Profile, unknown>>) => Promise<void>;
@@ -536,13 +536,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const displayName = useMemo(() => displayNameOf(session, profile), [session, profile]);
   const avatarUrl = useMemo(() => avatarUrlOf(session), [session]);
 
-  const previewActivity = useCallback(async (activity: string, email?: string | null) => {
+  const previewActivity = useCallback(async (activity: string, email?: string | null, fingerprint?: string | null) => {
     const client = supabase;
     if (!client) throw new Error(companyErrorMessage("Company verification is not enabled yet."));
-    const { data, error } = await client.rpc("compliance_preview_activity", {
+    let { data, error } = await client.rpc("compliance_preview_activity", {
       p_text: activity,
       p_email: email ?? null,
+      p_fingerprint: fingerprint ?? null,
     });
+    // Until 0012 is applied the database only knows the two-argument form; the address
+    // block still applies, the device block starts once the migration is in.
+    if (error && fingerprint && (error as { code?: string }).code === "PGRST202") {
+      ({ data, error } = await client.rpc("compliance_preview_activity", {
+        p_text: activity,
+        p_email: email ?? null,
+      }));
+    }
     if (error) throw new Error(companyErrorMessage(error.message));
     if (!data || typeof data.decision !== "string") {
       throw new Error("We could not check that description. Try again.");

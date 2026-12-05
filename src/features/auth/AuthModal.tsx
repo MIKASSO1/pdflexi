@@ -7,6 +7,7 @@ import AccountTypeStep from "./AccountTypeStep";
 import PersonalPurposeStep from "./PersonalPurposeStep";
 import CompanyComplianceStep, { ACTIVITY_MAX, ACTIVITY_MIN } from "./CompanyComplianceStep";
 import { passwordStrength } from "./passwordStrength";
+import { deviceFingerprint } from "../../lib/deviceFingerprint";
 
 export type AuthMode = "login" | "signup";
 
@@ -322,7 +323,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     if (!session) {
       setSaving(true);
       try {
-        const answer = await previewActivity(activity.trim(), email.trim() || null);
+        const answer = await previewActivity(activity.trim(), email.trim() || null, await deviceFingerprint());
         if (answer.decision === "rejected") {
           setActivityLocked(true);
           setObError(answer.message || "We cannot create an account with this information at this time.");
@@ -471,7 +472,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
           if (event.target === event.currentTarget) onClose();
         }}
       >
-        <div className="authSheet authSheet--wide" role="dialog" aria-modal="true" aria-labelledby="auth-title" ref={sheetRef}>
+        <div className="authSheet authSheet--wide authSheet--dense" role="dialog" aria-modal="true" aria-labelledby="auth-title" ref={sheetRef}>
           <button type="button" className="authClose" onClick={onClose} aria-label="Close sign in">
             <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
               <path d="M6 6l12 12M18 6L6 18" />
@@ -595,7 +596,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       }}
     >
       <div
-        className="authSheet"
+        className={screen === "providers" ? "authSheet" : "authSheet authSheet--dense"}
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-title"

@@ -45,10 +45,12 @@ test("the meter sits under the password box and follows every keystroke", () => 
   assert.match(modal, /const passwordMeter = password\.length > 0 \? passwordStrength\(password\) : null;/);
 });
 
-test("short screens shrink the sheet instead of scrolling inside it", () => {
-  assert.match(css, /@media \(max-height: 800px\)/);
-  const block = css.slice(css.indexOf("@media (max-height: 800px)"));
-  assert.match(block, /\.authInput \{[^}]*min-height: 38px/);
-  assert.match(block, /\.authPrimary \{[^}]*min-height: 42px/);
-  assert.match(block, /\.authWarning \{[^}]*font-size: 10\.5px/);
+test("short screens shrink the tall stages instead of scrolling inside them", () => {
+  assert.match(css, /@media \(max-height: 760px\)/);
+  const block = css.slice(css.indexOf("@media (max-height: 760px)"));
+  assert.match(block, /\.authSheet--dense \.authInput \{[^}]*min-height: 39px/);
+  assert.match(block, /\.authSheet--dense \.authPrimary \{[^}]*min-height: 43px/);
+  assert.match(block, /\.authSheet--dense \{/);
+  // the provider screen keeps its full size on a short window
+  assert.doesNotMatch(block, /^\s*\.authSheet \{/m);
 });
