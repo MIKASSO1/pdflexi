@@ -7,28 +7,29 @@ export type PasswordStrength = {
   score: 1 | 2 | 3;
 };
 
+/** One check each; a password earns a point for every check it passes. */
+const CHECKS: Array<(password: string) => boolean> = [
+  (password) => password.length >= 8,
+  (password) => password.length >= 12,
+  (password) => /[a-z]/.test(password) && /[A-Z]/.test(password),
+  (password) => /\d/.test(password),
+  (password) => /[^A-Za-z0-9]/.test(password),
+];
+
+/** Share of the checks a password has to pass, strongest row first. */
+const BANDS: Array<{ min: number } & PasswordStrength> = [
+  { min: 0.8, level: "strong", label: "Strong", score: 3 },
+  { min: 0.6, level: "medium", label: "Medium", score: 2 },
+  { min: 0, level: "weak", label: "Weak", score: 1 },
+];
+
 /**
  * A quick strength read for the sign-up meter. Nothing here is enforced:
  * `signUpWithPassword` still validates the password on the server.
- *
- * One point each for 8+ characters, 12+ characters, mixed case, a digit and a symbol.
- * Fewer than 8 characters, or two points at most, is weak; three points is medium;
- * four or five is strong.
  */
 export function passwordStrength(password: string): PasswordStrength {
-  const length = password.length;
-  const mixedCase = /[a-z]/.test(password) && /[A-Z]/.test(password);
-  const hasDigit = /\d/.test(password);
-  const hasSymbol = /[^A-Za-z0-9]/.test(password);
-
-  let points = 0;
-  if (length >= 8) points += 1;
-  if (length >= 12) points += 1;
-  if (mixedCase) points += 1;
-  if (hasDigit) points += 1;
-  if (hasSymbol) points += 1;
-
-  if (length < 8 || points <= 2) return { level: "weak", label: "Weak", score: 1 };
-  if (points === 3) return { level: "medium", label: "Medium", score: 2 };
-  return { level: "strong", label: "Strong", score: 3 };
+  const passed = CHECKS.filter((check) => check(password)).length;
+  const share = passed / CHECKS.length;
+  const band = BANDS.find((candidate) => share >= candidate.min) ?? BANDS[BANDS.length - 1];
+  return { level: band.level, label: band.label, score: band.score };
 }
