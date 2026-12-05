@@ -6,6 +6,7 @@ import { useModalA11y } from "./useModalA11y";
 import AccountTypeStep from "./AccountTypeStep";
 import PersonalPurposeStep from "./PersonalPurposeStep";
 import CompanyComplianceStep, { ACTIVITY_MAX, ACTIVITY_MIN } from "./CompanyComplianceStep";
+import { passwordStrength } from "./passwordStrength";
 
 export type AuthMode = "login" | "signup";
 
@@ -292,6 +293,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
 
   const activityLength = activity.trim().length;
   const activityValid = activityLength >= ACTIVITY_MIN && activityLength <= ACTIVITY_MAX;
+  const passwordMeter = password.length > 0 ? passwordStrength(password) : null;
   const companyComplete = companyName.trim().length >= 2 && activityValid;
 
   const saveCompany = async () => {
@@ -804,6 +806,16 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                     {showPassword ? "HIDE" : "SHOW"}
                   </button>
                 </span>
+                {passwordMeter && mode === "signup" && (
+                  <span className="authStrength" data-level={passwordMeter.level}>
+                    <span className="authStrengthTrack" aria-hidden="true">
+                      <span className="authStrengthFill" />
+                    </span>
+                    <span className="authStrengthLabel" role="status" aria-live="polite">
+                      {passwordMeter.label}
+                    </span>
+                  </span>
+                )}
                 {fieldErrors.password && (
                   <span className="authFieldError" id="auth-password-error" role="alert">
                     {fieldErrors.password}

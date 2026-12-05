@@ -972,3 +972,120 @@
 @media (prefers-reduced-motion: reduce) {
   .authChipSkeleton span { animation: none; }
 }
+
+/* Password strength meter: red weak, orange medium, green strong, one third per step. */
+.authStrength {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 7px;
+}
+.authStrengthTrack {
+  flex: 1 1 auto;
+  height: 5px;
+  border-radius: 999px;
+  background: #26262b;
+  overflow: hidden;
+}
+.authStrengthFill {
+  display: block;
+  width: 33.333%;
+  height: 100%;
+  border-radius: 999px;
+  background: #ef4444;
+  transition: width 180ms ease, background-color 180ms ease;
+}
+.authStrengthLabel {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-weight: 600;
+  line-height: 1;
+  color: #fca5a5;
+}
+.authStrength[data-level="medium"] .authStrengthFill {
+  width: 66.666%;
+  background: #f59e0b;
+}
+.authStrength[data-level="medium"] .authStrengthLabel {
+  color: #fbbf24;
+}
+.authStrength[data-level="strong"] .authStrengthFill {
+  width: 100%;
+  background: #22c55e;
+}
+.authStrength[data-level="strong"] .authStrengthLabel {
+  color: #6ee7b7;
+}
+
+/* Short screens: the whole sheet must fit without a scrollbar inside it.
+   Every size below is trimmed just enough to keep the tallest stage (sign-up) complete. */
+@media (max-height: 800px) {
+  .authSheet,
+  .authSheet--wide {
+    padding: 20px 22px 18px;
+  }
+  .authLogo {
+    margin: 0 0 10px;
+  }
+  .authLogoImg {
+    width: 36px;
+    height: 36px;
+    border-radius: 11px;
+    font-size: 18px;
+  }
+  .authTitle--center {
+    margin-bottom: 6px;
+    font-size: 22px;
+  }
+  .authSub,
+  .authSub--center {
+    margin-bottom: 12px;
+    font-size: 12.5px;
+  }
+  .authWarning {
+    margin: 0 0 11px;
+    padding: 7px 8px 7px 9px;
+    font-size: 10.5px;
+    line-height: 1.4;
+  }
+  .authField {
+    margin-bottom: 9px;
+  }
+  .authLabel {
+    margin-bottom: 4px;
+    font-size: 11.5px;
+  }
+  .authInput {
+    min-height: 38px;
+    padding: 8px 11px;
+    font-size: 13.5px;
+  }
+  .authStrength {
+    margin-top: 5px;
+  }
+  .authPrimary {
+    min-height: 42px;
+    font-size: 13.5px;
+  }
+  .authSwitch,
+  .authTerms {
+    margin-top: 10px;
+    font-size: 11.5px;
+  }
+  .authClose {
+    top: 10px;
+    right: 10px;
+    width: 32px;
+    height: 32px;
+  }
+  .authSheetTop {
+    min-height: 26px;
+    margin: -4px 56px 4px 2px;
+  }
+  .authDivider {
+    margin: 10px 0;
+  }
+  .authProvider {
+    min-height: 38px;
+  }
+}
