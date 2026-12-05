@@ -36,11 +36,14 @@ export type Profile = {
 /** What the server needs to classify and check a company (Step 2). */
 export type CompanyRegistrationPayload = {
   company_name: string;
-  main_industry: string;
-  sub_industry: string;
+  /** The one-sentence declaration; the server classifies it. */
+  activity: string;
+  /** Optional legacy classification and contact fields, still accepted by the RPC. */
+  main_industry?: string;
+  sub_industry?: string;
   other_main_industry?: string;
   other_sub_industry?: string;
-  products: string[];
+  products?: string[];
   website?: string;
   phone?: string;
   tax_id?: string;
@@ -110,7 +113,7 @@ function friendlyProfileError(message: string): string {
 
 function companyErrorMessage(message: string): string {
   if (/could not find the function|schema cache|does not exist/i.test(message)) {
-    return "Company verification is not enabled yet. Run supabase/migrations/0007_halal_compliance.sql in the Supabase SQL editor, then retry.";
+    return "Company verification is not enabled yet. Apply the compliance migrations (0007 and 0008) in the Supabase SQL editor, then retry.";
   }
   if (/sign in required|jwt/i.test(message)) {
     return "Your session expired. Sign in again and resubmit the company.";

@@ -5,7 +5,7 @@ import { useAuth } from "./AuthProvider";
 import { useModalA11y } from "./useModalA11y";
 import AccountTypeStep from "./AccountTypeStep";
 import PersonalPurposeStep from "./PersonalPurposeStep";
-import CompanyComplianceStep from "./CompanyComplianceStep";
+import CompanyComplianceStep, { ACTIVITY_MAX, ACTIVITY_MIN } from "./CompanyComplianceStep";
 
 export type AuthMode = "login" | "signup";
 
@@ -126,16 +126,10 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   const [companyName, setCompanyName] = useState(() => prefill?.workspace_name ?? "");
   const [purpose, setPurpose] = useState(() => prefill?.personal_purpose || "work");
   const [remember, setRemember] = useState(true);
-  // Company verification (Step 2): the classification is two levels, and the
-  // declared products are what the server scans before it accepts the company.
-  const [mainIndustry, setMainIndustry] = useState("");
-  const [subIndustry, setSubIndustry] = useState("");
-  const [otherMain, setOtherMain] = useState("");
-  const [otherSub, setOtherSub] = useState("");
-  const [products, setProducts] = useState<string[]>(["", "", ""]);
-  const [website, setWebsite] = useState("");
-  const [phone, setPhone] = useState("");
-  const [taxId, setTaxId] = useState("");
+  // Company verification (Step 2): one declared sentence. The server classifies
+  // it, so the form collects the words and nothing else.
+  const [activity, setActivity] = useState("");
+  const [activityError, setActivityError] = useState<string | null>(null);
   const [interests, setInterests] = useState<string[]>(() => prefill?.interests ?? []);
   const [interestOther, setInterestOther] = useState(() => prefill?.interest_other ?? "");
   const [otherActive, setOtherActive] = useState(() => Boolean(prefill?.interest_other));
@@ -285,38 +279,28 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   // Both paths run three steps: type → about → inbox.
   const totalSteps = 3;
 
-  const declaredProducts = products.map((item) => item.trim()).filter(Boolean);
-  const mainChosen = mainIndustry === "other" ? otherMain.trim().length >= 2 : mainIndustry.length > 0;
-  const subChosen =
-    mainIndustry === "other"
-      ? true
-      : subIndustry === "other"
-        ? otherSub.trim().length >= 2
-        : subIndustry.length > 0;
-  const companyComplete =
-    companyName.trim().length >= 2 && mainChosen && subChosen && declaredProducts.length >= 1;
+  const activityLength = activity.trim().length;
+  const activityValid = activityLength >= ACTIVITY_MIN && activityLength <= ACTIVITY_MAX;
+  const companyComplete = companyName.trim().length >= 2 && activityValid;
 
   const saveCompany = async () => {
     if (companyName.trim().length < 2) {
       setObError("Tell us the company name.");
       return;
     }
-    if (!mainChosen) {
-      setObError("Choose the main industry.");
+    if (activityLength < ACTIVITY_MIN) {
+      setActivityError("Describe your business activity in one sentence (at least 10 characters).");
       return;
     }
-    if (!subChosen) {
-      setObError(mainIndustry === "other" ? "Write your main industry, or tap Other again." : "Choose the exact sub-industry.");
-      return;
-    }
-    if (declaredProducts.length === 0) {
-      setObError("Declare at least one product or service.");
+    if (activityLength > ACTIVITY_MAX) {
+      setActivityError("Keep the description within 600 characters.");
       return;
     }
     if (otherActive && interestOther.trim().length < 2) {
       setObError("Write your field, or tap Other again to hide the box.");
       return;
     }
+    setActivityError(null);
     setObError(null);
     const answers = {
       accountType: "enterprise" as const,
@@ -329,14 +313,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       interestOther: otherActive ? interestOther : undefined,
       company: {
         company_name: companyName.trim(),
-        main_industry: mainIndustry,
-        sub_industry: mainIndustry === "other" ? "" : subIndustry,
-        other_main_industry: otherMain.trim() || undefined,
-        other_sub_industry: otherSub.trim() || undefined,
-        products: declaredProducts,
-        website: website.trim() || undefined,
-        phone: phone.trim() || undefined,
-        tax_id: taxId.trim() || undefined,
+        activity: activity.trim(),
       },
     };
     if (!session) {
@@ -496,28 +473,16 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
           {stage === "company" && (
             <>
               <h2 className="authTitle authTitle--center" id="auth-title">About your company</h2>
-              <p className="authSub authSub--center">Tell us exactly what the company does. This is checked before approval.</p>
+              <p className="authSub authSub--center">Tell us in one sentence what the company does. This is checked before approval.</p>
               <CompanyComplianceStep
                 companyName={companyName}
                 onCompanyName={setCompanyName}
-                mainIndustry={mainIndustry}
-                onMainIndustry={setMainIndustry}
-                subIndustry={subIndustry}
-                onSubIndustry={setSubIndustry}
-                otherMain={otherMain}
-                onOtherMain={setOtherMain}
-                otherSub={otherSub}
-                onOtherSub={setOtherSub}
-                products={products}
-                onProduct={(index, value) =>
-                  setProducts((prev) => prev.map((item, i) => (i === index ? value : item)))
-                }
-                website={website}
-                onWebsite={setWebsite}
-                phone={phone}
-                onPhone={setPhone}
-                taxId={taxId}
-                onTaxId={setTaxId}
+                activity={activity}
+                onActivity={(value) => {
+                  setActivity(value);
+                  if (activityError) setActivityError(null);
+                }}
+                activityError={activityError}
                 work={interests}
                 onToggleWork={(item) =>
                   setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))

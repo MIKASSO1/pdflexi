@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 
-// The company decision is server-side, so this suite runs the real migration on a
+// The company decision is server-side, so this suite runs the real migrations on a
 // scratch Postgres, signs users in through request.jwt.claim.sub the way PostgREST
 // does, and asserts the stored state after every call.
 const ADMIN_URL = process.env.PG_ADMIN_URL || "postgresql://ubuntu:ubuntu@localhost:5432/postgres";
@@ -56,7 +56,11 @@ const USER = {
   testMode: "a1000000-0000-4000-8000-000000000008",
   custom: "a1000000-0000-4000-8000-000000000009",
   throwaway: "a1000000-0000-4000-8000-000000000010",
+  legacy: "a1000000-0000-4000-8000-000000000011",
 };
+
+const ACTIVITY_MESSAGE = "Sorry, this activity is not supported on our platform at this time.";
+const GENERIC_MESSAGE = "We cannot create an account with this information at this time.";
 
 // Runs one statement as a signed-in API user, exactly as PostgREST would.
 function asUser(id, sql) {
@@ -77,9 +81,7 @@ function asAdmin(sql) {
 function payload(overrides = {}) {
   return JSON.stringify({
     company_name: "Acme LLC",
-    main_industry: "trade",
-    sub_industry: "trade-clothing",
-    products: ["Cotton shirts"],
+    activity: "We sell clothing and textiles to retailers",
     ...overrides,
   }).replace(/'/g, "''");
 }
@@ -107,13 +109,14 @@ test.after(() => {
   }
 });
 
-test("the compliance migration builds the taxonomy and is re-runnable", { skip }, () => {
+test("the compliance migrations build the taxonomy and are re-runnable", { skip }, () => {
   psql(`drop database if exists ${DB}`, ADMIN_URL);
   psql(`create database ${DB}`, ADMIN_URL);
   psql(SHIM);
   const profiles = readFileSync(new URL("../supabase/migrations/0001_profiles.sql", import.meta.url), "utf8");
   const compliance = readFileSync(new URL("../supabase/migrations/0007_halal_compliance.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, compliance, compliance]) psql(sql);
+  const activity = readFileSync(new URL("../supabase/migrations/0008_company_activity.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, compliance, activity, compliance, activity]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -124,6 +127,10 @@ test("the compliance migration builds the taxonomy and is re-runnable", { skip }
   );
   assert.equal(psql("select public.compliance_domain('https://www.Example.com/path?x=1')"), "example.com");
   assert.equal(psql("select public.compliance_test_mode()"), "f");
+  // Global audience: no religious wording in any label the UI can show.
+  assert.equal(psql("select count(*) from public.industry_taxonomy where name ilike '%halal%' or name ilike '%haram%' or name ilike '%non-interest%'"), "0");
+  // The supported path needs keywords, or every free-text declaration would go to review.
+  assert.ok(Number(psql("select count(*) from public.industry_taxonomy where level = 2 and status = 'supported' and cardinality(keywords) > 0")) >= 40);
 });
 
 test("signups exist before the decision runs", { skip }, () => {
@@ -137,44 +144,74 @@ test("signups exist before the decision runs", { skip }, () => {
     ('${USER.whitelisted}', 'partner@partner-bank.com'),
     ('${USER.testMode}', 'bad@test-bank.com'),
     ('${USER.custom}', 'hello@custom-mining.com'),
-    ('${USER.throwaway}', 'temp@mailinator.com')`);
+    ('${USER.throwaway}', 'temp@mailinator.com'),
+    ('${USER.legacy}', 'ops@legacy-trade.com')`);
   psql(`update public.profiles set platform_role = 'super_admin' where id = '${USER.admin}'`);
   assert.equal(psql(`select platform_role from public.profiles where id = '${USER.admin}'`), "super_admin");
 });
 
-test("a supported classification is accepted and stored as pending verification", { skip }, () => {
+test("one clear sentence is accepted and stored as pending verification", { skip }, () => {
   assert.equal(submit(USER.supported), "accepted");
   assert.equal(
-    psql(`select status || '|' || industry_label from public.companies where owner_id = '${USER.supported}'`),
-    "pending_verification|Trade > Clothing & Textiles",
+    psql(`select status || '|' || industry_label || '|' || activity from public.companies where owner_id = '${USER.supported}'`),
+    "pending_verification|Trade > Clothing & Textiles|We sell clothing and textiles to retailers",
   );
   assert.equal(psql("select count(*) from public.blocked_fingerprints"), "0");
 });
 
-test("a forbidden industry is refused with the neutral message and fingerprinted", { skip }, () => {
-  assert.equal(submit(USER.bank1, { main_industry: "banking-finance", sub_industry: "", products: ["Loans"] }), "rejected");
-  const message = asUser(USER.bank1, `public.submit_company_registration('${payload({ main_industry: "banking-finance", sub_industry: "", products: ["Loans"] })}'::jsonb)->>'message'`);
-  assert.equal(message, "We cannot create an account with this information at this time.");
+test("the classifier accepts one match and sends zero or several to a human", { skip }, () => {
+  assert.equal(psql("select public.compliance_classify_activity('We sell clothing and textiles')::jsonb->>'decision'"), "supported");
+  assert.equal(psql("select public.compliance_classify_activity('We sell clothing and textiles')::jsonb->>'sub_slug'"), "trade-clothing");
+  assert.equal(psql("select public.compliance_classify_activity('We do several things across trade and services')::jsonb->>'decision'"), "review");
+  assert.equal(psql("select public.compliance_classify_activity('We offer accounting and marketing services')::jsonb->>'decision'"), "review");
+  assert.equal(psql("select public.compliance_classify_activity('We sell clothes and run a consumer lending business')::jsonb->>'decision'"), "forbidden");
+});
+
+test("an activity box without a sentence is refused before anything is stored", { skip }, () => {
+  assert.equal(submit(USER.gmail, { activity: "We do it" }), "invalid");
   assert.equal(
-    psql(`select status from public.companies where owner_id = '${USER.bank1}'`),
-    "rejected",
+    asUser(USER.gmail, `public.submit_company_registration('${payload({ activity: "We do it" })}'::jsonb)->>'field'`),
+    "activity",
   );
-  // Email, domain and phone-free identities: email + domain for a business address.
+  assert.equal(psql(`select count(*) from public.companies where owner_id = '${USER.gmail}'`), "0");
+});
+
+test("a restricted activity is refused with the neutral message and fingerprinted", { skip }, () => {
+  const result = JSON.parse(
+    asUser(USER.bank1, `public.submit_company_registration('${payload({ activity: "We run a consumer lending business" })}'::jsonb)`),
+  );
+  assert.equal(result.decision, "rejected");
+  assert.equal(result.message, ACTIVITY_MESSAGE);
+  assert.equal(result.blocked, true);
+  assert.equal(psql(`select status || '|' || rejection_code from public.companies where owner_id = '${USER.bank1}'`), "rejected|restricted_activity");
+  // Email and domain for a business address; free-mail domains never.
   assert.equal(psql("select count(*) from public.blocked_fingerprints where kind = 'email' and label = 'f***@interest-bank.com'"), "1");
   assert.equal(psql("select count(*) from public.blocked_fingerprints where kind = 'domain' and label = 'interest-bank.com'"), "1");
 });
 
+test("the legacy classification payload is still honoured and refused", { skip }, () => {
+  const result = JSON.parse(
+    asUser(USER.legacy, `public.submit_company_registration('${payload({ main_industry: "banking-finance", sub_industry: "", products: ["Loans"] })}'::jsonb)`),
+  );
+  assert.equal(result.decision, "rejected");
+  assert.equal(result.message, ACTIVITY_MESSAGE);
+  assert.equal(psql(`select rejection_code from public.companies where owner_id = '${USER.legacy}'`), "restricted_activity");
+  assert.equal(psql(`select count(*) from public.blocked_fingerprints where label = 'ops@legacy-trade.com'`), "0");
+});
+
 test("the same domain is blocked even under a different email", { skip }, () => {
-  assert.equal(submit(USER.bank2, { main_industry: "trade", sub_industry: "trade-general", products: ["Stationery"] }), "rejected");
+  assert.equal(submit(USER.bank2), "rejected");
   assert.equal(psql("select count(*) from public.companies where owner_id = 'a1000000-0000-4000-8000-000000000003'"), "0");
+  const message = asUser(USER.bank2, `public.submit_company_registration('${payload()}'::jsonb)->>'message'`);
+  assert.equal(message, GENERIC_MESSAGE);
 });
 
 test("free mail domains are never fingerprinted, but a banned inbox stays banned", { skip }, () => {
-  assert.equal(submit(USER.pork, { main_industry: "trade", sub_industry: "trade-pork", products: ["Ham"] }), "rejected");
+  assert.equal(submit(USER.pork, { activity: "We sell ham and bacon to restaurants" }), "rejected");
   assert.equal(psql("select count(*) from public.blocked_fingerprints where kind = 'domain' and label = 'gmail.com'"), "0");
 
   assert.equal(submit(USER.gmail), "accepted");
-  assert.equal(submit(USER.pork, { main_industry: "trade", sub_industry: "trade-general", products: ["Soap"] }), "rejected");
+  assert.equal(submit(USER.pork, { activity: "We sell clothing and textiles" }), "rejected");
 });
 
 test("disposable inboxes cannot carry a verification", { skip }, () => {
@@ -184,7 +221,7 @@ test("disposable inboxes cannot carry a verification", { skip }, () => {
 
 test("the Super Admin bypasses the rule and writes no fingerprint", { skip }, () => {
   const before = psql("select count(*) from public.blocked_fingerprints");
-  assert.equal(submit(USER.admin, { main_industry: "banking-finance", sub_industry: "", products: ["Loans"] }), "accepted");
+  assert.equal(submit(USER.admin, { activity: "We run a consumer lending business" }), "accepted");
   assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
 });
 
@@ -194,7 +231,7 @@ test("a whitelisted domain can never be blocked", { skip }, () => {
     asAdmin(`public.admin_add_whitelist('domain', 'partner-bank.com', 'owner partner')->>'kind'`),
     "domain",
   );
-  assert.equal(submit(USER.whitelisted, { main_industry: "banking-finance", sub_industry: "", products: ["Loans"] }), "accepted");
+  assert.equal(submit(USER.whitelisted, { activity: "We run a consumer lending business" }), "accepted");
   assert.equal(psql("select count(*) from public.blocked_fingerprints where label = 'partner-bank.com'"), "0");
 });
 
@@ -202,18 +239,15 @@ test("TEST_MODE reports a rejection without touching the production blocklist", 
   asAdmin(`public.admin_set_test_mode(true)`);
   assert.equal(psql("select public.compliance_test_mode()"), "t");
   const before = psql("select count(*) from public.blocked_fingerprints");
-  assert.equal(submit(USER.testMode, { main_industry: "tobacco", sub_industry: "", products: ["Cigarettes"] }), "rejected");
+  assert.equal(submit(USER.testMode, { activity: "We sell cigarettes and tobacco products" }), "rejected");
   assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
   assert.equal(psql("select count(*) from public.companies where owner_id = 'a1000000-0000-4000-8000-000000000008'"), "1");
   asAdmin(`public.admin_set_test_mode(false)`);
 });
 
-test("a custom classification goes to a human, and approval locks the industry", { skip }, () => {
-  assert.equal(
-    submit(USER.custom, { main_industry: "other", other_main_industry: "Space mining", sub_industry: "", products: ["Rocks"] }),
-    "manual_review",
-  );
-  assert.equal(psql(`select status from public.companies where owner_id = '${USER.custom}'`), "manual_review");
+test("an unclear activity goes to a human, and approval locks the industry", { skip }, () => {
+  assert.equal(submit(USER.custom, { activity: "We run a space mining operation" }), "manual_review");
+  assert.equal(psql(`select status || '|' || coalesce(industry_label, '') from public.companies where owner_id = '${USER.custom}'`), "manual_review|Custom review");
   const reviewId = psql(`select q.id from public.manual_review_queue q join public.companies c on c.id = q.company_id where c.owner_id = '${USER.custom}'`);
   asAdmin(`public.admin_resolve_review('${reviewId}', 'approve')`);
   assert.equal(
@@ -225,17 +259,24 @@ test("a custom classification goes to a human, and approval locks the industry",
 test("a locked industry cannot be switched by the company itself", { skip }, () => {
   const code = asUser(
     USER.custom,
-    `public.submit_company_registration('${payload({ main_industry: "trade", sub_industry: "trade-general", products: ["Goods"] })}'::jsonb)->>'code'`,
+    `public.submit_company_registration('${payload({ activity: "We sell stationery and general goods" })}'::jsonb)->>'code'`,
   );
   assert.equal(code, "industry_locked");
   assert.equal(psql(`select sub_industry from public.companies where owner_id = '${USER.custom}'`), "Other");
+});
+
+test("a locked industry that rewrites its sentence goes to re-verification", { skip }, () => {
+  assert.equal(submit(USER.custom, { activity: "We do many different things" }), "reverification");
+  assert.equal(psql(`select status from public.companies where owner_id = '${USER.custom}'`), "reverification");
+  // Put the approved state back for the publishing-gate test.
+  psql(`update public.companies set status = 'approved' where owner_id = '${USER.custom}'`);
 });
 
 test("the owner can unblock a fingerprint and the identity can register again", { skip }, () => {
   const id = psql("select id from public.blocked_fingerprints where kind = 'domain' and label = 'interest-bank.com'");
   assert.equal(asAdmin(`public.admin_unblock_fingerprint('${id}')->>'status'`), "lifted");
   assert.equal(psql(`select status from public.blocked_fingerprints where id = '${id}'`), "lifted");
-  assert.equal(submit(USER.bank2, { main_industry: "trade", sub_industry: "trade-general", products: ["Stationery"] }), "accepted");
+  assert.equal(submit(USER.bank2, { activity: "We sell stationery and general goods" }), "accepted");
 });
 
 test("the admin API is closed to everyone else", { skip }, () => {
@@ -267,11 +308,14 @@ test("blocked rows are invisible to a normal session", { skip }, () => {
   );
 });
 
-test("the publishing gate blocks restricted listings and opens re-verification", { skip }, () => {
+test("the publishing gate scans the stored declaration and opens re-verification", { skip }, () => {
   const companyId = psql(`select id from public.companies where owner_id = '${USER.custom}'`);
-  assert.equal(asUser(USER.custom, `public.assert_company_can_publish('${companyId}', 'Halal-certified cotton')::jsonb->>'allowed'`), "true");
+  assert.equal(asUser(USER.custom, `public.assert_company_can_publish('${companyId}', 'Cotton shirts')::jsonb->>'allowed'`), "true");
+
+  // The stored sentence is scanned even when the listing text is clean.
+  psql(`update public.companies set activity = 'We run a consumer lending business' where id = '${companyId}'`);
   assert.equal(
-    asUser(USER.custom, `public.assert_company_can_publish('${companyId}', 'Now selling beer and wine')::jsonb->>'code'`),
+    asUser(USER.custom, `public.assert_company_can_publish('${companyId}', 'Cotton shirts')::jsonb->>'code'`),
     "restricted_activity",
   );
   assert.equal(psql(`select status from public.companies where id = '${companyId}'`), "reverification");

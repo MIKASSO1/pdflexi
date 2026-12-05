@@ -180,7 +180,7 @@ export default function BlockedIdentitiesPage({ onBack }: Props) {
       if (checkError) {
         setError(
           /could not find the function|schema cache/i.test(checkError.message)
-            ? "Company verification is not enabled yet. Run supabase/migrations/0007_halal_compliance.sql first."
+            ? "Company verification is not enabled yet. Apply the compliance migrations (0007 and 0008) first."
             : checkError.message,
         );
         return;

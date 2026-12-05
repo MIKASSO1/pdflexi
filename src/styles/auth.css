@@ -304,6 +304,13 @@
 .authInput[aria-invalid="true"] {
   border-color: #b91c1c;
 }
+.authInput.authTextarea {
+  min-height: 104px;
+  padding-top: 10px;
+  padding-bottom: 10px;
+  line-height: 1.5;
+  resize: vertical;
+}
 
 .authPasswordWrap {
   position: relative;
@@ -335,6 +342,10 @@
   margin: 6px 0 0;
   font-size: 11.5px;
   color: var(--au-muted);
+}
+.authHint--quiet {
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
 }
 .authFieldError {
   margin: 6px 0 0;
