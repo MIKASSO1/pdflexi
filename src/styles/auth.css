@@ -836,3 +836,78 @@
     transition: none;
   }
 }
+
+/* Company Step 2: two-level classification, declared products, verification. */
+.authCompanyForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  margin-top: 4px;
+}
+.authGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.authGroup > legend,
+.authGroup > .authLabel {
+  padding: 0;
+  margin-bottom: 2px;
+}
+.authField--tight {
+  margin-top: 0;
+  gap: 4px;
+}
+.authLegendNote {
+  color: var(--au-accent-hover);
+  font-weight: 600;
+}
+.authProductList {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.authInlineLink {
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--au-accent-hover);
+  background: none;
+  border: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.authInlineLink:focus-visible {
+  outline: 2px solid var(--au-accent-hover);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+.authChipSkeleton {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.authChipSkeleton span {
+  height: 34px;
+  border-radius: 999px;
+  background: linear-gradient(90deg, #1d1d20 0%, #26262a 50%, #1d1d20 100%);
+  background-size: 200% 100%;
+  animation: authShimmer 1.4s linear infinite;
+}
+.authChipSkeleton span:nth-child(1) { width: 92px; }
+.authChipSkeleton span:nth-child(2) { width: 118px; }
+.authChipSkeleton span:nth-child(3) { width: 76px; }
+.authChipSkeleton span:nth-child(4) { width: 104px; }
+.authChipSkeleton span:nth-child(5) { width: 64px; }
+@keyframes authShimmer {
+  from { background-position: 200% 0; }
+  to { background-position: -200% 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .authChipSkeleton span { animation: none; }
+}

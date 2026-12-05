@@ -19,7 +19,8 @@ export type ViewName =
   | "download-app"
   | "workspace-settings"
   | "team-members"
-  | "developer-api";
+  | "developer-api"
+  | "admin-blocked";
 
 const PATH_TO_VIEW: Record<string, ViewName> = {
   "": "homepage",
@@ -40,6 +41,7 @@ const PATH_TO_VIEW: Record<string, ViewName> = {
   "/workspace-settings": "workspace-settings",
   "/team-members": "team-members",
   "/developer-api": "developer-api",
+  "/admin/blocked": "admin-blocked",
 };
 
 const VIEW_TO_PATH: Record<ViewName, string> = {
@@ -60,6 +62,7 @@ const VIEW_TO_PATH: Record<ViewName, string> = {
   "workspace-settings": "/workspace-settings",
   "team-members": "/team-members",
   "developer-api": "/developer-api",
+  "admin-blocked": "/admin/blocked",
 };
 
 // Routes that require a signed-in user. The router itself cannot read the
@@ -74,6 +77,7 @@ const REQUIRE_AUTH: ReadonlySet<ViewName> = new Set<ViewName>([
   "workspace-settings",
   "team-members",
   "developer-api",
+  "admin-blocked",
 ]);
 
 let authenticated = false;

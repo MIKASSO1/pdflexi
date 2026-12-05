@@ -6,6 +6,7 @@ import AuthModal from "./features/auth/AuthModal";
 import Sidebar from "./components/Sidebar";
 import { WhyPrivatePage, LegalPage, HowPage, PlansPage } from "./features/pages/StaticPages";
 import { ProfilePage, AccountSettingsPage, BillingPage, NotificationsPage, RecentFilesPage, CompanySettingsPage, DownloadAppPage, WorkspaceSettingsPage, TeamMembersPage, DeveloperApiPage, WorkspaceAdminOnlyPage } from "./features/account/AccountPages";
+import BlockedIdentitiesPage from "./features/admin/BlockedIdentitiesPage";
 import type { ViewName } from "./app/router";
 import { loadNotifications, loadUserFiles, planOf } from "./lib/accountData";
 import { supabase } from "./lib/supabaseClient";
@@ -483,6 +484,7 @@ export default function App() {
       case 'workspace-settings': return isWorkspaceAdmin ? <WorkspaceSettingsPage {...params} /> : <WorkspaceAdminOnlyPage {...params} />;
       case 'team-members': return isWorkspaceAdmin ? <TeamMembersPage {...params} /> : <WorkspaceAdminOnlyPage {...params} />;
       case 'developer-api': return isWorkspaceAdmin ? <DeveloperApiPage {...params} /> : <WorkspaceAdminOnlyPage {...params} />;
+      case 'admin-blocked': return <BlockedIdentitiesPage onBack={() => navTo('homepage')} />;
       default: return null;
     }
   })();

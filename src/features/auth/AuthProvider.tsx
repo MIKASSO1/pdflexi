@@ -33,6 +33,19 @@ export type Profile = {
   created_at: string | null;
 };
 
+/** What the server needs to classify and check a company (Step 2). */
+export type CompanyRegistrationPayload = {
+  company_name: string;
+  main_industry: string;
+  sub_industry: string;
+  other_main_industry?: string;
+  other_sub_industry?: string;
+  products: string[];
+  website?: string;
+  phone?: string;
+  tax_id?: string;
+};
+
 export type OnboardingPayload = {
   accountType: AccountType;
   workspaceName?: string;
@@ -42,6 +55,18 @@ export type OnboardingPayload = {
   remember?: boolean;
   interests?: string[];
   interestOther?: string;
+  company?: CompanyRegistrationPayload;
+};
+
+/** The server's answer to a company submission; only it may approve. */
+export type CompanyDecision = {
+  decision?: "accepted" | "rejected" | "manual_review" | "invalid" | "locked" | "reverification";
+  code?: string;
+  message?: string;
+  industry_label?: string;
+  status?: string;
+  company_id?: string;
+  field?: string;
 };
 
 type AuthStatus = "loading" | "ready" | "error";
@@ -81,6 +106,16 @@ function friendlyProfileError(message: string): string {
     return "Your profile table is missing. Run the SQL in supabase/migrations/0001_profiles.sql in the Supabase SQL editor, then retry.";
   }
   return message;
+}
+
+function companyErrorMessage(message: string): string {
+  if (/could not find the function|schema cache|does not exist/i.test(message)) {
+    return "Company verification is not enabled yet. Run supabase/migrations/0007_halal_compliance.sql in the Supabase SQL editor, then retry.";
+  }
+  if (/sign in required|jwt/i.test(message)) {
+    return "Your session expired. Sign in again and resubmit the company.";
+  }
+  return "We could not check the company right now. Try again in a moment.";
 }
 
 function redirectTo(): string {
@@ -413,6 +448,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     async (payload: OnboardingPayload) => {
       const client = supabase;
       if (!client || !session) throw new Error("Sign in first.");
+
+      // The company decision is the database's, not the client's: it may accept,
+      // park for review, or reject (and fingerprint) the submission.
+      let industryLabel = payload.industry ?? null;
+      if (payload.accountType === "enterprise" && payload.company) {
+        const { data, error } = await client.rpc("submit_company_registration", {
+          p_payload: payload.company,
+        });
+        if (error) throw new Error(companyErrorMessage(error.message));
+        const answer = (data ?? {}) as CompanyDecision;
+        if (answer.decision === "rejected") {
+          throw new Error(
+            answer.message ||
+              "We cannot create an account with this information at this time.",
+          );
+        }
+        if (answer.decision === "invalid") throw new Error(answer.message || "Check the highlighted fields.");
+        if (answer.decision === "locked" || answer.decision === "reverification") {
+          throw new Error(answer.message || "This company needs support before it can change.");
+        }
+        industryLabel = answer.industry_label ?? industryLabel;
+      }
       const { data, error } = await client
         .from("profiles")
         .upsert({
@@ -422,7 +479,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           workspace_name: payload.workspaceName ?? null,
           full_name: payload.companyName ?? (session.user.user_metadata as { full_name?: string } | undefined)?.full_name ?? null,
           personal_purpose: payload.purpose ?? null,
-          enterprise_industry: payload.industry ?? null,
+          enterprise_industry: industryLabel,
           interests: payload.interests && payload.interests.length > 0 ? payload.interests : [],
           interest_other: payload.interestOther?.trim() ? payload.interestOther.trim() : null,
           onboarding_completed: true,

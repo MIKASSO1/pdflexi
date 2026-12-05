@@ -5,7 +5,7 @@ import { useAuth } from "./AuthProvider";
 import { useModalA11y } from "./useModalA11y";
 import AccountTypeStep from "./AccountTypeStep";
 import PersonalPurposeStep from "./PersonalPurposeStep";
-import EnterpriseIndustryStep, { INDUSTRIES } from "./EnterpriseIndustryStep";
+import CompanyComplianceStep from "./CompanyComplianceStep";
 
 export type AuthMode = "login" | "signup";
 
@@ -126,12 +126,16 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   const [companyName, setCompanyName] = useState(() => prefill?.workspace_name ?? "");
   const [purpose, setPurpose] = useState(() => prefill?.personal_purpose || "work");
   const [remember, setRemember] = useState(true);
-  const [industry, setIndustry] = useState(() => prefill?.enterprise_industry || "");
-  const [industryOther, setIndustryOther] = useState(() => {
-    const saved = prefill?.enterprise_industry || "";
-    return saved && saved !== "Other" && !INDUSTRIES.includes(saved) ? saved : "";
-  });
-  const [industryOtherActive, setIndustryOtherActive] = useState(() => Boolean(industryOther));
+  // Company verification (Step 2): the classification is two levels, and the
+  // declared products are what the server scans before it accepts the company.
+  const [mainIndustry, setMainIndustry] = useState("");
+  const [subIndustry, setSubIndustry] = useState("");
+  const [otherMain, setOtherMain] = useState("");
+  const [otherSub, setOtherSub] = useState("");
+  const [products, setProducts] = useState<string[]>(["", "", ""]);
+  const [website, setWebsite] = useState("");
+  const [phone, setPhone] = useState("");
+  const [taxId, setTaxId] = useState("");
   const [interests, setInterests] = useState<string[]>(() => prefill?.interests ?? []);
   const [interestOther, setInterestOther] = useState(() => prefill?.interest_other ?? "");
   const [otherActive, setOtherActive] = useState(() => Boolean(prefill?.interest_other));
@@ -281,12 +285,35 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   // Both paths run three steps: type → about → inbox.
   const totalSteps = 3;
 
-  const saveCompany = async (skip: boolean) => {
-    if (!skip && companyName.trim().length < 2) {
+  const declaredProducts = products.map((item) => item.trim()).filter(Boolean);
+  const mainChosen = mainIndustry === "other" ? otherMain.trim().length >= 2 : mainIndustry.length > 0;
+  const subChosen =
+    mainIndustry === "other"
+      ? true
+      : subIndustry === "other"
+        ? otherSub.trim().length >= 2
+        : subIndustry.length > 0;
+  const companyComplete =
+    companyName.trim().length >= 2 && mainChosen && subChosen && declaredProducts.length >= 1;
+
+  const saveCompany = async () => {
+    if (companyName.trim().length < 2) {
       setObError("Tell us the company name.");
       return;
     }
-    if (!skip && otherActive && interestOther.trim().length < 2) {
+    if (!mainChosen) {
+      setObError("Choose the main industry.");
+      return;
+    }
+    if (!subChosen) {
+      setObError(mainIndustry === "other" ? "Write your main industry, or tap Other again." : "Choose the exact sub-industry.");
+      return;
+    }
+    if (declaredProducts.length === 0) {
+      setObError("Declare at least one product or service.");
+      return;
+    }
+    if (otherActive && interestOther.trim().length < 2) {
       setObError("Write your field, or tap Other again to hide the box.");
       return;
     }
@@ -294,16 +321,23 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     const answers = {
       accountType: "enterprise" as const,
       workspaceName: workspaceName.trim() || undefined,
-      companyName: skip ? undefined : companyName.trim(),
+      companyName: companyName.trim(),
       purpose: undefined,
-      industry: skip
-        ? undefined
-        : industryOtherActive
-          ? industryOther.trim() || "Other"
-          : industry || undefined,
+      industry: undefined,
       remember,
-      interests: skip ? [] : interests,
-      interestOther: !skip && otherActive ? interestOther : undefined,
+      interests,
+      interestOther: otherActive ? interestOther : undefined,
+      company: {
+        company_name: companyName.trim(),
+        main_industry: mainIndustry,
+        sub_industry: mainIndustry === "other" ? "" : subIndustry,
+        other_main_industry: otherMain.trim() || undefined,
+        other_sub_industry: otherSub.trim() || undefined,
+        products: declaredProducts,
+        website: website.trim() || undefined,
+        phone: phone.trim() || undefined,
+        tax_id: taxId.trim() || undefined,
+      },
     };
     if (!session) {
       try { window.localStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(answers)); } catch { /* storage blocked */ }
@@ -324,17 +358,13 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   };
 
   const saveDetails = async () => {
-    if (accountType === "enterprise" && companyName.trim().length < 2) {
-      setObError("Tell us the company name.");
-      return;
-    }
     setObError(null);
     const answers = {
-      accountType: accountType!,
+      accountType: accountType ?? "personal",
       workspaceName: workspaceName.trim() || undefined,
-      companyName: accountType === "enterprise" ? companyName.trim() : undefined,
-      purpose: accountType === "personal" ? purpose : undefined,
-      industry: accountType === "enterprise" ? industry || undefined : undefined,
+      companyName: undefined,
+      purpose,
+      industry: undefined,
       remember,
       interests: [],
       interestOther: undefined,
@@ -466,27 +496,36 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
           {stage === "company" && (
             <>
               <h2 className="authTitle authTitle--center" id="auth-title">About your company</h2>
-              <p className="authSub authSub--center">This shapes your shared workspace.</p>
-              <EnterpriseIndustryStep
+              <p className="authSub authSub--center">Tell us exactly what the company does. This is checked before approval.</p>
+              <CompanyComplianceStep
                 companyName={companyName}
                 onCompanyName={setCompanyName}
-                industry={industry}
-                onIndustry={setIndustry}
-                industryOther={industryOther}
-                onIndustryOther={setIndustryOther}
-                industryOtherActive={industryOtherActive}
-                onIndustryOtherActive={(value) => {
-                  setIndustryOtherActive(value);
-                  if (!value) setIndustryOther("");
-                }}
+                mainIndustry={mainIndustry}
+                onMainIndustry={setMainIndustry}
+                subIndustry={subIndustry}
+                onSubIndustry={setSubIndustry}
+                otherMain={otherMain}
+                onOtherMain={setOtherMain}
+                otherSub={otherSub}
+                onOtherSub={setOtherSub}
+                products={products}
+                onProduct={(index, value) =>
+                  setProducts((prev) => prev.map((item, i) => (i === index ? value : item)))
+                }
+                website={website}
+                onWebsite={setWebsite}
+                phone={phone}
+                onPhone={setPhone}
+                taxId={taxId}
+                onTaxId={setTaxId}
                 work={interests}
                 onToggleWork={(item) =>
                   setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
                 }
-                other={interestOther}
-                onOther={setInterestOther}
-                otherActive={otherActive}
-                onOtherActive={(value) => {
+                workOther={interestOther}
+                onWorkOther={setInterestOther}
+                workOtherActive={otherActive}
+                onWorkOtherActive={(value) => {
                   setOtherActive(value);
                   if (!value) setInterestOther("");
                 }}
@@ -500,11 +539,13 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
                 <button type="button" className="authGhost" onClick={() => setStage("accountType")}>
                   Back
                 </button>
-                <button type="button" className="authGhost authGhost--quiet" onClick={() => saveCompany(true)} disabled={saving}>
-                  Skip for now
-                </button>
-                <button type="button" className="authPrimary" onClick={() => saveCompany(false)} disabled={saving}>
-                  {saving ? "Saving…" : "Continue"}
+                <button
+                  type="button"
+                  className="authPrimary"
+                  onClick={() => void saveCompany()}
+                  disabled={saving || !companyComplete}
+                >
+                  {saving ? "Checking…" : "Continue"}
                 </button>
               </div>
             </>
@@ -512,32 +553,9 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
 
           {stage === "details" && (
             <>
-              <h2 className="authTitle" id="auth-title">
-                {accountType === "enterprise" ? "About your company" : "What brings you here?"}
-              </h2>
-              <p className="authSub">{accountType === "enterprise" ? "This shapes your shared workspace." : "We tailor Lexi's help to your goal."}</p>
-              {accountType === "personal" ? (
-                <PersonalPurposeStep purpose={purpose} onChange={setPurpose} remember={remember} onRemember={setRemember} />
-              ) : (
-                <EnterpriseIndustryStep
-                  companyName={companyName}
-                  onCompanyName={setCompanyName}
-                  industry={industry}
-                  onIndustry={setIndustry}
-                  industryOther={industryOther}
-                  onIndustryOther={setIndustryOther}
-                  industryOtherActive={industryOtherActive}
-                  onIndustryOtherActive={setIndustryOtherActive}
-                  work={interests}
-                  onToggleWork={(item) =>
-                    setInterests((prev) => (prev.includes(item) ? prev.filter((x) => x !== item) : [...prev, item]))
-                  }
-                  other={interestOther}
-                  onOther={setInterestOther}
-                  otherActive={otherActive}
-                  onOtherActive={setOtherActive}
-                />
-              )}
+              <h2 className="authTitle" id="auth-title">What brings you here?</h2>
+              <p className="authSub">We tailor Lexi's help to your goal.</p>
+              <PersonalPurposeStep purpose={purpose} onChange={setPurpose} remember={remember} onRemember={setRemember} />
               {obError && (
                 <p className="authError" role="alert">
                   {obError}
