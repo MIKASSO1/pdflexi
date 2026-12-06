@@ -157,8 +157,12 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   // starts only after they pass, so nothing is created with Google/GitHub/Microsoft
   // before the activity has been checked.
   const [pendingProvider, setPendingProvider] = useState<"google" | "azure" | "github" | null>(null);
+  // A session that has not finished the steps cannot close the sheet: the account
+  // exists at the provider, and these steps are the only way into the site.
+  const onboardingLocked = Boolean(session) && needsOnboarding && !forceOnboarding;
+  const closeIfAllowed = onboardingLocked ? () => {} : onClose;
 
-  useModalA11y(sheetRef, onClose);
+  useModalA11y(sheetRef, closeIfAllowed);
 
   useEffect(() => {
     if (!session || !configured || !needsOnboarding) return;
@@ -457,6 +461,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   // Step 1 goes back to where the account was created, so the flow can start over.
   const backToStart = () => {
     setObError(null);
+    if (onboardingLocked) return;
     if (draftOnboarding) {
       setDraftOnboarding(false);
       setPendingProvider(null);
@@ -516,15 +521,17 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       <div
         className="authOverlay"
         onMouseDown={(event) => {
-          if (event.target === event.currentTarget) onClose();
+          if (event.target === event.currentTarget) closeIfAllowed();
         }}
       >
         <div className="authSheet authSheet--wide authSheet--dense" role="dialog" aria-modal="true" aria-labelledby="auth-title" ref={sheetRef}>
-          <button type="button" className="authClose" onClick={onClose} aria-label="Close sign in">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-              <path d="M6 6l12 12M18 6L6 18" />
-            </svg>
-          </button>
+          {!onboardingLocked && (
+            <button type="button" className="authClose" onClick={closeIfAllowed} aria-label="Close sign in">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                <path d="M6 6l12 12M18 6L6 18" />
+              </svg>
+            </button>
+          )}
 
           <div className="authSheetTop">
             {stage === "accountType" && (

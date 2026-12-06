@@ -184,6 +184,14 @@ test("google sign-in drives the header and onboarding from the session", () => {
   // credits and billing keep following the real plan.
   assert.match(app, /const isCompanyAccount = profile\?\.account_type === "enterprise";/);
   assert.match(app, /accountType=\{profile\?\.account_type \?\? null\}/);
+
+  // The onboarding gate cannot be dismissed: the session without a finished profile
+  // is held in the steps, and the close control is not rendered for it.
+  assert.doesNotMatch(app, /dismissOnboarding|ONBOARDING_DISMISS_KEY/);
+  assert.match(app, /if \(!session \|\| !needsOnboarding\) return;/);
+  assert.match(modal, /const onboardingLocked = Boolean\(session\) && needsOnboarding && !forceOnboarding;/);
+  assert.match(modal, /\{!onboardingLocked && \(/);
+  assert.match(modal, /if \(onboardingLocked\) return;/);
   assert.match(header, /const isCompanyAccount = accountType === "enterprise";/);
   assert.match(header, /const showCompany = isEnterprise;/);
 

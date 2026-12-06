@@ -100,7 +100,6 @@ export default function App() {
   }, [session?.user.id, view]);
   const [authView, setAuthView] = useState<'login' | 'signup' | null>(null);
   const [profileEdit, setProfileEdit] = useState(false);
-  const autoOnboardedRef = useRef<string | null>(null);
   const pendingIntentRef = useRef<{ name?: string; msg?: string; tool?: string } | null>(null);
   // PREPARATION ONLY — Account organization preview. No real backend yet. When real auth/DB is built, this state becomes the real account type.
   const [accountType, setAccountType] = useState<'personal' | 'professional' | 'company'>('personal');
@@ -180,47 +179,17 @@ export default function App() {
     if (view === 'workspace' && callbackReturn) router.navigate('homepage');
   }, [authView, authStatus, session, needsOnboarding, router, view, callbackReturn]);
 
-  // TEMPORARY: the person is still evaluating the site, so the onboarding gate may be
-  // dismissed for the whole browser (one dismissal per user id). Restore the hard gate
-  // by deleting ONBOARDING_DISMISS_KEY handling here and in the effect above it.
-  const ONBOARDING_DISMISS_KEY = 'pdflexi-onboarding-dismissed';
-  const [onboardingDismissed, setOnboardingDismissed] = useState(() => {
-    if (typeof window === 'undefined') return false;
-    try { return window.localStorage.getItem(ONBOARDING_DISMISS_KEY) !== null; } catch { return false; }
-  });
-  const dismissOnboarding = () => {
-    setOnboardingDismissed(true);
-    try { window.localStorage.setItem(ONBOARDING_DISMISS_KEY, session?.user.id ?? 'anon'); } catch { /* storage blocked: dismissal lasts this page only */ }
-    setAuthView(null);
-  };
-
-  // OAUTH RETURN: a Google session with an unfinished profile resumes the planned
-  // onboarding steps instead of browsing the site and skipping them. One automatic
-  // open per user; after that the Profile item in the header reopens the same steps.
+  // The onboarding gate is not dismissible. Any session without a finished profile —
+  // an OAuth return, a refresh, a deep link — stays in the steps until they are
+  // completed, whichever provider created the session in the first place.
   useEffect(() => {
-    if (authView !== null) return;
-    if (onboardingDismissed) return;
     if (!session || !needsOnboarding) return;
-    if (autoOnboardedRef.current === session.user.id) return;
-    autoOnboardedRef.current = session.user.id;
-    setAuthView('login');
-  }, [authView, session, needsOnboarding, onboardingDismissed]);
-
-  // The workspace is only for finished profiles: an unfinished Google session that
-  // lands there (deep link, refresh) is sent back to the onboarding steps — unless
-  // the gate was dismissed for this evaluation period.
-  useEffect(() => {
-    if (view !== 'workspace') return;
-    if (onboardingDismissed) return;
-    if (!session || !needsOnboarding) return;
-    if (authView !== null) return;
-    setAuthView('login');
-  }, [view, session, needsOnboarding, authView, onboardingDismissed]);
+    setAuthView((current) => current ?? 'login');
+  }, [session, needsOnboarding]);
 
   // Logging out must leave no onboarding gate or profile sheet behind.
   useEffect(() => {
     if (session) return;
-    autoOnboardedRef.current = null;
     setProfileEdit(false);
   }, [session]);
 
@@ -455,7 +424,7 @@ export default function App() {
     : !session
       ? (authView === null ? null : <AuthModal initialMode={authView} onClose={closeAuth} />)
       : (authView !== null || profileEdit)
-        ? <AuthModal key={profileEdit ? 'profile-edit' : 'onboarding'} initialMode={authView ?? 'login'} forceOnboarding={profileEdit} onClose={profileEdit ? closeAuth : dismissOnboarding} />
+        ? <AuthModal key={profileEdit ? 'profile-edit' : 'onboarding'} initialMode={authView ?? 'login'} forceOnboarding={profileEdit} onClose={closeAuth} />
         : null;
   // The site behind the plans modal is decorative while it is open: no clicks, hidden from screen readers.
   const behind = (node: React.ReactElement) => plansModal ? <div aria-hidden="true" style={{ pointerEvents: 'none' }}>{node}</div> : node;
