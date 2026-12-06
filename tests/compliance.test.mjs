@@ -139,8 +139,9 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   const device = readFileSync(new URL("../supabase/migrations/0012_device_fingerprint_block.sql", import.meta.url), "utf8");
   const writePath = readFileSync(new URL("../supabase/migrations/0013_write_path_device_block.sql", import.meta.url), "utf8");
   const providerGate = readFileSync(new URL("../supabase/migrations/0014_oauth_account_gate.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate,
-                     compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate]) psql(sql);
+  const stages = readFileSync(new URL("../supabase/migrations/0015_signup_stages_before_profile.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages,
+                     compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -173,6 +174,12 @@ test("signups exist before the decision runs", { skip }, () => {
     ('${USER.alcohol}', 'owner@cellar-traders.example'),
     ('${USER.porkTrade}', 'owner@meat-traders.example'),
     ('${USER.mixed}', 'ops@mixed-trade.example')`);
+  // 0015 stops creating a profile with the auth user, so the fixture writes the rows
+  // that finished onboarding earlier — except the admin, whose role is set next.
+  psql(`insert into public.profiles (id, email)
+        select id, email from auth.users where id <> '${USER.admin}'
+        on conflict (id) do nothing`);
+  psql(`insert into public.profiles (id, email) values ('${USER.admin}', 'owner@pdflexi.app')`);
   psql(`update public.profiles set platform_role = 'super_admin' where id = '${USER.admin}'`);
   assert.equal(psql(`select platform_role from public.profiles where id = '${USER.admin}'`), "super_admin");
 });

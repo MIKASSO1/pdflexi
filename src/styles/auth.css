@@ -1,5 +1,5 @@
 /* Auth + onboarding modal: one sheet, dark card, purple #7C3AED accent, Inter.
-   The page behind stays visible under a light scrim (no heavy blur, no black fill). */
+   The page behind is blurred under a light scrim so only the sheet is readable. */
 
 .authOverlay {
   --au-bg: #0c0c0d;
@@ -25,6 +25,8 @@
   place-items: center;
   padding: 16px;
   background: rgba(12, 12, 18, 0.42);
+  -webkit-backdrop-filter: blur(7px);
+  backdrop-filter: blur(7px);
   font-family: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
   animation: auFade 160ms ease-out;
 }

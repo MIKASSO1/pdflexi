@@ -54,3 +54,11 @@ test("short screens shrink the tall stages instead of scrolling inside them", ()
   // the provider screen keeps its full size on a short window
   assert.doesNotMatch(block, /^\s*\.authSheet \{/m);
 });
+
+test("the page behind the sheet is blurred, so only the sheet is readable", () => {
+  const overlay = css.slice(css.indexOf(".authOverlay {"), css.indexOf(".authSheet {"));
+  assert.match(overlay, /backdrop-filter: blur\(7px\)/);
+  assert.match(overlay, /-webkit-backdrop-filter: blur\(7px\)/);
+  // The blur sits on the overlay, never on the sheet itself.
+  assert.doesNotMatch(css.slice(css.indexOf(".authSheet {"), css.indexOf(".authSheet {") + 800), /backdrop-filter/);
+});

@@ -11,9 +11,11 @@ const ADMIN_URL = process.env.PG_ADMIN_URL || "postgresql://ubuntu:ubuntu@localh
 const DB = `profiles_api_${process.pid}`;
 const DB_URL = ADMIN_URL.replace(/\/[^/]*$/, `/${DB}`);
 
-const migrations = ["supabase/migrations/0001_profiles.sql", "supabase/migrations/0002_interests.sql"].map((path) =>
-  readFileSync(new URL(`../${path}`, import.meta.url), "utf8"),
-);
+const migrations = [
+  "supabase/migrations/0001_profiles.sql",
+  "supabase/migrations/0002_interests.sql",
+  "supabase/migrations/0015_signup_stages_before_profile.sql",
+].map((path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
 
 const SUPABASE_SHIM = `
   create schema if not exists auth;
@@ -77,17 +79,19 @@ test("profiles migrations create the table, trigger and policies", { skip }, () 
   );
   assert.ok(Number(policyCount) >= 3, `profiles has select/insert/update policies (got ${policyCount})`);
   assert.equal(psql("select count(*) from pg_proc p join pg_namespace n on n.oid = p.pronamespace where n.nspname = 'public' and p.proname = 'touch_updated_at'"), "1");
-  assert.equal(psql("select count(*) from pg_trigger where tgname = 'on_auth_user_created'"), "1");
+  assert.equal(psql("select count(*) from pg_trigger where tgname = 'on_auth_user_created'"), "0");
 });
 
-test("a new auth user gets a profile row from the signup trigger", { skip }, () => {
+test("a new auth user has no profile row until the sign-up steps finish", { skip }, () => {
   psql(`insert into auth.users (id, email, raw_user_meta_data)
         values ('11111111-1111-1111-1111-111111111111', 'sara@example.com', '{"full_name":"Sara Lee"}'::jsonb)`);
-  const row = psql("select full_name, email, onboarding_completed from public.profiles");
-  assert.equal(row, "Sara Lee|sara@example.com|f");
+  assert.equal(psql("select count(*) from public.profiles"), "0");
 });
 
 test("onboarding upsert writes every column and touches updated_at", { skip }, () => {
+  // 0015 leaves the row to the onboarding upsert, so the test starts from the row a
+  // later edit works on: the same statement must update all columns, not blank them.
+  psql("insert into public.profiles (id, email) values ('11111111-1111-1111-1111-111111111111', 'sara@example.com')");
   const written = psql(`
     begin;
     set local role authenticated;
@@ -126,6 +130,7 @@ test("row level security hides a profile from another user", { skip }, () => {
 
 test("account_type only accepts the two values the UI maps to", { skip }, () => {
   psql("insert into auth.users (id, email) values ('33333333-3333-3333-3333-333333333333', 'work@example.com')");
+  psql("insert into public.profiles (id, email) values ('33333333-3333-3333-3333-333333333333', 'work@example.com')");
   assert.throws(
     () => psql("update public.profiles set account_type = 'team' where id = '33333333-3333-3333-3333-333333333333'"),
     /profiles_account_type_check/,

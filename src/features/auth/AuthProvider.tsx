@@ -309,7 +309,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // gate waits for this so a page refresh never shows onboarding to a complete user.
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
 
-  const loadProfile = useCallback(async (userId: string, email: string | null, metaName: string | null) => {
+  const loadProfile = useCallback(async (userId: string) => {
     const client = supabase;
     if (!client) {
       setStatus("error");
@@ -331,27 +331,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setStatus("ready");
       return;
     }
-    // No trigger-created row yet: seed the starting profile for this user.
-    const { data: created, error: insertError } = await client
-      .from("profiles")
-      .insert({ id: userId, email, full_name: metaName })
-      .select("*")
-      .single();
-    if (insertError) {
-      // The sign-up trigger may have created the row between our select and insert.
-      const { data: existing } = await client.from("profiles").select("*").eq("id", userId).maybeSingle();
-      if (existing) {
-        setProfile(existing as Profile);
-        setProfileError(null);
-        setStatus("ready");
-        return;
-      }
-      setProfile(null);
-      setProfileError(friendlyProfileError(insertError.message));
-      setStatus("error");
-      return;
-    }
-    setProfile(created as Profile);
+    // No profile row means the sign-up steps are not finished. Nothing is written
+    // here: the row is created only by the onboarding upsert at the last step, so a
+    // provider session or an abandoned form is not an account in our database yet.
+    setProfile(null);
     setProfileError(null);
     setStatus("ready");
   }, []);
@@ -445,8 +428,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
-    const meta = metadataOf(session);
-    const name = (meta.full_name || meta.name || "").trim() || null;
     void (async () => {
       // Every provider lands here before onboarding or the workspace.
       const blocked = await checkAccountBlock();
@@ -461,7 +442,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await supabase?.auth.signOut();
         return;
       }
-      void loadProfile(userId, session?.user.email ?? null, name);
+      void loadProfile(userId);
     })();
     // Only re-run when the signed-in user changes: a token refresh keeps the same profile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -566,9 +547,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const retryProfile = useCallback(async () => {
     if (!session) return;
-    const meta = metadataOf(session);
-    const name = (meta.full_name || meta.name || "").trim() || null;
-    await loadProfile(session.user.id, session.user.email ?? null, name);
+    await loadProfile(session.user.id);
   }, [session, loadProfile]);
 
   /** Re-reads the profile row (plan, credits, company details) after the account pages
