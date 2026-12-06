@@ -180,6 +180,13 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(modal, /const totalSteps = pendingProvider \? 2 : 3;/);
   assert.match(modal, /if \(!session \|\| !configured \|\| !needsOnboarding\) return;/);
 
+  // A company account shows the company menu and badge from its account type, while
+  // credits and billing keep following the real plan.
+  assert.match(app, /const isCompanyAccount = profile\?\.account_type === "enterprise";/);
+  assert.match(app, /accountType=\{profile\?\.account_type \?\? null\}/);
+  assert.match(header, /const isCompanyAccount = accountType === "enterprise";/);
+  assert.match(header, /const showCompany = isEnterprise;/);
+
   // Auth state comes from Supabase, never from a literal user.
   assert.match(provider, /onAuthStateChange\(/);
   assert.doesNotMatch(header, /kamalhohoud2/);
@@ -202,10 +209,10 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.doesNotMatch(menuSource, /<img/);
   assert.match(header, /\{name \|\| "Your account"\}/);
   assert.match(header, /\{email \|\| "—"\}/);
-  // The badge is one of the four plans and the extras follow the plan.
+  // The badge is one of the four plans, and a company account reads Enterprise.
   assert.match(header, /const planLabels: Record<string, string> = \{ free: "Free", core: "Core", professional: "Professional", enterprise: "Enterprise" \}/);
-  assert.match(header, /const showSupport = plan === "professional" \|\| plan === "enterprise"/);
-  assert.match(header, /const showCompany = plan === "enterprise"/);
+  assert.match(header, /const showSupport = plan === "professional" \|\| isEnterprise;/);
+  assert.match(header, /const showCompany = isEnterprise;/);
   assert.match(app, /name=\{displayName\}/);
   assert.match(app, /email=\{session\?\.user\.email \?\? null\}/);
   assert.match(app, /plan=\{profilePlan\}/);

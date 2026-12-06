@@ -332,9 +332,12 @@ export default function App() {
   const handleUserClick = () => { setUserMenuOpen(!userMenuOpen); setShowSettingsPopup(false); setShowHelpPopup(false); };
   const navTo = (v: ViewName) => { router.navigate(v); setMobileMenuOpen(false); setUserMenuOpen(false); setShowSettingsPopup(false); setShowHelpPopup(false); window.scrollTo(0,0); };
   const profilePlan = planOf(profile?.plan);
-  // Only an Enterprise account whose profile row carries the admin role sees the
-  // WORKSPACE section; migration 0006 makes the Enterprise owner an admin.
-  const isWorkspaceAdmin = Boolean(session) && profilePlan === "enterprise" && profile?.workspace_role === "admin";
+  // A company account shows the company menu even on the free plan: the badge says
+  // Enterprise, while credits and billing still follow the real plan. An Enterprise
+  // plan owner whose profile row carries the admin role keeps the WORKSPACE section.
+  const isCompanyAccount = profile?.account_type === "enterprise";
+  const isWorkspaceAdmin =
+    Boolean(session) && (isCompanyAccount || (profilePlan === "enterprise" && profile?.workspace_role === "admin"));
 
   useEffect(() => {
     const current = chatPlaceholders[loopNum % chatPlaceholders.length];
@@ -364,6 +367,7 @@ export default function App() {
       name={displayName}
       email={session?.user.email ?? null}
       plan={profilePlan}
+      accountType={profile?.account_type ?? null}
       unread={unreadNotifications}
       fileCount={recentFileCount}
       onClose={() => setUserMenuOpen(false)}
