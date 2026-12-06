@@ -337,8 +337,9 @@ export default function App() {
       sideCardBorder={sideCardBorder}
       name={displayName}
       email={session?.user.email ?? null}
-      plan={profilePlan}
+      plan={profile ? profilePlan : null}
       accountType={profile?.account_type ?? null}
+      onFinishSetup={() => setAuthView('login')}
       unread={unreadNotifications}
       fileCount={recentFileCount}
       onClose={() => setUserMenuOpen(false)}

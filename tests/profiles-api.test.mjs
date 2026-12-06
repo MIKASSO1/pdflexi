@@ -227,7 +227,9 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(header, /const showCompany = isEnterprise;/);
   assert.match(app, /name=\{displayName\}/);
   assert.match(app, /email=\{session\?\.user\.email \?\? null\}/);
-  assert.match(app, /plan=\{profilePlan\}/);
+  // A session with no profile row is "setup incomplete", not a free plan.
+  assert.match(app, /plan=\{profile \? profilePlan : null\}/);
+  assert.match(header, /const setupIncomplete = plan === null;/);
   // Log out asks for confirmation before it runs (user spec: confirm dialog, not direct).
   assert.match(app, /onLogout=\{\(\) => setLogoutConfirmOpen\(true\)\}/);
   assert.match(app, /Are you sure you want to log out\?/);
