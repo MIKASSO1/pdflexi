@@ -106,7 +106,7 @@ export const MISUSE_WARNING =
   "You are solely responsible for the files you upload and edit. Accounts found to be involved in such misuse will be permanently banned.";
 
 function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props) {
-  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding, previewActivity } = useAuth();
+  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, accountBlocked, clearAccountBlocked, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding, previewActivity } = useAuth();
   const sheetRef = useRef<HTMLDivElement>(null);
 
   // Auth half
@@ -185,6 +185,16 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     setError(authErrorMessage(oauthError));
     clearOAuthError();
   }, [oauthError, clearOAuthError]);
+
+  // A blocked address or device is signed out by the provider; say why, once, on the
+  // providers screen — whatever button signed in.
+  useEffect(() => {
+    if (!accountBlocked) return;
+    setScreen("providers");
+    setBusy(null);
+    setError(authErrorMessage(accountBlocked));
+    clearAccountBlocked();
+  }, [accountBlocked, clearAccountBlocked]);
 
   const switchMode = (next: AuthMode) => {
     setMode(next);

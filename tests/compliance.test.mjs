@@ -138,8 +138,9 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   const lockout = readFileSync(new URL("../supabase/migrations/0011_signup_rejection_lockout.sql", import.meta.url), "utf8");
   const device = readFileSync(new URL("../supabase/migrations/0012_device_fingerprint_block.sql", import.meta.url), "utf8");
   const writePath = readFileSync(new URL("../supabase/migrations/0013_write_path_device_block.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout, device, writePath,
-                     compliance, activity, preflight, blocklist, lockout, device, writePath]) psql(sql);
+  const providerGate = readFileSync(new URL("../supabase/migrations/0014_oauth_account_gate.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate,
+                     compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -590,4 +591,61 @@ test("TEST_MODE keeps a restricted test sign-up out of the real list", { skip },
   assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
   asAdmin("public.admin_set_test_mode(false)");
   assert.equal(psql("select public.compliance_test_mode()"), "f");
+});
+
+test("a blocked address cannot sign back in with another provider", { skip }, () => {
+  const device = "a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f801";
+
+  // The address refused during email sign-up answers the same way for a Google,
+  // Microsoft or GitHub session: the query is the same blocklist row.
+  assert.equal(asUser(USER.pork, `public.compliance_account_block(null)->>'blocked'`), "true");
+  assert.equal(asUser(USER.pork, `public.compliance_account_block(null)->>'message'`), ACTIVITY_MESSAGE);
+  assert.equal(asUser(USER.pork, `public.compliance_account_block(null)->>'decision'`), "rejected");
+
+  // A blocked business domain covers every inbox on it — until the owner lifts the
+  // block, which the gate respects exactly like the email write path does.
+  assert.equal(asUser(USER.bank2, `public.compliance_account_block(null)->>'blocked'`), "false");
+  assert.equal(asUser(USER.gmail, `public.compliance_account_block(null)->>'blocked'`), "false");
+
+  psql(`insert into public.blocked_fingerprints (kind, value_hash, label, reason)
+        values ('domain', public.compliance_hash('gate-check.example'), 'gate-check.example', 'test')`);
+  psql(`insert into auth.users (id, email)
+        values ('b2000000-0000-4000-8000-000000000001', 'ops@gate-check.example')
+        on conflict do nothing`);
+  assert.equal(
+    asUser("b2000000-0000-4000-8000-000000000001", `public.compliance_account_block(null)->>'blocked'`),
+    "true",
+  );
+
+  // The device block answers on a live session too, whatever address signs in.
+  assert.equal(asUser(USER.gmail, `public.compliance_account_block('${device}')->>'blocked'`), "true");
+  assert.equal(asUser(USER.gmail, `public.compliance_account_block('${"f".repeat(64)}')->>'blocked'`), "false");
+
+  // Only a signed-in caller may ask; a visitor is answered by the preflight instead.
+  assert.ok(psqlFails(`begin; set local role anon; select public.compliance_account_block(null); commit;`));
+});
+
+test("no provider can finish onboarding for a blocked address, personal or company", { skip }, () => {
+  const refused = psqlFails(`begin;
+    set local role authenticated;
+    set local request.jwt.claim.sub = '${USER.pork}';
+    update public.profiles set onboarding_completed = true where id = '${USER.pork}';
+    commit;`);
+  assert.match(String(refused), /Sorry, this activity is not supported on our platform at this time\./);
+  assert.equal(psql(`select onboarding_completed from public.profiles where id = '${USER.pork}'`), "f");
+
+  // The Personal path writes this same row, so it is closed by the same trigger.
+  psql(`begin;
+    set local role authenticated;
+    set local request.jwt.claim.sub = '${USER.gmail}';
+    update public.profiles set onboarding_completed = true where id = '${USER.gmail}';
+    commit;`);
+  assert.equal(psql(`select onboarding_completed from public.profiles where id = '${USER.gmail}'`), "t");
+
+  // TEST_MODE keeps testing off the rule; the block row itself is untouched.
+  asAdmin("public.admin_set_test_mode(true)");
+  psql(`update public.profiles set onboarding_completed = true where id = '${USER.pork}'`);
+  assert.equal(psql(`select onboarding_completed from public.profiles where id = '${USER.pork}'`), "t");
+  asAdmin("public.admin_set_test_mode(false)");
+  psql(`update public.profiles set onboarding_completed = false where id = '${USER.pork}'`);
 });

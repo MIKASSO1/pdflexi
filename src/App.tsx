@@ -83,7 +83,7 @@ export default function App() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [loopNum, setLoopNum] = useState(0);
   const [showAllPdfs, setShowAllPdfs] = useState(false);
-  const { session, status: authStatus, ready: authReady, needsOnboarding, signOut, displayName, avatarUrl, oauthError, profile } = useAuth();
+  const { session, status: authStatus, ready: authReady, needsOnboarding, signOut, displayName, avatarUrl, oauthError, accountBlocked, profile } = useAuth();
   const isLoggedIn = Boolean(session); // GUEST BY DEFAULT - Sign In + Get Started show. Set by the Supabase session.
   // The menu badge must be a real count: it is re-read from the user's own rows
   // whenever the session changes or the account pages are left.
@@ -127,9 +127,10 @@ export default function App() {
 
   // OAUTH FAILURE: a provider that refuses the sign-in reports it in the callback URL.
   // Without this the sheet never opens and the error is invisible; open it with the message.
+  // A blocked address is signed out the same way, from whichever provider let it in.
   useEffect(() => {
-    if (oauthError) setAuthView((current) => current ?? 'login');
-  }, [oauthError]);
+    if (oauthError || accountBlocked) setAuthView((current) => current ?? 'login');
+  }, [oauthError, accountBlocked]);
 
   // OAUTH RETURN: open the sheet as soon as a ?code= arrives, not after the exchange
   // resolves, so the return from Google is never a blank page while the network runs.

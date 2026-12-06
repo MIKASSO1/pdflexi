@@ -88,6 +88,9 @@ type AuthContextValue = {
   avatarUrl: string | null;
   oauthError: string | null;
   clearOAuthError: () => void;
+  /** Set when the signed-in address or device is on the blocklist, whichever provider signed in. */
+  accountBlocked: string | null;
+  clearAccountBlocked: () => void;
   signInWithPassword: (email: string, password: string) => Promise<void>;
   signUpWithPassword: (email: string, password: string, fullName: string) => Promise<{ needsEmailConfirmation: boolean }>;
   signInWithOAuth: (provider: "google" | "azure" | "github") => Promise<void>;
@@ -127,6 +130,10 @@ function companyErrorMessage(message: string): string {
 function redirectTo(): string {
   return `${window.location.origin}${window.location.pathname}`;
 }
+
+/** The server's neutral refusal, used only when the block answer arrives without one. */
+const BLOCKED_ACCOUNT_MESSAGE =
+  "Sorry, this activity is not supported on our platform at this time.";
 
 type UserMeta = {
   full_name?: string;
@@ -294,6 +301,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [ready, setReady] = useState(false);
   const [profileError, setProfileError] = useState<string | null>(null);
   const [oauthError, setOauthError] = useState<string | null>(() => AUTH_CALLBACK_AT_LOAD.error);
+  const [accountBlocked, setAccountBlocked] = useState<string | null>(null);
   // Which user id the profile lookup finished for (success or error). The onboarding
   // gate waits for this so a page refresh never shows onboarding to a complete user.
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
@@ -343,6 +351,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setProfile(created as Profile);
     setProfileError(null);
     setStatus("ready");
+  }, []);
+
+  // The same blocklist applies to every provider: an address refused during email
+  // sign-up cannot get back in through Google, Microsoft or GitHub. The database
+  // answers; the client only reports it and ends the session.
+  const checkAccountBlock = useCallback(async (): Promise<string | null> => {
+    const client = supabase;
+    if (!client) return null;
+    const { data, error } = await client.rpc("compliance_account_block", {
+      p_fingerprint: await deviceFingerprint(),
+    });
+    // Until 0014 is applied the function is missing. The write path still refuses a
+    // blocked submission, so sign-in keeps working instead of failing closed.
+    if (error) return null;
+    const answer = (data ?? {}) as { decision?: string; message?: string; blocked?: boolean };
+    if (answer.blocked || answer.decision === "rejected") {
+      return answer.message || BLOCKED_ACCOUNT_MESSAGE;
+    }
+    return null;
   }, []);
 
   useEffect(() => {
@@ -402,12 +429,28 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const userId = session?.user.id;
   useEffect(() => {
     if (!userId) return;
+    let cancelled = false;
     const meta = metadataOf(session);
     const name = (meta.full_name || meta.name || "").trim() || null;
-    void loadProfile(userId, session?.user.email ?? null, name);
+    void (async () => {
+      // Every provider lands here before onboarding or the workspace.
+      const blocked = await checkAccountBlock();
+      if (cancelled) return;
+      if (blocked) {
+        setAccountBlocked(blocked);
+        setProfile(null);
+        setProfileError(null);
+        setProfileUserId(null);
+        setStatus("ready");
+        setReady(true);
+        await supabase?.auth.signOut();
+        return;
+      }
+      void loadProfile(userId, session?.user.email ?? null, name);
+    })();
     // Only re-run when the signed-in user changes: a token refresh keeps the same profile.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userId, loadProfile]);
+  }, [userId, loadProfile, checkAccountBlock]);
 
   const signInWithPassword = useCallback(async (email: string, password: string) => {
     if (!supabase) throw new Error(missingConfigMessage());
@@ -455,6 +498,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const client = supabase;
       if (!client || !session) throw new Error("Sign in first.");
 
+      // Personal and Company finish through the same door, so both ask the blocklist.
+      // The profiles trigger enforces this again on the database side.
+      const blocked = await checkAccountBlock();
+      if (blocked) throw new Error(blocked);
+
       // The company decision is the database's, not the client's: it may accept,
       // park for review, or reject (and fingerprint) the submission.
       let industryLabel = payload.industry ?? null;
@@ -498,7 +546,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setProfile(data as Profile);
       setStatus("ready");
     },
-    [session],
+    [session, checkAccountBlock],
   );
 
   const retryProfile = useCallback(async () => {
@@ -534,6 +582,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const clearOAuthError = useCallback(() => setOauthError(null), []);
+  const clearAccountBlocked = useCallback(() => setAccountBlocked(null), []);
 
   const displayName = useMemo(() => displayNameOf(session, profile), [session, profile]);
   const avatarUrl = useMemo(() => avatarUrlOf(session), [session]);
@@ -575,6 +624,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       avatarUrl,
       oauthError,
       clearOAuthError,
+      accountBlocked,
+      clearAccountBlocked,
       signInWithPassword,
       signUpWithPassword,
       signInWithOAuth,
@@ -598,6 +649,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       avatarUrl,
       oauthError,
       clearOAuthError,
+      accountBlocked,
+      clearAccountBlocked,
       signInWithPassword,
       signUpWithPassword,
       signInWithOAuth,

@@ -160,7 +160,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(provider, /client\.auth\.setSession\(\{ access_token: cb\.accessToken, refresh_token: cb\.refreshToken \}\)/);
   assert.match(provider, /client\.auth\.verifyOtp\(\{ token_hash: cb\.tokenHash/);
   assert.match(provider, /setOauthError\(redirect\.error\)/);
-  assert.match(app, /if \(oauthError\) setAuthView/);
+  assert.match(app, /if \(oauthError \|\| accountBlocked\) setAuthView/);
   assert.match(app, /if \(signingIn\) setAuthView/);
 
   // Auth state comes from Supabase, never from a literal user.
