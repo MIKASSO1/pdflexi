@@ -119,10 +119,10 @@ export default function App() {
   useEffect(() => {
     if (!ACCOUNT_VIEWS.has(view)) return;
     if (authStatus === 'loading') return;
-    if (session) return;
-    router.navigate('homepage', { replace: true });
+    if (session && !needsOnboarding) return;
+    if (!session) router.navigate('homepage', { replace: true });
     setAuthView('login');
-  }, [view, session, authStatus, router]);
+  }, [view, session, needsOnboarding, authStatus, router]);
 
   // OAUTH FAILURE: a provider that refuses the sign-in reports it in the callback URL.
   // Without this the sheet never opens and the error is invisible; open it with the message.
@@ -179,13 +179,13 @@ export default function App() {
     if (view === 'workspace' && callbackReturn) router.navigate('homepage');
   }, [authView, authStatus, session, needsOnboarding, router, view, callbackReturn]);
 
-  // The onboarding gate is not dismissible. Any session without a finished profile —
-  // an OAuth return, a refresh, a deep link — stays in the steps until they are
-  // completed, whichever provider created the session in the first place.
-  useEffect(() => {
-    if (!session || !needsOnboarding) return;
-    setAuthView((current) => current ?? 'login');
-  }, [session, needsOnboarding]);
+  // A page load with an unfinished session shows the site, not the steps: the gate
+  // belongs to a sign-in attempt (the return from a provider opens it above), and a
+  // visitor who never asked to sign in must not be trapped in a sheet they cannot
+  // close. Any account action still opens it, and it is not dismissible from there.
+  // An unfinished account gets the guest workspace: saving or a PRO tool asks to sign
+  // in, which lands in the same steps.
+  const usableSession = Boolean(session) && !needsOnboarding;
 
   // Logging out must leave no onboarding gate or profile sheet behind.
   useEffect(() => {
@@ -195,10 +195,10 @@ export default function App() {
 
   // A deep link to #/workspace resolves before the session is restored; honour it after.
   useEffect(() => {
-    if (!session) return;
+    if (!session || needsOnboarding) return;
     if (window.location.hash !== '#/workspace') return;
     router.navigate('workspace', { replace: true });
-  }, [session, router]);
+  }, [session, needsOnboarding, router]);
 
   // The sheet floats over the page, which stays visible under a light scrim —
   // so the page is only removed from the a11y tree, never hidden visually.
@@ -437,7 +437,7 @@ export default function App() {
     return (
       <>
         <Suspense fallback={<div style={{ display: "flex", alignItems: "center", justifyContent: "center", height: "100vh", background: middleBg, color: middleMuted, fontSize: 14 }}>Opening the workspace…</div>}>
-          <Workspace ref={wsRef} activeTool={activeTool} fileName={fileName} setFileName={setFileName} setView={setView as (v: string) => void} initialFile={pendingFile} initialMsg={pendingMsg} onConsumed={() => setPendingMsg(undefined)} onLogout={() => { void signOut(); router.navigate('homepage'); }} signedIn={Boolean(session)} onRequireSignIn={() => { rememberGuestWork(fileName, activeTool); setAuthView('login'); }} />
+          <Workspace ref={wsRef} activeTool={activeTool} fileName={fileName} setFileName={setFileName} setView={setView as (v: string) => void} initialFile={pendingFile} initialMsg={pendingMsg} onConsumed={() => setPendingMsg(undefined)} onLogout={() => { void signOut(); router.navigate('homepage'); }} signedIn={usableSession} onRequireSignIn={() => { rememberGuestWork(fileName, activeTool); setAuthView('login'); }} />
         </Suspense>
         {authModal}
       </>

@@ -185,13 +185,17 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(app, /const isCompanyAccount = profile\?\.account_type === "enterprise";/);
   assert.match(app, /accountType=\{profile\?\.account_type \?\? null\}/);
 
-  // The onboarding gate cannot be dismissed: the session without a finished profile
-  // is held in the steps, and the close control is not rendered for it.
+  // The onboarding gate cannot be dismissed, but it belongs to a sign-in attempt: a
+  // plain page load with an unfinished session shows the site, not the steps, and the
+  // stuck session can sign out instead of trapping the visitor.
   assert.doesNotMatch(app, /dismissOnboarding|ONBOARDING_DISMISS_KEY/);
-  assert.match(app, /if \(!session \|\| !needsOnboarding\) return;/);
+  assert.doesNotMatch(app, /if \(!session \|\| !needsOnboarding\) return;/);
+  assert.match(app, /const usableSession = Boolean\(session\) && !needsOnboarding;/);
   assert.match(modal, /const onboardingLocked = Boolean\(session\) && needsOnboarding && !forceOnboarding;/);
   assert.match(modal, /\{!onboardingLocked && \(/);
   assert.match(modal, /if \(onboardingLocked\) return;/);
+  assert.match(modal, /Sign out/);
+  assert.match(modal, /We could not open your account/);
   assert.match(header, /const isCompanyAccount = accountType === "enterprise";/);
   assert.match(header, /const showCompany = isEnterprise;/);
 
@@ -230,8 +234,9 @@ test("google sign-in drives the header and onboarding from the session", () => {
   // Log out goes through the real session.
   assert.match(header, /onLogout: \(\) => void/);
 
-  // Returned from Google with an incomplete profile: onboarding opens, not the dashboard.
-  assert.match(app, /if \(!session \|\| !needsOnboarding\) return;/);
+  // Returned from Google with an incomplete profile: the sheet stays open with the
+  // steps, and a deep link does not jump into the workspace before they are finished.
+  assert.match(app, /if \(!session \|\| needsOnboarding\) return;/);
   assert.match(app, /setAuthView\('login'\)/);
   assert.match(app, /forceOnboarding=\{profileEdit\}/);
 

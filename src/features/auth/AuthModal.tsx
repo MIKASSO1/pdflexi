@@ -106,7 +106,7 @@ export const MISUSE_WARNING =
   "You are solely responsible for the files you upload and edit. Accounts found to be involved in such misuse will be permanently banned.";
 
 function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props) {
-  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, accountBlocked, clearAccountBlocked, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding, previewActivity } = useAuth();
+  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, accountBlocked, clearAccountBlocked, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding, previewActivity, status, profileError, retryProfile, signOut } = useAuth();
   const sheetRef = useRef<HTMLDivElement>(null);
 
   // Auth half
@@ -514,6 +514,41 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     return `mailto:${email.trim()}`;
   })();
 
+  // A profile that could not be read is not an unfinished sign-up. Say so and give the
+  // two ways out: read it again, or drop the session that cannot be opened.
+  if (session && needsOnboarding && status === "error" && profileError) {
+    return createPortal(
+      <div
+        className="authOverlay"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) onClose();
+        }}
+      >
+        <div className="authSheet authSheet--dense" role="dialog" aria-modal="true" aria-labelledby="auth-title" ref={sheetRef}>
+          <button type="button" className="authClose" onClick={onClose} aria-label="Close sign in">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6L6 18" />
+            </svg>
+          </button>
+          <h2 className="authTitle authTitle--center" id="auth-title">We could not open your account</h2>
+          <p className="authSub authSub--center">{profileError}</p>
+          <button type="button" className="authPrimary" onClick={() => void retryProfile()}>Try again</button>
+          <button
+            type="button"
+            className="authBackLink"
+            onClick={async () => {
+              await signOut();
+              onClose();
+            }}
+          >
+            Sign out
+          </button>
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
   // The same sheet continues into onboarding once the session exists, and it is the
   // profile editor when reopened from the account menu.
   if (draftOnboarding || (session && (needsOnboarding || forceOnboarding))) {
@@ -635,6 +670,20 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
 
           {accountType !== "enterprise" && (
             <p className="authTerms">You can update these answers anytime from your workspace.</p>
+          )}
+          {/* The gate cannot be dismissed, but a session that cannot finish must be
+              droppable — otherwise a broken profile blocks the site for good. */}
+          {onboardingLocked && (
+            <button
+              type="button"
+              className="authBackLink"
+              onClick={async () => {
+                await signOut();
+                onClose();
+              }}
+            >
+              Sign out
+            </button>
           )}
         </div>
       </div>,

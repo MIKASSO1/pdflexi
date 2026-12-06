@@ -142,8 +142,9 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   const providerGate = readFileSync(new URL("../supabase/migrations/0014_oauth_account_gate.sql", import.meta.url), "utf8");
   const stages = readFileSync(new URL("../supabase/migrations/0015_signup_stages_before_profile.sql", import.meta.url), "utf8");
   const finish = readFileSync(new URL("../supabase/migrations/0016_complete_onboarding.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, interests, compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish,
-                     compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish]) psql(sql);
+  const grants = readFileSync(new URL("../supabase/migrations/0017_profile_grants.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, interests, compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish, grants,
+                     compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish, grants]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -751,4 +752,17 @@ test("every sign-in method finishes onboarding through one server-side door", { 
     "rejected",
   );
   assert.ok(psqlFails(`begin; set local role anon; select public.complete_onboarding('{}'::jsonb, null); commit;`));
+});
+
+test("the grant migration gives the client role back its profile read", { skip }, () => {
+  const grants = readFileSync(new URL("../supabase/migrations/0017_profile_grants.sql", import.meta.url), "utf8");
+  // The live project's failure: the client role has no table privilege at all.
+  psql("revoke all on public.profiles from authenticated");
+  assert.ok(psqlFails(`begin; set local role authenticated; select count(*) from public.profiles; commit;`));
+
+  psql(grants);
+  assert.equal(psql(`begin; set local role authenticated; select count(*) from public.profiles; commit;`), "0");
+  // Re-running is safe, and the browser never gains the blocklist tables.
+  psql(grants);
+  assert.ok(psqlFails(`begin; set local role anon; select count(*) from public.profiles; commit;`));
 });
