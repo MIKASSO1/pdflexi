@@ -143,8 +143,9 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   const stages = readFileSync(new URL("../supabase/migrations/0015_signup_stages_before_profile.sql", import.meta.url), "utf8");
   const finish = readFileSync(new URL("../supabase/migrations/0016_complete_onboarding.sql", import.meta.url), "utf8");
   const grants = readFileSync(new URL("../supabase/migrations/0017_profile_grants.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, interests, compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish, grants,
-                     compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish, grants]) psql(sql);
+  const emailOnly = readFileSync(new URL("../supabase/migrations/0018_email_only_gate.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, interests, compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish, grants, emailOnly,
+                     compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish, grants, emailOnly]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -533,7 +534,7 @@ function previewWith(text, email, fingerprint) {
   return asAnon(`public.compliance_preview_activity('${text}', '${email}', '${fingerprint}')::jsonb`);
 }
 
-test("a refused sign-up blocks the device as well as the address", { skip }, () => {
+test("a refused sign-up records the device but never refuses it later", { skip }, () => {
   psql(`insert into auth.users (id, email) values
     ('${FP_SIGNUP.first}', 'first@device-trade.example'),
     ('${FP_SIGNUP.second}', 'second@device-trade.example')`);
@@ -545,15 +546,10 @@ test("a refused sign-up blocks the device as well as the address", { skip }, () 
     "1",
   );
 
-  // A second inbox on the same device, with a supported sentence, is still refused.
+  // The device row is a note for the admin panel: a second inbox on the same machine
+  // with a supported sentence gets through, which is the whole point of 0018.
   const second = JSON.parse(previewWith("We repair bicycles and sell spare parts", "second@device-trade.example", FP_A));
-  assert.equal(second.decision, "rejected");
-  assert.equal(second.blocked, true);
-  assert.equal(second.message, ACTIVITY_MESSAGE);
-
-  // Another device on a fresh address gets through.
-  const other = JSON.parse(previewWith("We repair bicycles and sell spare parts", "fresh@device-trade.example", FP_B));
-  assert.equal(other.decision, "accepted");
+  assert.equal(second.decision, "accepted");
 });
 
 test("a malformed device hash is ignored rather than stored", { skip }, () => {
@@ -574,24 +570,24 @@ test("the preflight remembers real sign-ups only, and never the owner's own addr
   assert.equal(psql("select count(*) from public.blocked_fingerprints"), before);
 });
 
-test("a signed-in submission is refused when the device is blocked, even with a supported sentence", { skip }, () => {
+test("a recorded device no longer refuses the signed-in company path", { skip }, () => {
   const device = "a1b2c3d4e5f60718293a4b5c6d7e8f901a2b3c4d5e6f708192a3b4c5d6e7f801";
+  const caller = "b4000000-0000-4000-8000-000000000001";
+  psql(`insert into auth.users (id, email) values ('${caller}', 'writer@fresh-device.example')
+        on conflict do nothing`);
+  psql(`insert into public.profiles (id, email, onboarding_completed)
+        values ('${caller}', 'writer@fresh-device.example', true) on conflict do nothing`);
 
-  // The preflight has already refused this device.
+  // The preflight recorded this device next to a refused address.
   const first = JSON.parse(previewWith("We trade in selling pork meat", "device@write-path.example", device));
   assert.equal(first.decision, "rejected");
 
+  // A supported declaration from that same device still goes through.
   const answer = JSON.parse(
-    asUser(USER.supported, `public.submit_company_registration('${payload({ activity: "We sell stationery and general goods" })}'::jsonb, '${device}')`),
+    asUser(caller, `public.submit_company_registration('${payload({ activity: "We sell stationery and general goods" })}'::jsonb, '${device}')`),
   );
-  assert.equal(answer.decision, "rejected");
-  assert.equal(answer.code, "blocked_device");
-
-  // A different device still gets through the same call.
-  const other = JSON.parse(
-    asUser(USER.supported, `public.submit_company_registration('${payload({ activity: "We sell stationery and general goods" })}'::jsonb, '${"f".repeat(64)}')`),
-  );
-  assert.notEqual(other.code, "blocked_device");
+  assert.notEqual(answer.code, "blocked_device");
+  assert.notEqual(answer.decision, "rejected");
 });
 
 test("TEST_MODE keeps a restricted test sign-up out of the real list", { skip }, () => {
@@ -627,9 +623,8 @@ test("a blocked address cannot sign back in with another provider", { skip }, ()
     "true",
   );
 
-  // The device block answers on a live session too, whatever address signs in.
-  assert.equal(asUser(USER.gmail, `public.compliance_account_block('${device}')->>'blocked'`), "true");
-  assert.equal(asUser(USER.gmail, `public.compliance_account_block('${"f".repeat(64)}')->>'blocked'`), "false");
+  // The device is a note for the admin panel, not a reason to refuse a live session.
+  assert.equal(asUser(USER.gmail, `public.compliance_account_block('${device}')->>'blocked'`), "false");
 
   // Only a signed-in caller may ask; a visitor is answered by the preflight instead.
   assert.ok(psqlFails(`begin; set local role anon; select public.compliance_account_block(null); commit;`));
@@ -721,17 +716,12 @@ test("every sign-in method finishes onboarding through one server-side door", { 
   assert.equal(psql(`select count(*) from public.profiles where id = '${refused}'`), "0");
   assert.equal(psql(`select count(*) from public.companies where owner_id = '${refused}'`), "0");
 
-  // The same refusal follows the device to a fresh address.
+  // A recorded device is a note for the admin panel: the same address finishes on it.
   assert.equal(
     JSON.parse(asUser(deviceUser, `public.complete_onboarding('${personalPayload}'::jsonb, '${device}')::text`)).decision,
-    "rejected",
-  );
-  assert.equal(psql(`select count(*) from public.profiles where id = '${deviceUser}'`), "0");
-  // Another device at the same address finishes normally.
-  assert.equal(
-    JSON.parse(asUser(deviceUser, `public.complete_onboarding('${personalPayload}'::jsonb, '${"e".repeat(64)}')::text`)).decision,
     "accepted",
   );
+  assert.equal(psql(`select onboarding_completed from public.profiles where id = '${deviceUser}'`), "t");
 
   // A restricted company declaration is refused by the door itself.
   assert.equal(
