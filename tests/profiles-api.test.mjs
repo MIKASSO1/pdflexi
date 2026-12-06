@@ -162,6 +162,11 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(provider, /setOauthError\(redirect\.error\)/);
   assert.match(app, /if \(oauthError \|\| accountBlocked\) setAuthView/);
   assert.match(app, /if \(signingIn\) setAuthView/);
+  // The session gate asks the database, and keeps working before 0014 is applied by
+  // asking the preflight that already exists; only its explicit block flag counts.
+  assert.match(provider, /rpc\("compliance_account_block"/);
+  assert.match(provider, /rpc\("compliance_preview_activity"/);
+  assert.match(provider, /answer\.blocked === true/);
 
   // Auth state comes from Supabase, never from a literal user.
   assert.match(provider, /onAuthStateChange\(/);

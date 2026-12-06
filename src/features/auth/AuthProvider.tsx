@@ -135,6 +135,9 @@ function redirectTo(): string {
 const BLOCKED_ACCOUNT_MESSAGE =
   "Sorry, this activity is not supported on our platform at this time.";
 
+/** Ten innocuous characters, so the preflight answers about the identity, not the text. */
+const NEUTRAL_GATE_TEXT = "consulting services";
+
 type UserMeta = {
   full_name?: string;
   name?: string;
@@ -359,18 +362,30 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const checkAccountBlock = useCallback(async (): Promise<string | null> => {
     const client = supabase;
     if (!client) return null;
+    const email = session?.user.email ?? null;
+    const fingerprint = await deviceFingerprint();
     const { data, error } = await client.rpc("compliance_account_block", {
-      p_fingerprint: await deviceFingerprint(),
+      p_fingerprint: fingerprint,
     });
-    // Until 0014 is applied the function is missing. The write path still refuses a
-    // blocked submission, so sign-in keeps working instead of failing closed.
-    if (error) return null;
-    const answer = (data ?? {}) as { decision?: string; message?: string; blocked?: boolean };
-    if (answer.blocked || answer.decision === "rejected") {
-      return answer.message || BLOCKED_ACCOUNT_MESSAGE;
+    if (!error) {
+      const answer = (data ?? {}) as { decision?: string; message?: string; blocked?: boolean };
+      if (answer.blocked || answer.decision === "rejected") {
+        return answer.message || BLOCKED_ACCOUNT_MESSAGE;
+      }
+      return null;
     }
-    return null;
-  }, []);
+    // 0014 may not be applied on the project yet. The preflight that already exists
+    // reads the same address and device rows before it looks at the sentence, so a
+    // neutral sentence turns it into the same answer without any new migration.
+    const fallback = await client.rpc("compliance_preview_activity", {
+      p_text: NEUTRAL_GATE_TEXT,
+      p_email: email,
+      p_fingerprint: fingerprint,
+    });
+    if (fallback.error) return null;
+    const answer = (fallback.data ?? {}) as { message?: string; blocked?: boolean };
+    return answer.blocked === true ? answer.message || BLOCKED_ACCOUNT_MESSAGE : null;
+  }, [session?.user.email]);
 
   useEffect(() => {
     const client = supabase;
