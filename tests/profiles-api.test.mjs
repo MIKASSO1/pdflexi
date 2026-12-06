@@ -197,7 +197,8 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(modal, /Sign out/);
   assert.match(modal, /We could not open your account/);
   assert.match(header, /const isCompanyAccount = accountType === "enterprise";/);
-  assert.match(header, /const showCompany = isEnterprise;/);
+  // Two menus built separately, so a company account never shows the personal entries.
+  assert.match(header, /\{isCompanyAccount \? \(/);
 
   // Auth state comes from Supabase, never from a literal user.
   assert.match(provider, /onAuthStateChange\(/);
@@ -209,13 +210,18 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(header, />👤 My Profile</);
   assert.match(header, />⚙ Account Settings</);
   assert.match(header, />📁 My Recent Files</);
-  assert.match(header, />💳 Billing &amp; Plans</);
   assert.match(header, />🔔 Notifications</);
-  assert.match(header, />🔒 Privacy &amp; Terms</);
+  assert.match(header, />⬇ Download App</);
+  assert.match(header, />💬 Help &amp; Support</);
+  assert.match(header, />🏢 Company Settings</);
+  assert.match(header, />🗂 Workspace Settings</);
+  assert.match(header, />🎧 Priority Support</);
   assert.match(header, />🚪 Log out</);
-  // Removed for good: the fake projects and the credits block moved to Billing.
-  assert.doesNotMatch(header, /Projects \(2\)/);
-  assert.doesNotMatch(header, /CREDITS & PLAN/);
+  // Dropped from the menu in the two-list redesign.
+  assert.doesNotMatch(header, /Billing &amp; Plans/);
+  assert.doesNotMatch(header, /Privacy &amp; Terms/);
+  assert.doesNotMatch(header, /Team Members/);
+  assert.doesNotMatch(header, /Developer API/);
   // No avatar inside the menu itself, only the name and the real email.
   const menuSource = header.slice(header.indexOf("export function UserMenu"));
   assert.doesNotMatch(menuSource, /<img/);
@@ -223,8 +229,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(header, /\{email \|\| "—"\}/);
   // The badge is one of the four plans, and a company account reads Enterprise.
   assert.match(header, /const planLabels: Record<string, string> = \{ free: "Free", core: "Core", professional: "Professional", enterprise: "Enterprise" \}/);
-  assert.match(header, /const showSupport = plan === "professional" \|\| isEnterprise;/);
-  assert.match(header, /const showCompany = isEnterprise;/);
+  assert.match(header, /const isEnterprise = !setupIncomplete && \(plan === "enterprise" \|\| isCompanyAccount\);/);
   assert.match(app, /name=\{displayName\}/);
   assert.match(app, /email=\{session\?\.user\.email \?\? null\}/);
   // A session with no profile row is "setup incomplete", not a free plan.
