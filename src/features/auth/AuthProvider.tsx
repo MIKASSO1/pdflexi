@@ -499,47 +499,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       const blocked = await checkAccountBlock();
       if (blocked) throw new Error(blocked);
 
-      // The company decision is the database's, not the client's: it may accept,
-      // park for review, or reject (and fingerprint) the submission.
-      let industryLabel = payload.industry ?? null;
-      if (payload.accountType === "enterprise" && payload.company) {
-        const { data, error } = await client.rpc("submit_company_registration", {
-          p_payload: payload.company,
-          p_fingerprint: await deviceFingerprint(),
-        });
-        if (error) throw new Error(companyErrorMessage(error.message));
-        const answer = (data ?? {}) as CompanyDecision;
-        if (answer.decision === "rejected") {
-          throw new Error(
-            answer.message ||
-              "We cannot create an account with this information at this time.",
-          );
+      // Two writes from the browser, kept only for a project that has not run 0016 yet.
+      const writeFromBrowser = async () => {
+        let industryLabel = payload.industry ?? null;
+        if (payload.accountType === "enterprise" && payload.company) {
+          const { data, error } = await client.rpc("submit_company_registration", {
+            p_payload: payload.company,
+            p_fingerprint: await deviceFingerprint(),
+          });
+          if (error) throw new Error(companyErrorMessage(error.message));
+          const answer = (data ?? {}) as CompanyDecision;
+          if (answer.decision === "rejected") {
+            throw new Error(
+              answer.message ||
+                "We cannot create an account with this information at this time.",
+            );
+          }
+          if (answer.decision === "invalid") throw new Error(answer.message || "Check the highlighted fields.");
+          if (answer.decision === "locked" || answer.decision === "reverification") {
+            throw new Error(answer.message || "This company needs support before it can change.");
+          }
+          industryLabel = answer.industry_label ?? industryLabel;
         }
-        if (answer.decision === "invalid") throw new Error(answer.message || "Check the highlighted fields.");
-        if (answer.decision === "locked" || answer.decision === "reverification") {
-          throw new Error(answer.message || "This company needs support before it can change.");
-        }
-        industryLabel = answer.industry_label ?? industryLabel;
+        const { data, error } = await client
+          .from("profiles")
+          .upsert({
+            id: session.user.id,
+            email: session.user.email,
+            account_type: payload.accountType,
+            workspace_name: payload.workspaceName ?? null,
+            full_name: payload.companyName ?? (session.user.user_metadata as { full_name?: string } | undefined)?.full_name ?? null,
+            personal_purpose: payload.purpose ?? null,
+            enterprise_industry: industryLabel,
+            interests: payload.interests && payload.interests.length > 0 ? payload.interests : [],
+            interest_other: payload.interestOther?.trim() ? payload.interestOther.trim() : null,
+            onboarding_completed: true,
+            updated_at: new Date().toISOString(),
+          })
+          .select("*")
+          .single();
+        if (error) throw new Error(friendlyProfileError(error.message));
+        setProfile(data as Profile);
+        setStatus("ready");
+      };
+
+      // 0016 owns the whole finish: the shared blocklist (address and device), the
+      // company classifier, and the profile row, all in one server-side call.
+      const { data, error } = await client.rpc("complete_onboarding", {
+        p_payload: payload,
+        p_fingerprint: await deviceFingerprint(),
+      });
+      if (error && (error.code === "PGRST202" || /complete_onboarding/.test(error.message))) {
+        await writeFromBrowser();
+        return;
       }
-      const { data, error } = await client
-        .from("profiles")
-        .upsert({
-          id: session.user.id,
-          email: session.user.email,
-          account_type: payload.accountType,
-          workspace_name: payload.workspaceName ?? null,
-          full_name: payload.companyName ?? (session.user.user_metadata as { full_name?: string } | undefined)?.full_name ?? null,
-          personal_purpose: payload.purpose ?? null,
-          enterprise_industry: industryLabel,
-          interests: payload.interests && payload.interests.length > 0 ? payload.interests : [],
-          interest_other: payload.interestOther?.trim() ? payload.interestOther.trim() : null,
-          onboarding_completed: true,
-          updated_at: new Date().toISOString(),
-        })
-        .select("*")
-        .single();
-      if (error) throw new Error(friendlyProfileError(error.message));
-      setProfile(data as Profile);
+      if (error) throw new Error(companyErrorMessage(error.message));
+      const answer = (data ?? {}) as CompanyDecision & { profile?: Profile };
+      if (answer.decision !== "accepted" || !answer.profile) {
+        throw new Error(
+          answer.message || "We cannot create an account with this information at this time.",
+        );
+      }
+      setProfile(answer.profile);
       setStatus("ready");
     },
     [session, checkAccountBlock],

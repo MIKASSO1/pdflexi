@@ -131,6 +131,7 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   psql(`create database ${DB}`, ADMIN_URL);
   psql(SHIM);
   const profiles = readFileSync(new URL("../supabase/migrations/0001_profiles.sql", import.meta.url), "utf8");
+  const interests = readFileSync(new URL("../supabase/migrations/0002_interests.sql", import.meta.url), "utf8");
   const compliance = readFileSync(new URL("../supabase/migrations/0007_halal_compliance.sql", import.meta.url), "utf8");
   const activity = readFileSync(new URL("../supabase/migrations/0008_company_activity.sql", import.meta.url), "utf8");
   const preflight = readFileSync(new URL("../supabase/migrations/0009_activity_preflight.sql", import.meta.url), "utf8");
@@ -140,8 +141,9 @@ test("the compliance migrations build the taxonomy and are re-runnable", { skip 
   const writePath = readFileSync(new URL("../supabase/migrations/0013_write_path_device_block.sql", import.meta.url), "utf8");
   const providerGate = readFileSync(new URL("../supabase/migrations/0014_oauth_account_gate.sql", import.meta.url), "utf8");
   const stages = readFileSync(new URL("../supabase/migrations/0015_signup_stages_before_profile.sql", import.meta.url), "utf8");
-  for (const sql of [profiles, compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages,
-                     compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages]) psql(sql);
+  const finish = readFileSync(new URL("../supabase/migrations/0016_complete_onboarding.sql", import.meta.url), "utf8");
+  for (const sql of [profiles, interests, compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish,
+                     compliance, activity, preflight, blocklist, lockout, device, writePath, providerGate, stages, finish]) psql(sql);
   psql("grant select, insert, update, delete on all tables in schema public to authenticated");
 
   assert.equal(psql("select count(*) from public.industry_taxonomy where level = 1 and status = 'supported'"), "14");
@@ -655,4 +657,98 @@ test("no provider can finish onboarding for a blocked address, personal or compa
   assert.equal(psql(`select onboarding_completed from public.profiles where id = '${USER.pork}'`), "t");
   asAdmin("public.admin_set_test_mode(false)");
   psql(`update public.profiles set onboarding_completed = false where id = '${USER.pork}'`);
+});
+
+test("every sign-in method finishes onboarding through one server-side door", { skip }, () => {
+  const personal = "b3000000-0000-4000-8000-000000000001";
+  const company = "b3000000-0000-4000-8000-000000000002";
+  const refused = "b3000000-0000-4000-8000-000000000003";
+  const deviceUser = "b3000000-0000-4000-8000-000000000004";
+  const device = "c".repeat(64);
+  psql(`insert into auth.users (id, email, raw_user_meta_data) values
+    ('${personal}', 'desk@finish-personal.example', '{"full_name":"Desk Owner"}'),
+    ('${company}', 'ops@finish-trade.example', '{"name":"Company Owner"}'),
+    ('${refused}', 'refused@finish-company.example', '{}'),
+    ('${deviceUser}', 'mixed@finish-device.example', '{}')
+    on conflict do nothing`);
+  psql(`insert into public.blocked_fingerprints (kind, value_hash, label, reason)
+        values ('email', public.compliance_hash('refused@finish-company.example'), 'refused', 'test')`);
+  psql(`insert into public.blocked_fingerprints (kind, value_hash, label, reason)
+        values ('fingerprint', public.compliance_hash('${device}'), 'device c', 'test')`);
+  // 0015 stops writing a profile with the auth user, so the door is what creates it.
+  assert.equal(psql(`select count(*) from public.profiles where id in ('${personal}','${company}','${deviceUser}')`), "0");
+
+  const personalPayload = JSON.stringify({
+    accountType: "personal",
+    workspaceName: "My desk",
+    purpose: "Contracts",
+    interests: ["Contracts", "Invoices"],
+  }).replace(/'/g, "''");
+  const accepted = JSON.parse(
+    asUser(personal, `public.complete_onboarding('${personalPayload}'::jsonb, null)::text`),
+  );
+  assert.equal(accepted.decision, "accepted");
+  assert.equal(
+    psql(`select account_type || '|' || workspace_name || '|' || full_name || '|' || personal_purpose || '|' || onboarding_completed || '|' || array_to_string(interests, ',')
+          from public.profiles where id = '${personal}'`),
+    "personal|My desk|Desk Owner|Contracts|true|Contracts,Invoices",
+  );
+
+  const companyPayload = JSON.stringify({
+    accountType: "enterprise",
+    workspaceName: "Acme workspace",
+    companyName: "Acme LLC",
+    company: { company_name: "Acme LLC", activity: "We sell clothing and textiles to retailers" },
+  }).replace(/'/g, "''");
+  const companyAnswer = JSON.parse(
+    asUser(company, `public.complete_onboarding('${companyPayload}'::jsonb, null)::text`),
+  );
+  assert.equal(companyAnswer.decision, "accepted");
+  assert.equal(
+    psql(`select account_type || '|' || full_name || '|' || enterprise_industry || '|' || onboarding_completed
+          from public.profiles where id = '${company}'`),
+    "enterprise|Acme LLC|Trade > Clothing & Textiles|true",
+  );
+  assert.equal(psql(`select count(*) from public.companies where owner_id = '${company}'`), "1");
+
+  // A blocked address is refused before anything is written, even with a clean sentence.
+  const refusedAnswer = JSON.parse(
+    asUser(refused, `public.complete_onboarding('${companyPayload}'::jsonb, null)::text`),
+  );
+  assert.equal(refusedAnswer.decision, "rejected");
+  assert.equal(refusedAnswer.message, ACTIVITY_MESSAGE);
+  assert.equal(psql(`select count(*) from public.profiles where id = '${refused}'`), "0");
+  assert.equal(psql(`select count(*) from public.companies where owner_id = '${refused}'`), "0");
+
+  // The same refusal follows the device to a fresh address.
+  assert.equal(
+    JSON.parse(asUser(deviceUser, `public.complete_onboarding('${personalPayload}'::jsonb, '${device}')::text`)).decision,
+    "rejected",
+  );
+  assert.equal(psql(`select count(*) from public.profiles where id = '${deviceUser}'`), "0");
+  // Another device at the same address finishes normally.
+  assert.equal(
+    JSON.parse(asUser(deviceUser, `public.complete_onboarding('${personalPayload}'::jsonb, '${"e".repeat(64)}')::text`)).decision,
+    "accepted",
+  );
+
+  // A restricted company declaration is refused by the door itself.
+  assert.equal(
+    JSON.parse(asUser(personal, `public.complete_onboarding('${JSON.stringify({
+      accountType: "enterprise",
+      company: { company_name: "Cellar", activity: "We sell alcoholic beverages and wine" },
+    }).replace(/'/g, "''")}'::jsonb, null)::text`)).message,
+    ACTIVITY_MESSAGE,
+  );
+
+  // A second finish is a repeat, not a duplicate row.
+  asUser(personal, `public.complete_onboarding('${personalPayload}'::jsonb, null)`);
+  assert.equal(psql(`select count(*) from public.profiles where id = '${personal}'`), "1");
+
+  // A visitor without a session is refused, and has no permission to call the door.
+  assert.equal(
+    psql(`select public.complete_onboarding('${personalPayload}'::jsonb, null)->>'decision'`),
+    "rejected",
+  );
+  assert.ok(psqlFails(`begin; set local role anon; select public.complete_onboarding('{}'::jsonb, null); commit;`));
 });
