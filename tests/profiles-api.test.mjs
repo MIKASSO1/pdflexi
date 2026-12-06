@@ -173,6 +173,13 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(provider, /rpc\("compliance_preview_activity"/);
   assert.match(provider, /answer\.blocked === true/);
 
+  // Signing up with a provider collects the two answers first; the provider consent
+  // screen opens only after the activity passed, and the draft is applied on return.
+  assert.match(modal, /if \(mode === "signup" && !session\) \{/);
+  assert.match(modal, /setPendingProvider\(provider\);/);
+  assert.match(modal, /const totalSteps = pendingProvider \? 2 : 3;/);
+  assert.match(modal, /if \(!session \|\| !configured \|\| !needsOnboarding\) return;/);
+
   // Auth state comes from Supabase, never from a literal user.
   assert.match(provider, /onAuthStateChange\(/);
   assert.doesNotMatch(header, /kamalhohoud2/);

@@ -153,11 +153,15 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   // Answers given before the email is confirmed have no session to save into; they
   // ride in localStorage and are written the moment the confirmed session lands.
   const [draftOnboarding, setDraftOnboarding] = useState(false);
+  // A provider chosen on the sign-up screen: the steps run first, and the round trip
+  // starts only after they pass, so nothing is created with Google/GitHub/Microsoft
+  // before the activity has been checked.
+  const [pendingProvider, setPendingProvider] = useState<"google" | "azure" | "github" | null>(null);
 
   useModalA11y(sheetRef, onClose);
 
   useEffect(() => {
-    if (!session || !configured) return;
+    if (!session || !configured || !needsOnboarding) return;
     let raw: string | null = null;
     try { raw = window.localStorage.getItem(ONBOARDING_DRAFT_KEY); } catch { return; }
     if (!raw) return;
@@ -173,7 +177,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     } catch {
       window.localStorage.removeItem(ONBOARDING_DRAFT_KEY);
     }
-  }, [session, configured, saveOnboarding]);
+  }, [session, configured, needsOnboarding, saveOnboarding]);
 
   // A failed Google/Microsoft round trip comes back as ?error_description=...; show it once.
   useEffect(() => {
@@ -203,7 +207,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     setFieldErrors({});
   };
 
-  const runOAuth = async (provider: "google" | "azure" | "github") => {
+  const beginOAuth = async (provider: "google" | "azure" | "github") => {
     setError(null);
     setNotice(null);
     setBusy(provider);
@@ -214,6 +218,23 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       setError(authErrorMessage(err));
       setBusy(null);
     }
+  };
+
+  const runOAuth = async (provider: "google" | "azure" | "github") => {
+    // Signing up collects the same two answers first; the provider consent screen
+    // opens only for an accepted activity. Signing in to an existing account is
+    // unchanged and goes straight to the provider.
+    if (mode === "signup" && !session) {
+      setPendingProvider(provider);
+      setError(null);
+      setNotice(null);
+      setObError(null);
+      setActivityError(null);
+      setDraftOnboarding(true);
+      setStage("accountType");
+      return;
+    }
+    await beginOAuth(provider);
   };
 
   const onSubmit = async (event: React.FormEvent<HTMLFormElement>) => {
@@ -299,8 +320,9 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
 
   const stageIndex =
     stage === "accountType" ? 1 : stage === "company" || stage === "details" ? 2 : 3;
-  // Both paths run three steps: type → about → inbox.
-  const totalSteps = 3;
+  // The email path runs three steps (type → about → inbox); a provider sign-up runs
+  // the first two and then leaves for the consent screen.
+  const totalSteps = pendingProvider ? 2 : 3;
 
   const activityLength = activity.trim().length;
   const activityValid = activityLength >= ACTIVITY_MIN && activityLength <= ACTIVITY_MAX;
@@ -369,6 +391,14 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       try { window.localStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(answers)); } catch { /* storage blocked */ }
       setDraftOnboarding(false);
       setStage("accountType");
+      if (pendingProvider) {
+        // The checked answers ride in storage; the session the provider returns with
+        // writes them in one go, so the steps are not asked again.
+        const provider = pendingProvider;
+        setPendingProvider(null);
+        await beginOAuth(provider);
+        return;
+      }
       setScreen("checkEmail");
       return;
     }
@@ -398,11 +428,17 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       interestOther: undefined,
     };
     if (!session) {
-      // Draft mode: keep the answers and send the person to their inbox; the
-      // session that the confirmation link creates writes them in one go.
+      // Draft mode: keep the answers, then either wait for the confirmation link or
+      // start the provider round trip when a provider was chosen.
       try { window.localStorage.setItem(ONBOARDING_DRAFT_KEY, JSON.stringify(answers)); } catch { /* storage blocked */ }
       setDraftOnboarding(false);
       setStage("accountType");
+      if (pendingProvider) {
+        const provider = pendingProvider;
+        setPendingProvider(null);
+        await beginOAuth(provider);
+        return;
+      }
       setScreen("checkEmail");
       return;
     }
@@ -423,6 +459,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     setObError(null);
     if (draftOnboarding) {
       setDraftOnboarding(false);
+      setPendingProvider(null);
       setStage("accountType");
       setScreen(entryScreen);
       return;
