@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { EmailOtpType, Session, SupabaseClient } from "@supabase/supabase-js";
 import { setRouterAuthenticated } from "../../app/router";
 import { AUTH_STORAGE_KEY, missingConfigMessage, supabase } from "../../lib/supabaseClient";
@@ -308,8 +308,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Which user id the profile lookup finished for (success or error). The onboarding
   // gate waits for this so a page refresh never shows onboarding to a complete user.
   const [profileUserId, setProfileUserId] = useState<string | null>(null);
+  // A lookup that started before the steps were finished must not land afterwards and
+  // replace the saved profile with the empty answer it read: only the newest request
+  // may write the profile state.
+  const profileRequest = useRef(0);
 
   const loadProfile = useCallback(async (userId: string) => {
+    const request = ++profileRequest.current;
     const client = supabase;
     if (!client) {
       setStatus("error");
@@ -319,6 +324,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setStatus("loading");
     setProfileUserId(userId);
     const { data, error } = await client.from("profiles").select("*").eq("id", userId).maybeSingle();
+    if (request !== profileRequest.current) return;
     if (error) {
       setProfile(null);
       setProfileError(friendlyProfileError(error.message));
@@ -539,6 +545,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           .select("*")
           .single();
         if (error) throw new Error(friendlyProfileError(error.message));
+        profileRequest.current += 1;
         setProfile(data as Profile);
         setStatus("ready");
       };
@@ -560,6 +567,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           answer.message || "We cannot create an account with this information at this time.",
         );
       }
+      profileRequest.current += 1;
       setProfile(answer.profile);
       setStatus("ready");
     },

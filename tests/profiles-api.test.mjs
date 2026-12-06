@@ -233,6 +233,10 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(app, /name=\{displayName\}/);
   assert.match(app, /email=\{session\?\.user\.email \?\? null\}/);
   // A session with no profile row is "setup incomplete", not a free plan.
+  // A lookup started before the steps finished must not overwrite the saved profile.
+  assert.match(provider, /const request = \+\+profileRequest\.current;/);
+  assert.match(provider, /if \(request !== profileRequest\.current\) return;/);
+  assert.match(provider, /profileRequest\.current \+= 1;/);
   assert.match(app, /plan=\{profile \? profilePlan : null\}/);
   assert.match(header, /const setupIncomplete = plan === null;/);
   // Log out asks for confirmation before it runs (user spec: confirm dialog, not direct).
