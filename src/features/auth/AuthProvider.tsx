@@ -29,6 +29,15 @@ export type Profile = {
   timezone: string | null;
   notify_email: boolean | null;
   notify_inapp: boolean | null;
+  /** Migration 0019: company profile, workspace identity and file defaults. */
+  company_website: string | null;
+  company_country: string | null;
+  company_logo_url: string | null;
+  workspace_description: string | null;
+  workspace_icon: string | null;
+  workspace_color: string | null;
+  default_export: string | null;
+  ocr_quality: string | null;
   /** Migration 0006: Enterprise workspaces are owned by an admin. */
   workspace_role: "admin" | "member" | null;
   created_at: string | null;

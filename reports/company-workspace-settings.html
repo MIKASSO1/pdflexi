@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Company &amp; Workspace Settings — Change Report</title>
+<style>
+  :root { --ink:#16161d; --muted:#5b5b66; --line:#d9d9e3; --accent:#7c3aed; --soft:#f6f4fb; }
+  * { box-sizing: border-box; }
+  html, body { margin:0; padding:0; background:#fff; color:var(--ink); font: 12.5px/1.55 "Inter", "Segoe UI", system-ui, sans-serif; }
+  @page { size: A4; margin: 18mm 16mm; }
+  .sheet { max-width: 780px; margin: 0 auto; padding: 24px 8px 40px; }
+  header { border-bottom: 2px solid var(--ink); padding-bottom: 14px; margin-bottom: 20px; }
+  .eyebrow { font-size: 10px; letter-spacing: .14em; text-transform: uppercase; color: var(--accent); font-weight: 700; }
+  h1 { font-size: 26px; line-height: 1.15; margin: 6px 0 8px; letter-spacing: -.01em; }
+  .lede { margin: 0; color: var(--muted); font-size: 13px; max-width: 62ch; }
+  h2 { font-size: 13px; letter-spacing: .08em; text-transform: uppercase; margin: 26px 0 10px; padding-bottom: 6px; border-bottom: 1px solid var(--line); }
+  p { margin: 0 0 9px; }
+  ul { margin: 4px 0 10px; padding-left: 18px; }
+  li { margin: 3px 0; }
+  table { width: 100%; border-collapse: collapse; margin: 8px 0 14px; font-size: 12px; }
+  th { text-align: left; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); border-bottom: 1px solid var(--ink); padding: 7px 8px; }
+  td { padding: 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  td:first-child { width: 30%; font-weight: 600; }
+  code { font: 11px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: var(--soft); padding: 1px 4px; border-radius: 3px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+  .card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; background: #fff; }
+  .card h3 { margin: 0 0 6px; font-size: 13px; }
+  .pill { display: inline-block; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; border: 1px solid var(--line); border-radius: 999px; padding: 2px 8px; color: var(--muted); }
+  .check { color:#166534; }
+  .open { color:#92400e; }
+  footer { margin-top: 28px; border-top: 1px solid var(--line); padding-top: 10px; font-size: 10.5px; color: var(--muted); display:flex; justify-content:space-between; gap:12px; }
+  @media print { .sheet { padding: 0; } h2 { break-after: avoid; } table, .card { break-inside: avoid; } a { color: inherit; text-decoration: none; } }
+</style>
+</head>
+<body>
+<div class="sheet">
+  <header>
+    <div class="eyebrow">PDFlexi · Change report · 7 December 2026</div>
+    <h1>Company Settings &amp; Workspace Settings</h1>
+    <p class="lede">The two account-menu pages were rebuilt in place. Each now has its own header and section tabs, with the exact items requested for Team Members, Company Profile, Billing &amp; Subscription, Workspace General, Workspace Members and Default Settings.</p>
+  </header>
+
+  <h2>Page map</h2>
+  <div class="grid">
+    <div class="card">
+      <h3>Company Settings</h3>
+      <ul>
+        <li>Company Profile</li>
+        <li>Team Members</li>
+        <li>Billing &amp; Subscription</li>
+        <li>Security</li>
+        <li>API &amp; Integrations</li>
+        <li>Usage &amp; Limits</li>
+      </ul>
+    </div>
+    <div class="card">
+      <h3>Workspace Settings</h3>
+      <ul>
+        <li>General</li>
+        <li>Members</li>
+        <li>Default Settings</li>
+        <li>File Settings</li>
+        <li>Notifications</li>
+      </ul>
+    </div>
+  </div>
+
+  <h2>What each section contains</h2>
+  <table>
+    <tbody>
+      <tr><td>Company Profile</td><td>Company name, logo upload (2 MB PNG/JPG/WebP/SVG), website, country, timezone, Save Changes.</td></tr>
+      <tr><td>Team Members</td><td>Invite Member form (email, role); list with name, email, role, status, last login; change role, remove and resend invite; seat counter (e.g. 3 / 10 seats used).</td></tr>
+      <tr><td>Billing &amp; Subscription</td><td>Current plan, next billing date, credits, billing email as payment contact, invoice history with CSV download, Upgrade / Downgrade to the plans page.</td></tr>
+      <tr><td>Security</td><td>Sign-in email, live two-factor status, link to Account Settings, admin and member counts.</td></tr>
+      <tr><td>API &amp; Integrations</td><td>The existing API-key manager (create, one-time reveal, copy, revoke) plus the integrations state.</td></tr>
+      <tr><td>Usage &amp; Limits</td><td>Credits used and remaining, 30-day usage chart, files per task, maximum file size, accepted formats, seats.</td></tr>
+      <tr><td>Workspace General</td><td>Workspace name, description, icon picker and colour picker with live preview.</td></tr>
+      <tr><td>Members</td><td>Company members with access and a per-member permission: Can Edit / Can View / Can Comment. Owner is fixed to Can Edit.</td></tr>
+      <tr><td>Default Settings</td><td>Default language (Arabic / English / French), default export (PDF / Word / Excel), OCR quality (Standard / High).</td></tr>
+      <tr><td>File Settings</td><td>Real upload limits and formats, privacy statement, shortcut to Default Settings.</td></tr>
+      <tr><td>Notifications</td><td>Email and in-app notification switches saved to the profile.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Data model</h2>
+  <p><span class="pill">migration</span> <code>supabase/migrations/0019_company_workspace_settings.sql</code> adds the columns the forms write to and the storage bucket for logos. Run it once in the Supabase SQL editor; it is safe to re-run.</p>
+  <table>
+    <thead><tr><th>Table</th><th>Added</th></tr></thead>
+    <tbody>
+      <tr><td>profiles</td><td><code>company_website</code>, <code>company_country</code>, <code>company_logo_url</code>, <code>workspace_description</code>, <code>workspace_icon</code>, <code>workspace_color</code>, <code>default_export</code> (pdf/word/excel), <code>ocr_quality</code> (standard/high).</td></tr>
+      <tr><td>workspace_members</td><td><code>permission</code> (edit/view/comment).</td></tr>
+      <tr><td>storage</td><td>Public <code>company-logos</code> bucket, writable only inside the signed-in user's folder.</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Files changed</h2>
+  <ul>
+    <li><code>src/features/account/AccountPages.tsx</code> — both pages, shared settings header, all sections.</li>
+    <li><code>src/features/auth/AuthProvider.tsx</code> — profile type for the new fields.</li>
+    <li><code>src/lib/accountData.ts</code> — member permission type and select.</li>
+    <li><code>supabase/migrations/0019_company_workspace_settings.sql</code> — new columns and logo bucket.</li>
+    <li><code>tests/settings-pages.test.mjs</code> — structure and migration assertions.</li>
+  </ul>
+
+  <h2>Verification</h2>
+  <ul>
+    <li class="check">Typecheck passed: <code>npm run typecheck</code> exit 0.</li>
+    <li class="check">Production build passed: <code>npm run build</code> exit 0.</li>
+    <li class="check">Tests passed: <code>npm test</code> — 74 pass, 0 fail, 44 skipped (Postgres-only).</li>
+    <li class="check">Browser check at 390px and 1280px: no horizontal overflow, clipped text, overlaps or low contrast.</li>
+  </ul>
+
+  <h2>Open items</h2>
+  <ul>
+    <li class="open">Run the migration in the Supabase SQL editor.</li>
+    <li class="open">Saving against the live database is not verified: the pages sit behind sign-in, and the visual check used a temporary stub harness.</li>
+    <li class="open">Seat allowances are an assumption: Free 1, Core 3, Professional 5, Enterprise 10.</li>
+  </ul>
+
+  <footer>
+    <span>PDFlexi · Account area</span>
+    <span>Source: src/features/account/AccountPages.tsx</span>
+  </footer>
+</div>
+</body>
+</html>

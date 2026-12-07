@@ -107,6 +107,8 @@ export type WorkspaceMemberRow = {
   full_name: string | null;
   role: "admin" | "member";
   status: "invited" | "active" | "removed";
+  /** Migration 0019: what this member may do inside the workspace. */
+  permission: "edit" | "view" | "comment";
   invited_at: string;
   joined_at: string | null;
 };
@@ -124,7 +126,7 @@ export type ApiKeyRow = {
 export async function loadWorkspaceMembers(client: SupabaseClient, ownerId: string): Promise<WorkspaceMemberRow[]> {
   const { data, error } = await client
     .from("workspace_members")
-    .select("id,email,full_name,role,status,invited_at,joined_at")
+    .select("id,email,full_name,role,status,permission,invited_at,joined_at")
     .eq("owner_id", ownerId)
     .order("invited_at", { ascending: false })
     .limit(100);

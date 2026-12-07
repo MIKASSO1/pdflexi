@@ -12,5 +12,11 @@
 - Supabase config comes from Vault at build time (`vite.config.ts` injects `NEXT_PUBLIC_SUPABASE_ANON_KEY` as `VITE_SUPABASE_ANON_KEY`); the service-role key is never used in `src/`.
 - Migrations live in `supabase/migrations` and are run by the user in the Supabase dashboard. Empirical rule: an invalid anon key returns 401 on `/auth/v1/health`, so no session and no onboarding can be reached live.
 
+## Settings pages
+- Company Settings and Workspace Settings are sectioned in `src/features/account/AccountPages.tsx` (`SettingsPage` header + tablist). Section ids: company `profile/team/billing/security/api/usage`; workspace `general/members/defaults/files/notifications`.
+- `supabase/migrations/0019_company_workspace_settings.sql` adds the columns these forms save to (`company_website`, `company_country`, `company_logo_url`, `workspace_description/icon/color`, `default_export`, `ocr_quality`, `workspace_members.permission`) and the public `company-logos` bucket. Run it before the new controls can persist.
+- Seats per plan for the Team Members counter live in `PLAN_SEATS` in `AccountPages.tsx` (free 1, core 3, professional 5, enterprise 10).
+
 ## Capturing session-gated screens
 - To screenshot onboarding stages before real auth works, serve the dev server on port 3000 (the browser tool only reaches 3000), add a temporary root `shots.html` + `src/shots-boot.tsx` that seeds `sb-<ref>-auth-token` in localStorage, stubs `window.fetch` for `/rest/v1/profiles` and `/auth/v1/*`, and renders `<AuthProvider><AuthModal /></AuthProvider>`. Delete both files and restart the preview job afterwards; a root html file in `public/` is served raw and fails on the React refresh preamble.
+- The same harness pattern works for any account page: seed `pdflexi-auth` with a fake session and stub `/rest/v1/*` routes (profiles, workspace_members, developer_api_keys, invoices, notifications).
