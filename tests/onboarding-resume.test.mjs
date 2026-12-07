@@ -54,3 +54,17 @@ test("the profile is read before, and apart from, the blocklist gate", () => {
   );
   assert.match(provider, /try \{\s*blocked = await checkAccountBlock\(\);\s*\} catch \{\s*blocked = null;/);
 });
+
+test("no half-second flash of the signed-out site while a session is restored", () => {
+  const index = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  // The cover exists in the served HTML, not only after React mounts.
+  assert.match(index, /id="bootSplash"/);
+  assert.match(index, /html\.auth-booting #bootSplash/);
+  assert.match(index, /html\.auth-booting #root\{visibility:hidden\}/);
+  // It is shown only when a session is actually coming, never to a first-time visitor.
+  assert.match(index, /\/\^sb-\.\*-auth-token\$\/\.test\(k\)/);
+  assert.match(index, /\[\?&\]\(code\|error_description\)=/);
+  // And it can never trap the page if the session read never answers.
+  assert.match(index, /setTimeout\(function\(\)\{document\.documentElement\.classList\.remove\("auth-booting"\)\},10000\)/);
+  assert.match(app, /if \(authStatus === 'loading'\) return;\n\s*document\.documentElement\.classList\.remove\('auth-booting'\);/);
+});

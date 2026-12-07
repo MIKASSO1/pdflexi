@@ -1,2 +1,20 @@
 <!doctype html>
-<html lang="en" dir="ltr"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="theme-color" content="#0A0A0B"/><meta name="description" content="PDFlexi — A calmer way to work with documents. Describe the result. Let Lexi connect the tools."/><meta name="referrer" content="strict-origin-when-cross-origin"/><link rel="icon" type="image/svg+xml" href="/favicon.svg"/><title>PDFlexi — Your documents. Just say the word.</title></head><body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>
+<html lang="en" dir="ltr"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/><meta name="theme-color" content="#0A0A0B"/><meta name="description" content="PDFlexi — A calmer way to work with documents. Describe the result. Let Lexi connect the tools."/><meta name="referrer" content="strict-origin-when-cross-origin"/><link rel="icon" type="image/svg+xml" href="/favicon.svg"/><title>PDFlexi — Your documents. Just say the word.</title><style>
+#bootSplash{display:none}
+html.auth-booting #bootSplash{position:fixed;inset:0;z-index:9999;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;background:#0A0A0B;color:#F9FAFB;font:600 15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+html.auth-booting #root{visibility:hidden}
+html.auth-booting #bootSplash .bootSpin{width:22px;height:22px;border-radius:999px;border:2px solid rgba(255,255,255,.18);border-top-color:#7C3AED;animation:bootSpin .7s linear infinite}
+#bootSplash .bootTip{font-weight:500;font-size:13px;color:rgba(249,250,251,.6)}
+@keyframes bootSpin{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){html.auth-booting #bootSplash .bootSpin{animation-duration:2s}}
+</style><script>
+(function(){
+  try{
+    var keys=Object.keys(window.localStorage||{});
+    var storedSession=keys.some(function(k){return /^sb-.*-auth-token$/.test(k)});
+    var fromProvider=/[?&](code|error_description)=/.test(window.location.search);
+    if(storedSession||fromProvider)document.documentElement.classList.add("auth-booting");
+    window.setTimeout(function(){document.documentElement.classList.remove("auth-booting")},10000);
+  }catch(e){}
+})();
+</script></head><body><div id="bootSplash" role="status" aria-live="polite"><img src="/favicon.svg" alt="" width="44" height="44"/><span class="bootSpin" aria-hidden="true"></span><span class="bootTip">Opening PDFlexi…</span></div><div id="root"></div><script type="module" src="/src/main.tsx"></script></body></html>

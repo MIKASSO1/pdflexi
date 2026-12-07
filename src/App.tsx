@@ -181,6 +181,14 @@ export default function App() {
     if (view === 'workspace' && callbackReturn) router.navigate('homepage');
   }, [authView, authStatus, session, profileSettled, needsOnboarding, router, view, callbackReturn]);
 
+  // A return from a provider, or a page opened with a stored session, must not paint the
+  // site in its signed-out shape for a frame: index.html covers the screen with a splash,
+  // and this lifts the cover as soon as the session has been read (ready or failed).
+  useEffect(() => {
+    if (authStatus === 'loading') return;
+    document.documentElement.classList.remove('auth-booting');
+  }, [authStatus]);
+
   // A page load with an unfinished session shows the site, not the steps: the gate
   // belongs to a sign-in attempt (the return from a provider opens it above), and a
   // visitor who never asked to sign in must not be trapped in a sheet they cannot
