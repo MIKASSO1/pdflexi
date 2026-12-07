@@ -26,7 +26,7 @@ test("a refused draft drops the key and shows the reason instead of retrying for
 test("the account menu claims nothing until the profile row is read", () => {
   assert.match(header, /const setupIncomplete = plan === null && !profilePending;/);
   assert.match(header, /\{!profilePending && \(/);
-  assert.match(header, /\{profilePending \? \(/);
+  assert.match(header, /\{profilePending \|\| plan === null \? \(/);
   assert.match(app, /const profilePending = Boolean\(session\) && authStatus === "loading";/);
   assert.match(app, /profilePending=\{profilePending\}/);
 });

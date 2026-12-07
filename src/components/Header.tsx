@@ -217,9 +217,10 @@ export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, is
         )}
         {/* Two menus, not one list with items added: a company account gets the company
             entries instead of the personal ones, so nothing overlaps. */}
-        {profilePending ? (
+        {profilePending || plan === null ? (
           <>
-            {/* Until the profile row is read, only the entries both account types share. */}
+            {/* No profile row yet (still loading, or the write never landed): only the
+                entries both account types share. The type-specific list waits. */}
             <button type="button" role="menuitem" onClick={() => run(onRecentFiles)} style={itemStyle}><span>📁 My Recent Files</span>{typeof fileCount === "number" && fileCount > 0 ? <span style={{ fontSize: "10px", color: sideMuted }}>{fileCount}</span> : null}</button>
             <button type="button" role="menuitem" onClick={() => run(onNotifications)} style={itemStyle}>
               <span>🔔 Notifications</span>

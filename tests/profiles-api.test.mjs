@@ -199,7 +199,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(header, /const isCompanyAccount = accountType === "enterprise";/);
   // Two menus built separately, so a company account never shows the personal entries.
   // A third branch covers the moment before the profile row is read.
-  assert.match(header, /\{profilePending \? \([\s\S]*?\) : isCompanyAccount \? \(/);
+  assert.match(header, /\{profilePending \|\| plan === null \? \([\s\S]*?\) : isCompanyAccount \? \(/);
 
   // Auth state comes from Supabase, never from a literal user.
   assert.match(provider, /onAuthStateChange\(/);
