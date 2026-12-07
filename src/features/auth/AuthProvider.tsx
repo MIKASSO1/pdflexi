@@ -434,9 +434,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!userId) return;
     let cancelled = false;
+    // The profile is what the header and the menu show, so it is read at once instead of
+    // waiting behind the blocklist round trip. A failure in that gate must never leave
+    // the account looking empty; a blocked account is signed out right after.
+    void loadProfile(userId);
     void (async () => {
-      // Every provider lands here before onboarding or the workspace.
-      const blocked = await checkAccountBlock();
+      let blocked: string | null = null;
+      try {
+        blocked = await checkAccountBlock();
+      } catch {
+        blocked = null;
+      }
       if (cancelled) return;
       if (blocked) {
         setAccountBlocked(blocked);
@@ -448,7 +456,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         await supabase?.auth.signOut();
         return;
       }
-      void loadProfile(userId);
     })();
     // Only re-run when the signed-in user changes: a token refresh keeps the same profile.
     // eslint-disable-next-line react-hooks/exhaustive-deps

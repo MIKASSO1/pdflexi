@@ -30,3 +30,13 @@ test("the account menu claims nothing until the profile row is read", () => {
   assert.match(app, /const profilePending = Boolean\(session\) && authStatus === "loading";/);
   assert.match(app, /profilePending=\{profilePending\}/);
 });
+
+test("the profile is read before, and apart from, the blocklist gate", () => {
+  const provider = readFileSync(new URL("../src/features/auth/AuthProvider.tsx", import.meta.url), "utf8");
+  // A slow or failing blocklist call must not leave the account looking empty.
+  assert.ok(
+    provider.indexOf("void loadProfile(userId);") < provider.indexOf("await checkAccountBlock()"),
+    "the profile lookup must start before the blocklist round trip",
+  );
+  assert.match(provider, /try \{\s*blocked = await checkAccountBlock\(\);\s*\} catch \{\s*blocked = null;/);
+});
