@@ -108,7 +108,7 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
               <svg className="signInIcon" width="27" height="27" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="8" r="4" /><path d="M4.5 20a7.5 7.5 0 0 1 15 0" /></svg>
               <span className="signInLabel" style={{ color: headerText }}>Sign In</span>
             </button>
-            <button onClick={() => onAuthRequest?.("signup")} style={{ background: "#2563EB", color: "white", borderRadius: "999px", padding: "8px 16px", fontSize: "13.5px", fontWeight: 600, border: "none", cursor: "pointer", whiteSpace: "nowrap", letterSpacing: "-0.01em", boxShadow: "0 4px 12px rgba(37,99,235,0.35)" }}>Get Started</button>
+            <button onClick={() => onAuthRequest?.("signup")} style={{ background: "#22D3EE", color: "#08131A", borderRadius: "999px", padding: "8px 16px", fontSize: "13.5px", fontWeight: 700, border: "none", cursor: "pointer", whiteSpace: "nowrap", letterSpacing: "-0.01em", boxShadow: "0 4px 14px rgba(34,211,238,0.38)" }}>Get Started</button>
           </>
         ) : null}
         {circleOpen && (<div onClick={() => setCircleOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 190, background: "transparent" }} />)}

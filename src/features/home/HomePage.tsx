@@ -104,7 +104,7 @@ export function HomePage(props: HomePageProps) {
                     <div className="chatControls">
                       <ChatModeSelect isSun={isSun} isProPlan={isProPlan} middleText={middleText} middleMuted={middleMuted} middleCard={middleCard} middleCardBorder={middleCardBorder} menuPlacement="center" />
                       <MicButton recording={speech.recording} onClick={() => speech.toggle(chat)} color={middleMuted} />
-                      <button className="chatSendBtn" onClick={handleSend} title="Send" aria-label="Send" style={{ width: "36px", height: "36px", borderRadius: "999px", background: chat.trim() ? "#2563EB" : (isSun ? "#E5E7EB" : "rgba(255,255,255,0.15)"), color: chat.trim() ? "white" : (isSun ? "#9CA3AF" : "rgba(255,255,255,0.4)"), border: "none", cursor: chat.trim() ? "pointer" : "default", display: "grid", placeItems: "center", boxShadow: chat.trim() ? "0 4px 12px rgba(37,99,235,0.35)" : "none" }}>
+                      <button className="chatSendBtn" onClick={handleSend} title="Send" aria-label="Send" style={{ width: "36px", height: "36px", borderRadius: "999px", background: chat.trim() ? "#22D3EE" : (isSun ? "#E5E7EB" : "rgba(255,255,255,0.15)"), color: chat.trim() ? "#08131A" : (isSun ? "#9CA3AF" : "rgba(255,255,255,0.4)"), border: "none", cursor: chat.trim() ? "pointer" : "default", display: "grid", placeItems: "center", boxShadow: chat.trim() ? "0 0 16px rgba(34,211,238,0.45)" : "none" }}>
                         <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 19V5" /><path d="m5 12 7-7 7 7" /></svg>
                       </button>
                     </div>
