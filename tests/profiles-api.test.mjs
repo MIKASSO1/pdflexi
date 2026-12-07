@@ -178,7 +178,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(modal, /if \(mode === "signup" && !session\) \{/);
   assert.match(modal, /setPendingProvider\(provider\);/);
   assert.match(modal, /const totalSteps = pendingProvider \? 2 : 3;/);
-  assert.match(modal, /if \(!session \|\| !configured \|\| !needsOnboarding\) return;/);
+  assert.match(modal, /if \(!session \|\| !configured\) return;/);
 
   // A company account shows the company menu and badge from its account type, while
   // credits and billing keep following the real plan.
@@ -198,7 +198,8 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(modal, /We could not open your account/);
   assert.match(header, /const isCompanyAccount = accountType === "enterprise";/);
   // Two menus built separately, so a company account never shows the personal entries.
-  assert.match(header, /\{isCompanyAccount \? \(/);
+  // A third branch covers the moment before the profile row is read.
+  assert.match(header, /\{profilePending \? \([\s\S]*?\) : isCompanyAccount \? \(/);
 
   // Auth state comes from Supabase, never from a literal user.
   assert.match(provider, /onAuthStateChange\(/);
@@ -238,7 +239,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(provider, /if \(request !== profileRequest\.current\) return;/);
   assert.match(provider, /profileRequest\.current \+= 1;/);
   assert.match(app, /plan=\{profile \? profilePlan : null\}/);
-  assert.match(header, /const setupIncomplete = plan === null;/);
+  assert.match(header, /const setupIncomplete = plan === null && !profilePending;/);
   // Log out asks for confirmation before it runs (user spec: confirm dialog, not direct).
   assert.match(app, /onLogout=\{\(\) => setLogoutConfirmOpen\(true\)\}/);
   assert.match(app, /Are you sure you want to log out\?/);

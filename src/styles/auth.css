@@ -1147,3 +1147,133 @@
     font-size: 13.5px;
   }
 }
+
+/* Sign-in sheet, wide screens: the form stays in its usual column and one short user
+   story fills a panel on the right, so a first-time visitor learns what PDFlexi does.
+   Placed last so it wins over the short-window rules above. */
+.authAside {
+  display: none;
+}
+
+@media (min-width: 940px) and (min-height: 560px) {
+  .authSheet.authSheet--split {
+    width: min(100%, 960px);
+    padding-right: 400px;
+  }
+  .authSheet.authSheet--split .authClose {
+    right: 374px;
+  }
+  .authSheet--split .authAside {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    box-sizing: border-box;
+    width: 360px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    padding: 56px 34px;
+    overflow: hidden;
+    border-left: 1px solid var(--au-border);
+    border-radius: 0 var(--au-radius) var(--au-radius) 0;
+    background:
+      radial-gradient(120% 90% at 100% 0%, rgba(124, 58, 237, 0.16), transparent 62%),
+      linear-gradient(165deg, #15121c 0%, #0f0e12 72%);
+  }
+}
+
+.authAsideEyebrow {
+  margin: 0 0 18px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--au-muted);
+}
+
+.authAsideFigure {
+  margin: 0;
+}
+
+.authAsideQuoteMark {
+  display: block;
+  height: 26px;
+  font-size: 56px;
+  line-height: 1;
+  font-weight: 700;
+  color: rgba(196, 181, 253, 0.5);
+  user-select: none;
+}
+
+.authAsideQuote {
+  margin: 0 0 22px;
+  font-size: 19px;
+  line-height: 1.55;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--au-text);
+  text-wrap: pretty;
+}
+
+.authAsideAuthor {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.authAsideAvatar {
+  flex: none;
+  width: 38px;
+  height: 38px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: #fff;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14);
+}
+
+.authAsideMeta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.authAsideName {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--au-text);
+}
+
+.authAsideRole {
+  font-size: 12px;
+  color: var(--au-muted);
+}
+
+/* The short wait after a provider round trip, while the saved answers are written. */
+.authSpinner {
+  display: block;
+  width: 26px;
+  height: 26px;
+  margin: 4px auto 14px;
+  border-radius: 999px;
+  border: 2px solid rgba(255, 255, 255, 0.16);
+  border-top-color: #a78bfa;
+  animation: authSpin 720ms linear infinite;
+}
+
+@keyframes authSpin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .authSpinner {
+    animation-duration: 2s;
+  }
+}

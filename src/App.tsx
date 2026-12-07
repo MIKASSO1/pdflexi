@@ -326,6 +326,9 @@ export default function App() {
   }, [typedText, isDeleting, loopNum]);
 
 
+  // Between the provider return and the profile row being read, the menu knows neither
+  // the plan nor the account type: it waits instead of claiming "Setup incomplete".
+  const profilePending = Boolean(session) && authStatus === "loading";
   const userMenu = (
     <UserMenu
       userMenuOpen={userMenuOpen}
@@ -339,6 +342,7 @@ export default function App() {
       email={session?.user.email ?? null}
       plan={profile ? profilePlan : null}
       accountType={profile?.account_type ?? null}
+      profilePending={profilePending}
       onFinishSetup={() => setAuthView('login')}
       unread={unreadNotifications}
       fileCount={recentFileCount}

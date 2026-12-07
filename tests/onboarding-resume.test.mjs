@@ -1,0 +1,32 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const modal = readFileSync(new URL("../src/features/auth/AuthModal.tsx", import.meta.url), "utf8");
+const header = readFileSync(new URL("../src/components/Header.tsx", import.meta.url), "utf8");
+const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+
+test("the sheet starts on the finishing screen when saved answers exist", () => {
+  // First paint after the provider return: no step screen at all.
+  assert.match(modal, /useState\(\(\) => peekOnboardingDraft\(\) !== null\)/);
+  assert.match(modal, /finishingOnboarding && session && needsOnboarding/);
+  assert.match(modal, /Finishing your account/);
+  // The finishing screen renders before the steps branch.
+  assert.ok(
+    modal.indexOf("finishingOnboarding && session && needsOnboarding") <
+      modal.indexOf('if (draftOnboarding || (session && (needsOnboarding || forceOnboarding)))'),
+  );
+});
+
+test("a refused draft drops the key and shows the reason instead of retrying forever", () => {
+  assert.match(modal, /saveOnboarding\(draft\)\.catch/);
+  assert.match(modal, /setFinishingOnboarding\(false\);\s*\n\s*setObError\(authErrorMessage\(err\)\)/);
+});
+
+test("the account menu claims nothing until the profile row is read", () => {
+  assert.match(header, /const setupIncomplete = plan === null && !profilePending;/);
+  assert.match(header, /\{!profilePending && \(/);
+  assert.match(header, /\{profilePending \? \(/);
+  assert.match(app, /const profilePending = Boolean\(session\) && authStatus === "loading";/);
+  assert.match(app, /profilePending=\{profilePending\}/);
+});

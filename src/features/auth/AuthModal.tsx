@@ -7,6 +7,8 @@ import AccountTypeStep from "./AccountTypeStep";
 import PersonalPurposeStep from "./PersonalPurposeStep";
 import CompanyComplianceStep, { ACTIVITY_MAX, ACTIVITY_MIN } from "./CompanyComplianceStep";
 import { passwordStrength } from "./passwordStrength";
+import AuthAside from "./AuthAside";
+import { pickTestimonial } from "../../data/testimonials";
 import { deviceFingerprint } from "../../lib/deviceFingerprint";
 
 export type AuthMode = "login" | "signup";
@@ -20,6 +22,16 @@ type Props = {
 
 const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ONBOARDING_DRAFT_KEY = "pdflexi-onboarding-draft";
+
+/** The answers saved before the provider round trip, read without side effects. */
+function peekOnboardingDraft(): unknown {
+  try {
+    const raw = window.localStorage.getItem(ONBOARDING_DRAFT_KEY);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
 
 export function authErrorMessage(error: unknown): string {
   const raw = error instanceof Error ? error.message : String(error ?? "");
@@ -120,6 +132,12 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<null | "email" | "google" | "azure" | "github" | "reset">(null);
+  // Answers saved before the Google/GitHub/Microsoft round trip are written on return.
+  // While that write runs the steps must not reappear: the sheet shows a finishing
+  // screen instead, and it starts that way on the very first paint after the return.
+  const [finishingOnboarding, setFinishingOnboarding] = useState(() => peekOnboardingDraft() !== null);
+  // One user voice per opening, drawn once so it stays put while the sheet is open.
+  const [testimonial] = useState(() => pickTestimonial());
 
   // Onboarding half (same sheet, later stages)
   // Profile edit prefills the steps from the saved profile instead of starting blank.
@@ -165,10 +183,21 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   useModalA11y(sheetRef, closeIfAllowed);
 
   useEffect(() => {
-    if (!session || !configured || !needsOnboarding) return;
+    if (!session || !configured) return;
+    if (!needsOnboarding) {
+      // A draft left behind by an earlier attempt must never be written into a later
+      // account. Only drop it once the profile is known to be complete: while the row is
+      // still being read the finishing screen keeps its place, so no step screen flashes.
+      if (status === "ready" && profile?.onboarding_completed) {
+        try { window.localStorage.removeItem(ONBOARDING_DRAFT_KEY); } catch { /* storage blocked */ }
+        setFinishingOnboarding(false);
+      }
+      return;
+    }
     let raw: string | null = null;
-    try { raw = window.localStorage.getItem(ONBOARDING_DRAFT_KEY); } catch { return; }
-    if (!raw) return;
+    try { raw = window.localStorage.getItem(ONBOARDING_DRAFT_KEY); } catch { setFinishingOnboarding(false); return; }
+    if (!raw) { setFinishingOnboarding(false); return; }
+    setFinishingOnboarding(true);
     try {
       const draft = JSON.parse(raw) as Parameters<typeof saveOnboarding>[0];
       window.localStorage.removeItem(ONBOARDING_DRAFT_KEY);
@@ -176,12 +205,14 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
         // A refused draft (for example a restricted sentence saved by an older build)
         // is dropped instead of being retried on every page load, and the reason is shown.
         try { window.localStorage.removeItem(ONBOARDING_DRAFT_KEY); } catch { /* storage blocked */ }
+        setFinishingOnboarding(false);
         setObError(authErrorMessage(err));
       });
     } catch {
       window.localStorage.removeItem(ONBOARDING_DRAFT_KEY);
+      setFinishingOnboarding(false);
     }
-  }, [session, configured, needsOnboarding, saveOnboarding]);
+  }, [session, configured, needsOnboarding, saveOnboarding, status, profile?.onboarding_completed]);
 
   // A failed Google/Microsoft round trip comes back as ?error_description=...; show it once.
   useEffect(() => {
@@ -549,6 +580,31 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     );
   }
 
+  // The answers saved before the provider round trip are being written now: show a
+  // short finishing screen, never the steps the user already answered.
+  if (finishingOnboarding && session && needsOnboarding) {
+    return createPortal(
+      <div
+        className="authOverlay"
+        onMouseDown={(event) => {
+          if (event.target === event.currentTarget) closeIfAllowed();
+        }}
+      >
+        <div className="authSheet authSheet--dense" role="dialog" aria-modal="true" aria-labelledby="auth-title" aria-busy="true" ref={sheetRef}>
+          <div className="authLogo">
+            <img className="authLogoImg" src="/favicon.svg" alt="PDFlexi" width={44} height={44} />
+          </div>
+          <span className="authSpinner" aria-hidden="true" />
+          <h2 className="authTitle authTitle--center" id="auth-title">
+            Finishing your account
+          </h2>
+          <p className="authSub authSub--center">Saving the details you chose. This takes a moment.</p>
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
   // The same sheet continues into onboarding once the session exists, and it is the
   // profile editor when reopened from the account menu.
   if (draftOnboarding || (session && (needsOnboarding || forceOnboarding))) {
@@ -699,7 +755,13 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
       }}
     >
       <div
-        className={screen === "providers" ? "authSheet" : "authSheet authSheet--dense"}
+        className={
+          screen === "checkEmail"
+            ? "authSheet authSheet--dense"
+            : screen === "providers"
+              ? "authSheet authSheet--split"
+              : "authSheet authSheet--dense authSheet--split"
+        }
         role="dialog"
         aria-modal="true"
         aria-labelledby="auth-title"
@@ -711,6 +773,8 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
             <path d="M6 6l12 12M18 6L6 18" />
           </svg>
         </button>
+
+        {screen !== "checkEmail" && <AuthAside testimonial={testimonial} />}
 
         {screen === "checkEmail" ? (
           <>

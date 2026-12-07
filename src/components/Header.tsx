@@ -169,6 +169,8 @@ interface UserMenuProps {
   onDownloadApp: () => void;
   /** "enterprise" for a company account: the menu carries the company section and badge. */
   accountType?: string | null;
+  /** The profile row for this session has not been read yet: show nothing type-specific. */
+  profilePending?: boolean;
   /** A session whose profile row is missing: the menu offers the unfinished steps. */
   onFinishSetup?: () => void;
   /** Enterprise workspace admins only: the WORKSPACE section of the menu. */
@@ -180,7 +182,7 @@ interface UserMenuProps {
   onLogout: () => void;
 }
 
-export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, isSun, name, email, plan, unread, fileCount, onClose, onProfile, onAccountSettings, onRecentFiles, onNotifications, onCompanySettings, onDownloadApp, accountType, onFinishSetup, onWorkspaceSettings, onHelp, onLogout }: UserMenuProps) {
+export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, isSun, name, email, plan, unread, fileCount, onClose, onProfile, onAccountSettings, onRecentFiles, onNotifications, onCompanySettings, onDownloadApp, accountType, profilePending = false, onFinishSetup, onWorkspaceSettings, onHelp, onLogout }: UserMenuProps) {
   if (!userMenuOpen) return null;
   const itemStyle: React.CSSProperties = { padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", background: "none", border: "none", width: "100%", fontFamily: "inherit", textAlign: "left" };
   const run = (action: () => void) => { onClose(); action(); };
@@ -189,8 +191,9 @@ export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, is
   // Enterprise while its credits and billing stay on the real plan.
   const isCompanyAccount = accountType === "enterprise";
   // No profile row yet is not a free account: say so instead of showing a plan the
-  // visitor never chose, and offer the unfinished steps from here.
-  const setupIncomplete = plan === null;
+  // visitor never chose, and offer the unfinished steps from here. A row that is still
+  // being read is not "incomplete" either: the menu waits without a badge.
+  const setupIncomplete = plan === null && !profilePending;
   const planLabel = setupIncomplete ? "Setup incomplete" : isCompanyAccount ? "Enterprise" : planLabels[plan ?? "free"] ?? "Free";
   const isEnterprise = !setupIncomplete && (plan === "enterprise" || isCompanyAccount);
   return (
@@ -202,7 +205,9 @@ export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, is
             <div style={{ fontSize: "13px", fontWeight: 600, color: sideText, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name || "Your account"}</div>
             <div style={{ fontSize: "11px", color: sideMuted, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{email || "—"}</div>
           </div>
-          <span style={{ fontSize: "11px", fontWeight: 700, color: isEnterprise ? (isSun ? "#111" : "#F3F4F6") : plan === "professional" ? (isSun ? "#1E40AF" : "#BFDBFE") : plan === "core" ? (isSun ? "#3730A3" : "#C7D2FE") : (isSun ? "#6D28D9" : "#C4B5FD"), background: isEnterprise ? (isSun ? "#F3F4F6" : "rgba(243,244,246,0.14)") : plan === "professional" ? (isSun ? "#EFF6FF" : "rgba(59,130,246,0.22)") : plan === "core" ? (isSun ? "#EEF2FF" : "rgba(99,102,241,0.24)") : (isSun ? "rgba(124,58,237,0.1)" : "rgba(124,58,237,0.3)"), padding: "3px 8px", borderRadius: "999px", whiteSpace: "nowrap" }}>{planLabel}</span>
+          {!profilePending && (
+            <span style={{ fontSize: "11px", fontWeight: 700, color: isEnterprise ? (isSun ? "#111" : "#F3F4F6") : plan === "professional" ? (isSun ? "#1E40AF" : "#BFDBFE") : plan === "core" ? (isSun ? "#3730A3" : "#C7D2FE") : (isSun ? "#6D28D9" : "#C4B5FD"), background: isEnterprise ? (isSun ? "#F3F4F6" : "rgba(243,244,246,0.14)") : plan === "professional" ? (isSun ? "#EFF6FF" : "rgba(59,130,246,0.22)") : plan === "core" ? (isSun ? "#EEF2FF" : "rgba(99,102,241,0.24)") : (isSun ? "rgba(124,58,237,0.1)" : "rgba(124,58,237,0.3)"), padding: "3px 8px", borderRadius: "999px", whiteSpace: "nowrap" }}>{planLabel}</span>
+          )}
         </div>
         {setupIncomplete && onFinishSetup && (
           <button type="button" role="menuitem" onClick={() => run(onFinishSetup)} style={itemStyle}>
@@ -212,7 +217,17 @@ export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, is
         )}
         {/* Two menus, not one list with items added: a company account gets the company
             entries instead of the personal ones, so nothing overlaps. */}
-        {isCompanyAccount ? (
+        {profilePending ? (
+          <>
+            {/* Until the profile row is read, only the entries both account types share. */}
+            <button type="button" role="menuitem" onClick={() => run(onRecentFiles)} style={itemStyle}><span>📁 My Recent Files</span>{typeof fileCount === "number" && fileCount > 0 ? <span style={{ fontSize: "10px", color: sideMuted }}>{fileCount}</span> : null}</button>
+            <button type="button" role="menuitem" onClick={() => run(onNotifications)} style={itemStyle}>
+              <span>🔔 Notifications</span>
+              {unread > 0 ? <span style={{ fontSize: "10px", background: "#7C3AED", color: "white", padding: "2px 6px", borderRadius: "999px" }}>{unread}</span> : null}
+            </button>
+            <button type="button" role="menuitem" onClick={() => run(onDownloadApp)} style={itemStyle}><span>⬇ Download App</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+          </>
+        ) : isCompanyAccount ? (
           <>
             <button type="button" role="menuitem" onClick={() => run(onCompanySettings)} style={itemStyle}><span>🏢 Company Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
             <button type="button" role="menuitem" onClick={() => run(() => onWorkspaceSettings?.())} style={itemStyle}><span>🗂 Workspace Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
