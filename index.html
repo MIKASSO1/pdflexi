@@ -10,10 +10,19 @@ html.auth-booting #bootSplash .bootSpin{width:22px;height:22px;border-radius:999
 </style><script>
 (function(){
   try{
-    var keys=Object.keys(window.localStorage||{});
-    var storedSession=keys.some(function(k){return /^sb-.*-auth-token$/.test(k)});
+    // The session lives under pdflexi-auth (src/lib/supabaseClient.ts), not the default
+    // sb-<ref>-auth-token: reading the wrong key left the splash off and the site painted
+    // its signed-out shape for a moment on every return.
+    var ls=window.localStorage||{}, stored=false;
+    for(var i=0;i<ls.length;i++){
+      var k=ls.key(i);
+      if(k&&k.indexOf("pdflexi-auth")===0){
+        var v=ls.getItem(k)||"";
+        if(v.indexOf("access_token")>-1){stored=true;break;}
+      }
+    }
     var fromProvider=/[?&](code|error_description)=/.test(window.location.search);
-    if(storedSession||fromProvider)document.documentElement.classList.add("auth-booting");
+    if(stored||fromProvider)document.documentElement.classList.add("auth-booting");
     window.setTimeout(function(){document.documentElement.classList.remove("auth-booting")},10000);
   }catch(e){}
 })();

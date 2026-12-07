@@ -36,7 +36,7 @@ test("the account menu claims nothing until the profile row is read", () => {
 });
 
 test("a returned session shows one wait screen, never the form or the steps first", () => {
-  assert.match(modal, /const waitingForSession = status === "loading" && finishingOnboarding;/);
+  assert.match(modal, /const waitingForSession = status === "loading";/);
   assert.match(modal, /if \(\(session && !profileSettled\) \|\| waitingForSession\) \{/);
   assert.ok(
     modal.indexOf("if ((session && !profileSettled) || waitingForSession) {") <
@@ -62,7 +62,13 @@ test("no half-second flash of the signed-out site while a session is restored", 
   assert.match(index, /html\.auth-booting #bootSplash/);
   assert.match(index, /html\.auth-booting #root\{visibility:hidden\}/);
   // It is shown only when a session is actually coming, never to a first-time visitor.
-  assert.match(index, /\/\^sb-\.\*-auth-token\$\/\.test\(k\)/);
+  // The stored session lives under pdflexi-auth (see AUTH_STORAGE_KEY), not the default
+  // sb-<ref>-auth-token: the splash must read the key this app actually writes.
+  assert.match(index, /k\.indexOf\("pdflexi-auth"\)===0/);
+  assert.match(index, /v\.indexOf\("access_token"\)>-1/);
+  const client = readFileSync(new URL("../src/lib/supabaseClient.ts", import.meta.url), "utf8");
+  assert.match(client, /export const AUTH_STORAGE_KEY = "pdflexi-auth";/);
+  assert.match(client, /storageKey: AUTH_STORAGE_KEY/);
   assert.match(index, /\[\?&\]\(code\|error_description\)=/);
   // And it can never trap the page if the session read never answers.
   assert.match(index, /setTimeout\(function\(\)\{document\.documentElement\.classList\.remove\("auth-booting"\)\},10000\)/);

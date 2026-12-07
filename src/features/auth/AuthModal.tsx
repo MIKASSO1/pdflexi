@@ -584,7 +584,10 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   // (they may already be done) nor the sign-in form (nothing to type). One short wait
   // removes the flash of both before the real screen appears. It also covers the return
   // from a provider, where the answers are waiting and the session is still being read.
-  const waitingForSession = status === "loading" && finishingOnboarding;
+  // While the stored session is still being read, the sheet never shows the sign-in or
+  // sign-up form: the person may already be signed in, and a form that vanishes half a
+  // second later is exactly the flicker this wait screen removes.
+  const waitingForSession = status === "loading";
   if ((session && !profileSettled) || waitingForSession) {
     return createPortal(
       <div className="authOverlay">
