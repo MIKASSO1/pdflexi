@@ -8,7 +8,7 @@ import PersonalPurposeStep from "./PersonalPurposeStep";
 import CompanyComplianceStep, { ACTIVITY_MAX, ACTIVITY_MIN } from "./CompanyComplianceStep";
 import { passwordStrength } from "./passwordStrength";
 import AuthAside from "./AuthAside";
-import { pickTestimonial } from "../../data/testimonials";
+import { pickShowcase } from "../../data/authShowcase";
 import { deviceFingerprint } from "../../lib/deviceFingerprint";
 
 export type AuthMode = "login" | "signup";
@@ -136,8 +136,8 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
   // While that write runs the steps must not reappear: the sheet shows a finishing
   // screen instead, and it starts that way on the very first paint after the return.
   const [finishingOnboarding, setFinishingOnboarding] = useState(() => peekOnboardingDraft() !== null);
-  // One user voice per opening, drawn once so it stays put while the sheet is open.
-  const [testimonial] = useState(() => pickTestimonial());
+  // One service per opening, drawn once so it stays put while the sheet is open.
+  const [showcase] = useState(() => pickShowcase());
 
   // Onboarding half (same sheet, later stages)
   // Profile edit prefills the steps from the saved profile instead of starting blank.
@@ -774,7 +774,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
           </svg>
         </button>
 
-        {screen !== "checkEmail" && <AuthAside testimonial={testimonial} />}
+        {screen !== "checkEmail" && <AuthAside item={showcase} />}
 
         {screen === "checkEmail" ? (
           <>
