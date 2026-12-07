@@ -256,8 +256,9 @@ test("google sign-in drives the header and onboarding from the session", () => {
   // otherwise the modal's own clearOAuthError() tore it down and hid the reason.
   assert.match(app, /if \(!callbackReturn \|\| signingIn \|\| !session\) return;/);
   // A provider return keeps the sheet only until the profile says "finished": closing
-  // before that check let a Google/Microsoft/GitHub return skip the sign-up steps.
-  assert.match(app, /if \(authStatus !== 'ready' \|\| needsOnboarding\) return;/);
+  // before that check let a Google/Microsoft/GitHub return skip the sign-up steps, and
+  // closing while the row was unread dropped the person into a menu with no account type.
+  assert.match(app, /if \(authStatus !== 'ready' \|\| !profileSettled \|\| needsOnboarding\) return;/);
   // A verifier-missing failure is retried without the flow id, and the leftovers are
   // cleared so the next attempt does not inherit a spent verifier.
   assert.match(provider, /exchangeCodeForSession\(cb\.code\)/);

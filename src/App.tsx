@@ -83,7 +83,7 @@ export default function App() {
   const [isDeleting, setIsDeleting] = useState(false);
   const [loopNum, setLoopNum] = useState(0);
   const [showAllPdfs, setShowAllPdfs] = useState(false);
-  const { session, status: authStatus, ready: authReady, needsOnboarding, signOut, displayName, avatarUrl, oauthError, accountBlocked, profile } = useAuth();
+  const { session, status: authStatus, ready: authReady, needsOnboarding, profileSettled, signOut, displayName, avatarUrl, oauthError, accountBlocked, profile } = useAuth();
   const isLoggedIn = Boolean(session); // GUEST BY DEFAULT - Sign In + Get Started show. Set by the Supabase session.
   // The menu badge must be a real count: it is re-read from the user's own rows
   // whenever the session changes or the account pages are left.
@@ -144,14 +144,14 @@ export default function App() {
   // closing before the onboarding check let a provider return skip the steps.
   useEffect(() => {
     if (!callbackReturn || signingIn || !session) return;
-    if (authStatus !== 'ready' || needsOnboarding) return;
+    if (authStatus !== 'ready' || !profileSettled || needsOnboarding) return;
     setAuthView((current) => (current === 'login' ? null : current));
-  }, [callbackReturn, signingIn, session, authStatus, needsOnboarding]);
+  }, [callbackReturn, signingIn, session, authStatus, profileSettled, needsOnboarding]);
 
   // AUTH: once signed in, finish onboarding or continue to the workspace.
   useEffect(() => {
     if (authView === null) return;
-    if (authStatus !== 'ready' || !session) return;
+    if (authStatus !== 'ready' || !session || !profileSettled) return;
     if (needsOnboarding) return;
     setAuthView(null);
     const intent = pendingIntentRef.current;
@@ -179,7 +179,7 @@ export default function App() {
       }
     }
     if (view === 'workspace' && callbackReturn) router.navigate('homepage');
-  }, [authView, authStatus, session, needsOnboarding, router, view, callbackReturn]);
+  }, [authView, authStatus, session, profileSettled, needsOnboarding, router, view, callbackReturn]);
 
   // A page load with an unfinished session shows the site, not the steps: the gate
   // belongs to a sign-in attempt (the return from a provider opens it above), and a
@@ -328,7 +328,8 @@ export default function App() {
 
   // Between the provider return and the profile row being read, the menu knows neither
   // the plan nor the account type: it waits instead of claiming "Setup incomplete".
-  const profilePending = Boolean(session) && authStatus === "loading";
+  // The menu must not claim "Setup complete" or "Setup incomplete" before the row is read.
+  const profilePending = Boolean(session) && !profileSettled;
   const userMenu = (
     <UserMenu
       userMenuOpen={userMenuOpen}

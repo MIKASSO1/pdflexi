@@ -83,6 +83,9 @@ type AuthContextValue = {
   ready: boolean;
   profileError: string | null;
   needsOnboarding: boolean;
+  /** False until the profile row for this session has been read: until then nobody knows
+   *  whether the account is finished, so nothing may treat it as done or as missing. */
+  profileSettled: boolean;
   configured: boolean;
   displayName: string | null;
   avatarUrl: string | null;
@@ -649,6 +652,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       profileError,
       needsOnboarding:
         Boolean(session) && profileUserId === session?.user.id && status !== "loading" && !profile?.onboarding_completed,
+      // A session whose row has not been read yet is neither finished nor incomplete: the
+      // provider return lands before the profile write, and reading it as "done" closed
+      // the steps and dropped the user into a menu that knew no account type.
+      profileSettled: !session || (profileUserId === session.user.id && status !== "loading"),
       configured: Boolean(supabase),
       displayName,
       avatarUrl,

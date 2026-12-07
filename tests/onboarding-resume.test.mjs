@@ -27,8 +27,22 @@ test("the account menu claims nothing until the profile row is read", () => {
   assert.match(header, /const setupIncomplete = plan === null && !profilePending;/);
   assert.match(header, /\{!profilePending && \(/);
   assert.match(header, /\{profilePending \|\| plan === null \? \(/);
-  assert.match(app, /const profilePending = Boolean\(session\) && authStatus === "loading";/);
+  // Pending means "the row has not been read for this session", not "the status is loading",
+  // so the menu never shows a finished or an unfinished account before it knows.
+  assert.match(app, /const profilePending = Boolean\(session\) && !profileSettled;/);
   assert.match(app, /profilePending=\{profilePending\}/);
+  const provider = readFileSync(new URL("../src/features/auth/AuthProvider.tsx", import.meta.url), "utf8");
+  assert.match(provider, /profileSettled: !session \|\| \(profileUserId === session\.user\.id && status !== "loading"\)/);
+});
+
+test("a returned session shows one wait screen, never the form or the steps first", () => {
+  assert.match(modal, /const waitingForSession = status === "loading" && finishingOnboarding;/);
+  assert.match(modal, /if \(\(session && !profileSettled\) \|\| waitingForSession\) \{/);
+  assert.ok(
+    modal.indexOf("if ((session && !profileSettled) || waitingForSession) {") <
+      modal.indexOf("finishingOnboarding && session && needsOnboarding"),
+    "the wait screen must render before the finishing screen",
+  );
 });
 
 test("the profile is read before, and apart from, the blocklist gate", () => {

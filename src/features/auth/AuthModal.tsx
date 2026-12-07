@@ -118,7 +118,7 @@ export const MISUSE_WARNING =
   "You are solely responsible for the files you upload and edit. Accounts found to be involved in such misuse will be permanently banned.";
 
 function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props) {
-  const { configured, session, needsOnboarding, profile, oauthError, clearOAuthError, accountBlocked, clearAccountBlocked, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding, previewActivity, status, profileError, retryProfile, signOut } = useAuth();
+  const { configured, session, needsOnboarding, profileSettled, profile, oauthError, clearOAuthError, accountBlocked, clearAccountBlocked, signInWithPassword, signUpWithPassword, signInWithOAuth, resetPassword, resendConfirmation, saveOnboarding, previewActivity, status, profileError, retryProfile, signOut } = useAuth();
   const sheetRef = useRef<HTMLDivElement>(null);
 
   // Auth half
@@ -574,6 +574,29 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
           >
             Sign out
           </button>
+        </div>
+      </div>,
+      document.body,
+    );
+  }
+
+  // A session just landed and its profile has not been read yet: show neither the steps
+  // (they may already be done) nor the sign-in form (nothing to type). One short wait
+  // removes the flash of both before the real screen appears. It also covers the return
+  // from a provider, where the answers are waiting and the session is still being read.
+  const waitingForSession = status === "loading" && finishingOnboarding;
+  if ((session && !profileSettled) || waitingForSession) {
+    return createPortal(
+      <div className="authOverlay">
+        <div className="authSheet authSheet--dense" role="dialog" aria-modal="true" aria-labelledby="auth-title" aria-busy="true" ref={sheetRef}>
+          <div className="authLogo">
+            <img className="authLogoImg" src="/favicon.svg" alt="PDFlexi" width={44} height={44} />
+          </div>
+          <span className="authSpinner" aria-hidden="true" />
+          <h2 className="authTitle authTitle--center" id="auth-title">
+            Signing you in
+          </h2>
+          <p className="authSub authSub--center">Opening your account. This takes a moment.</p>
         </div>
       </div>,
       document.body,
