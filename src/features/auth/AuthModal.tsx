@@ -10,8 +10,16 @@ import { passwordStrength } from "./passwordStrength";
 import AuthAside from "./AuthAside";
 import { pickShowcase } from "../../data/authShowcase";
 import { deviceFingerprint } from "../../lib/deviceFingerprint";
+import {
+  EMAIL_RE,
+  authErrorMessage,
+  mailAppHrefFor,
+  validateAuthFields,
+  type AuthMode,
+} from "./authValidation";
 
-export type AuthMode = "login" | "signup";
+export { authErrorMessage };
+export type { AuthMode };
 
 type Props = {
   initialMode: AuthMode;
@@ -20,7 +28,6 @@ type Props = {
   forceOnboarding?: boolean;
 };
 
-const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const ONBOARDING_DRAFT_KEY = "pdflexi-onboarding-draft";
 
 /** The answers saved before the provider round trip, read without side effects. */
@@ -31,29 +38,6 @@ function peekOnboardingDraft(): unknown {
   } catch {
     return null;
   }
-}
-
-export function authErrorMessage(error: unknown): string {
-  const raw = error instanceof Error ? error.message : String(error ?? "");
-  if (/invalid api key/i.test(raw)) {
-    return "Sign-in is unavailable: the Supabase key in this build was rejected. Save a valid anon key in Vault and rebuild.";
-  }
-  if (/provider is not enabled|unsupported provider/i.test(raw)) {
-    return "That sign-in provider is not enabled on this Supabase project yet. Turn it on under Authentication → Providers in Supabase, then try again.";
-  }
-  if (/invalid login credentials/i.test(raw)) return "That email and password do not match an account.";
-  if (/email not confirmed/i.test(raw)) return "Confirm your email first — check the inbox we sent the link to.";
-  if (/user already registered/i.test(raw)) return "An account already exists for that email. Sign in instead.";
-  if (/password should be at least/i.test(raw)) return "Passwords need at least 6 characters.";
-  if (/rate limit|too many/i.test(raw)) return "Too many attempts. Wait a minute and try again.";
-  if (/unable to exchange external code|exchange external code/i.test(raw)) {
-    return `Sign-in could not be completed (${raw}). Supabase swapped your Google code and Google refused it: in Supabase → Authentication → Providers → Google the Authorized redirect URI must be https://<your-project>.supabase.co/auth/v1/callback and the client secret must match. Then sign in again.`;
-  }
-  if (/code verifier|pkce|flow state/i.test(raw)) {
-    return `Sign-in could not be completed (${raw}). The code verifier saved when the Google window opened is missing from this browser: retry here without clearing site data, and allow local storage for pdflexi.vercel.app.`;
-  }
-  if (/failed to fetch|network/i.test(raw)) return "Could not reach the server. Check your connection and try again.";
-  return raw || "Something went wrong. Try again.";
 }
 
 function GoogleMark() {
@@ -277,11 +261,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     setError(null);
     setNotice(null);
 
-    const next: { name?: string; email?: string; password?: string } = {};
-    if (mode === "signup" && name.trim().length < 2) next.name = "Tell us your name (2 characters or more).";
-    if (!EMAIL_RE.test(email.trim())) next.email = "Enter a valid email address.";
-    if (mode === "signup" && password.length < 8) next.password = "Use at least 8 characters.";
-    if (mode === "login" && password.length === 0) next.password = "Enter your password.";
+    const next = validateAuthFields({ mode, name, email, password });
     setFieldErrors(next);
     if (Object.keys(next).length > 0) return;
 
@@ -535,15 +515,7 @@ function AuthModalInner({ initialMode, onClose, forceOnboarding = false }: Props
     }
   };
 
-  const mailAppHref = (() => {
-    const domain = email.trim().split("@")[1]?.toLowerCase() ?? "";
-    if (domain === "gmail.com" || domain === "googlemail.com") return "https://mail.google.com/";
-    if (/outlook\.|hotmail\.|live\.|msn\./.test(domain)) return "https://outlook.live.com/mail/0/";
-    if (/yahoo\./.test(domain)) return "https://mail.yahoo.com/";
-    if (/icloud\.|me\.com$|mac\.com$/.test(domain)) return "https://www.icloud.com/mail";
-    if (/proton\./.test(domain)) return "https://mail.proton.me/";
-    return `mailto:${email.trim()}`;
-  })();
+  const mailAppHref = mailAppHrefFor(email);
 
   // A profile that could not be read is not an unfinished sign-up. Say so and give the
   // two ways out: read it again, or drop the session that cannot be opened.

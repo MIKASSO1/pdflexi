@@ -1,8 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
 
-const modal = readFileSync(new URL("../src/features/auth/AuthModal.tsx", import.meta.url), "utf8");
+const modal = readAuthModalSource();
 const header = readFileSync(new URL("../src/components/Header.tsx", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
 

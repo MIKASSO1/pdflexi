@@ -2,9 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { passwordStrength } from "../src/features/auth/passwordStrength.ts";
+import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
 
 const css = readFileSync(new URL("../src/styles/auth.css", import.meta.url), "utf8");
-const modal = readFileSync(new URL("../src/features/auth/AuthModal.tsx", import.meta.url), "utf8");
+const modal = readAuthModalSource();
 
 test("password strength: empty and short passwords are weak", () => {
   assert.equal(passwordStrength("").level, "weak");
