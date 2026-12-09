@@ -1,11 +1,31 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
+// The account pages used to live in one file; they are now split across modules,
+// so this scan reads the whole feature directory in a stable order.
+async function readAccountSource() {
+  const root = "src/features/account";
+  const files = [];
+  const walk = async (dir) => {
+    const entries = await readdir(new URL(`../${dir}`, import.meta.url), { withFileTypes: true });
+    for (const entry of entries) {
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) await walk(path);
+      else if (/\.tsx?$/.test(entry.name)) files.push(path);
+    }
+  };
+  await walk(root);
+  files.sort();
+  const parts = [];
+  for (const file of files) parts.push(await read(file));
+  return parts.join("\n");
+}
+
 test("Company Settings exposes every requested section and control", async () => {
-  const source = await read("src/features/account/AccountPages.tsx");
+  const source = await readAccountSource();
   const company = source.slice(source.indexOf("const COMPANY_SECTIONS"), source.indexOf("const WORKSPACE_SECTIONS"));
   for (const label of ["Company Profile", "Team Members", "Billing & Subscription", "Security", "API & Integrations", "Usage & Limits"]) {
     assert.match(company, new RegExp(`label: "${label}"`));
@@ -19,7 +39,7 @@ test("Company Settings exposes every requested section and control", async () =>
 });
 
 test("Workspace Settings exposes every requested section and default", async () => {
-  const source = await read("src/features/account/AccountPages.tsx");
+  const source = await readAccountSource();
   const workspace = source.slice(source.indexOf("const WORKSPACE_SECTIONS"), source.indexOf("PLAN_SEATS"));
   for (const label of ["General", "Members", "Default Settings", "File Settings", "Notifications"]) {
     assert.match(workspace, new RegExp(`label: "${label}"`));

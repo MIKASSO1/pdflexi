@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
-import { useAuth } from "../../../auth/AuthProvider";
 import { supabase } from "../../../../lib/supabaseClient";
+import { useAuth } from "../../../auth/AuthProvider";
 import { Card } from "../../components/AccountCard";
 import { Field } from "../../components/AccountField";
 import {
