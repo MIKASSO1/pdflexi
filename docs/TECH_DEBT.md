@@ -2,17 +2,31 @@
 
 ## Source-string assertions in tests
 
-Three tests read source code as single-line literal text instead of behaviour:
+Four tests read source code as single-line literal text instead of behaviour:
 
 - tests/onboarding-resume.test.mjs
 - tests/company-activity.test.mjs
 - tests/device-fingerprint.test.mjs
+- tests/profiles-api.test.mjs
 
-This forces prettier-ignore on:
+This forces prettier-ignore on (`src/`, six directives):
 
-- src/features/auth/hooks/useAuthModalState.ts:52
-- src/features/auth/hooks/useAuthModalState.ts:117
-- src/features/auth/hooks/useSignUp.ts:209
+- src/features/auth/hooks/useAuthModalState.ts:52 — guards `finishingOnboarding` (onboarding-resume)
+- src/features/auth/hooks/useAuthModalState.ts:117 — guards `onboardingLocked` (profiles-api)
+- src/features/auth/hooks/useSignUp.ts:221 — guards the activity-scan call (device-fingerprint)
+- src/features/auth/session/authCallback.ts:69 — guards `exchangeCodeForSession` with the flow id (profiles-api)
+- src/features/auth/session/authCallback.ts:83 — guards `setSession` (profiles-api)
+- src/features/auth/session/authCallback.ts:89 — guards `verifyOtp` (profiles-api)
+
+src/features/auth/AuthProvider.tsx also stays in `.prettierignore`: the line it holds,
+`profileSettled` at src/features/auth/AuthProvider.tsx:58, is asserted as single-line
+source text by tests/onboarding-resume.test.mjs. The test's sibling single-line
+assertion, `profilePending`, lives in src/App.tsx:340, which is listed separately.
+
+tests/helpers/auth-provider-source.mjs concatenates the provider shell and its
+`session/`, `guards/` and `actions/` modules in the pre-split file order, so the
+source-reading assertions still match after the split. Delete the helper together
+with these tests when they are rewritten.
 
 Fix later in a dedicated task: rewrite these tests to assert behaviour or export values, not source text. Then remove the prettier-ignore lines.
 
