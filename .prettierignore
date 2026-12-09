@@ -1,7 +1,6 @@
 # Files that predate the formatting gate. Delete a line as its file is formatted.
 # 70 files at the Task 0 baseline (2026-12-09); new and changed files must pass prettier.
 PLAN.md
-src/App.tsx
 src/components/CarouselArrows.tsx
 src/components/Header.tsx
 src/components/MyFiles.tsx

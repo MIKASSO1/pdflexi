@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
+import { readShellSource } from "./helpers/shell-source.mjs";
 import * as ast from "./helpers/source-ast.mjs";
 import ts from "typescript";
 
@@ -151,7 +152,7 @@ test("account_type only accepts the two values the UI maps to", { skip }, () => 
 test("google sign-in drives the header and onboarding from the session", () => {
   const src = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
   const header = src("src/components/Header.tsx");
-  const app = src("src/App.tsx");
+  const app = readShellSource();
   const provider = ast.loadSource("src/features/auth");
   const modal = readAuthModalSource();
   const client = src("src/lib/supabaseClient.ts");
@@ -192,7 +193,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
     ast.callsNamed(provider, "setOauthError").some(({ node }) => ast.sameCode(node.arguments[0], "redirect.error")),
     "a failed callback reaches the sheet as an oauth error",
   );
-  assert.match(app, /if \(oauthError \|\| accountBlocked\) setAuthView/);
+  assert.match(app, /if \(oauthError \|\| accountBlocked\)\s*setAuthView/);
   assert.match(app, /if \(signingIn\) setAuthView/);
   // The session gate asks the database, and keeps working before 0014 is applied by
   // asking the preflight that already exists; only its explicit block flag counts.
@@ -317,7 +318,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   // Returned from Google with an incomplete profile: the sheet stays open with the
   // steps, and a deep link does not jump into the workspace before they are finished.
   assert.match(app, /if \(!session \|\| needsOnboarding\) return;/);
-  assert.match(app, /setAuthView\('login'\)/);
+  assert.match(app, /setAuthView\(["']login["']\)/);
   assert.match(app, /forceOnboarding=\{profileEdit\}/);
 
   // The sheet must survive a failed exchange: it closes only when a session exists,
@@ -326,7 +327,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   // A provider return keeps the sheet only until the profile says "finished": closing
   // before that check let a Google/Microsoft/GitHub return skip the sign-up steps, and
   // closing while the row was unread dropped the person into a menu with no account type.
-  assert.match(app, /if \(authStatus !== 'ready' \|\| !profileSettled \|\| needsOnboarding\) return;/);
+  assert.match(app, /if \(authStatus !== ["']ready["'] \|\| !profileSettled \|\| needsOnboarding\) return;/);
   // A verifier-missing failure is retried without the flow id, and the leftovers are
   // cleared so the next attempt does not inherit a spent verifier.
   assert.ok(
@@ -351,9 +352,12 @@ test("google sign-in drives the header and onboarding from the session", () => {
 
   // Signing in no longer throws the person into the file studio: the editor opens only
   // when the sign-in carried a file intent, and a callback that lands there goes home.
-  assert.match(app, /router\.navigate\('workspace'\);\s*\n\s*return;/);
-  assert.match(app, /if \(view === 'workspace' && callbackReturn\) router\.navigate\('homepage'\)/);
+  assert.match(app, /router\.navigate\(["']workspace["']\);\s*\n\s*return;/);
+  assert.match(app, /if \(view === ["']workspace["'] && callbackReturn\) router\.navigate\(["']homepage["']\)/);
   // The workspace branch renders the auth gate: without it #root went inert with no
   // sheet on screen, which made the whole studio look frozen.
-  assert.match(app, /<Workspace ref=\{wsRef\}[\s\S]{0,600}\{authModal\}/);
+  assert.match(
+    app,
+    /<Workspace[\s\S]*?ref=\{workspace\.wsRef\}[\s\S]*?\{authModal\}/,
+  );
 });
