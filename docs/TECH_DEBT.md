@@ -18,6 +18,7 @@ Consequences:
 - `src/features/auth/AuthProvider.tsx` is removed from `.prettierignore` and now prettier-checked like the rest of `src/`.
 - `tests/helpers/auth-provider-source.mjs` (the order-dependent concatenating helper) is deleted; `tests/helpers/auth-modal-source.mjs` remains for the regex assertions that do not depend on formatting.
 - Each converted assertion was mutation-tested: breaking the guarded call, flag or ordering made exactly that test fail.
+- A few existence-only assertions (`onAuthStateChange`, `try`/`catch`) were not individually mutation-tested because they verify that the construct is present, not a value. Revisit in a later task if needed.
 - `tests/auth-provider.test.mjs` line budget raised from 150 to 170 because prettier reflows the provider's imports and destructuring; `AuthProvider.tsx` is 156 lines and still only a shell (context, provider, `useAuth`).
 
 The `typescript` package (already a devDependency) is used at test time.
