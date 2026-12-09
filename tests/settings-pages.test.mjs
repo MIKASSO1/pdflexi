@@ -24,9 +24,29 @@ async function readAccountSource() {
   return parts.join("\n");
 }
 
+// Slice out a top-level `const NAME = [...]` definition from wherever it lives in the
+// merged source, instead of relying on alphabetical file order (e.g. stopping at
+// PLAN_SEATS, whose file only happens to sort after WorkspaceSettingsPage today).
+function extractArrayConst(source, name) {
+  const start = source.indexOf(`const ${name}`);
+  assert.notEqual(start, -1, `const ${name} not found in src/features/account`);
+  // Skip a type annotation like `: SettingsSection[]` by starting at the `[` after `=`.
+  const eq = source.indexOf("=", start);
+  const open = source.indexOf("[", eq);
+  let depth = 0;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === "[") depth++;
+    else if (source[i] === "]") {
+      depth--;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  assert.fail(`const ${name} array is never closed`);
+}
+
 test("Company Settings exposes every requested section and control", async () => {
   const source = await readAccountSource();
-  const company = source.slice(source.indexOf("const COMPANY_SECTIONS"), source.indexOf("const WORKSPACE_SECTIONS"));
+  const company = extractArrayConst(source, "COMPANY_SECTIONS");
   for (const label of ["Company Profile", "Team Members", "Billing & Subscription", "Security", "API & Integrations", "Usage & Limits"]) {
     assert.match(company, new RegExp(`label: "${label}"`));
   }
@@ -40,7 +60,7 @@ test("Company Settings exposes every requested section and control", async () =>
 
 test("Workspace Settings exposes every requested section and default", async () => {
   const source = await readAccountSource();
-  const workspace = source.slice(source.indexOf("const WORKSPACE_SECTIONS"), source.indexOf("PLAN_SEATS"));
+  const workspace = extractArrayConst(source, "WORKSPACE_SECTIONS");
   for (const label of ["General", "Members", "Default Settings", "File Settings", "Notifications"]) {
     assert.match(workspace, new RegExp(`label: "${label}"`));
   }
