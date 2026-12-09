@@ -41,7 +41,7 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
   const [notifications, setNotifications] = useState<{ id: number; title: string; time: string; read: boolean }[]>([]);
   const unreadCount = notifications.filter((n) => !n.read).length;
   return (
-    <div className="headerFixed" style={{ height: "57px", boxSizing: "border-box", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", padding: "0 16px", background: headerBg, borderBottom: `1px solid ${headerBorder}`, position: "fixed", top: 0, left: "280px", right: "56px", zIndex: 100, fontFamily: "'Inter',sans-serif", letterSpacing: "-0.01em" }}>
+    <div className="headerFixed siteTopBar" style={{ height: "57px", boxSizing: "border-box", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", padding: "0 16px", background: headerBg, borderBottom: `1px solid ${headerBorder}`, position: "fixed", top: 0, left: "280px", right: "56px", zIndex: 100, fontFamily: "'Inter',sans-serif", letterSpacing: "-0.01em" }}>
       <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
         <button onClick={() => setMobileMenuOpen(true)} aria-label="Menu" style={{ width: "40px", height: "40px", borderRadius: "8px", background: "transparent", border: "none", cursor: "pointer", display: "grid", placeItems: "center" }} className="hamburgerBtn">
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke={headerText} strokeWidth="1.5" strokeLinecap="round"><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></svg>

@@ -29,15 +29,17 @@ export type RightBarProps = {
   showSettingsPopup: boolean;
   showHelpPopup: boolean;
   navTo: (view: "homepage" | "how" | "plans" | "privacy" | "terms" | "why-private") => void;
+  /** Current page, so the rail marks which of its top links is active. */
+  view: string;
 };
 
 export function RightBar(props: RightBarProps) {
   const {
     sideBg, sideBorder, isSun, isCanvasSun, isLight, rightActive, setRightActive, rightHover, setRightHover, setTheme,
-    setShowSettingsPopup, setShowHelpPopup, setUserMenuOpen, copiedEmail, setCopiedEmail,
+    setShowSettingsPopup, setShowHelpPopup, copiedEmail, setCopiedEmail,
     settingsLang, setSettingsLang, settingsNotifications, setSettingsNotifications,
     middleCard, middleCardBorder, middleBg, middleText, middleMuted,
-    showSettingsPopup, showHelpPopup, navTo,
+    showSettingsPopup, showHelpPopup, navTo, view,
   } = props;
 
   const rightSidebarStyle: React.CSSProperties = { width: "56px", background: sideBg, borderLeft: `1px solid ${sideBorder}`, flexDirection: "column", alignItems: "center", padding: "12px 0", justifyContent: "space-between", height: "100vh", position: "fixed", top: 0, right: 0, bottom: 0, zIndex: 90, flexShrink: 0 };
@@ -56,11 +58,13 @@ export function RightBar(props: RightBarProps) {
     transition: "all 0.2s ease",
   });
   const rightLabelStyle = (key: string, accent: string, active: boolean): React.CSSProperties => ({
-    fontSize: "8.5px",
+    fontSize: "8px",
     fontWeight: 600,
-    lineHeight: 1,
+    lineHeight: 1.1,
     textAlign: "center",
-    whiteSpace: "nowrap",
+    whiteSpace: "normal",
+    maxWidth: "46px",
+    letterSpacing: "-0.2px",
     color: active || rightHover === key ? accent : rightMuted,
   });
   const rightItemWrap: React.CSSProperties = { display: "flex", flexDirection: "column", alignItems: "center", gap: "3px" };
@@ -69,6 +73,27 @@ export function RightBar(props: RightBarProps) {
     <>
     <aside className="rightBar" style={rightSidebarStyle}>
       <div style={{ display: "flex", flexDirection: "column", gap: "10px", alignItems: "center", paddingTop: "8px" }}>
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px", alignItems: "center" }}>
+          <div style={rightItemWrap} onMouseEnter={() => setRightHover('workspace')} onMouseLeave={() => setRightHover(null)}>
+            <button onClick={() => navTo('homepage')} title="Workspace" aria-current={view === 'homepage' ? 'page' : undefined} style={rightIconStyle('workspace', "#2563EB", view === 'homepage')}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5" /><rect x="14" y="3" width="7" height="7" rx="1.5" /><rect x="3" y="14" width="7" height="7" rx="1.5" /><rect x="14" y="14" width="7" height="7" rx="1.5" /></svg>
+            </button>
+            <span style={rightLabelStyle('workspace', "#2563EB", view === 'homepage')}>Workspace</span>
+          </div>
+          <div style={rightItemWrap} onMouseEnter={() => setRightHover('how')} onMouseLeave={() => setRightHover(null)}>
+            <button onClick={() => navTo('how')} title="How it works" aria-current={view === 'how' ? 'page' : undefined} style={rightIconStyle('how', "#2563EB", view === 'how')}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>
+            </button>
+            <span style={{ ...rightLabelStyle('how', "#2563EB", view === 'how'), whiteSpace: "normal", lineHeight: 1.15, maxWidth: "44px" }}>How it works</span>
+          </div>
+          <div style={rightItemWrap} onMouseEnter={() => setRightHover('plans')} onMouseLeave={() => setRightHover(null)}>
+            <button onClick={() => navTo('plans')} title="Plans" aria-current={view === 'plans' ? 'page' : undefined} style={rightIconStyle('plans', "#7C3AED", view === 'plans')}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><rect x="2" y="5" width="20" height="14" rx="2" /><path d="M2 10h20" /></svg>
+            </button>
+            <span style={rightLabelStyle('plans', "#7C3AED", view === 'plans')}>Plans</span>
+          </div>
+        </div>
+        <div style={{ width: "20px", height: "1px", background: "#BFDBFE", margin: "4px 0" }} />
         <div style={rightItemWrap} onMouseEnter={() => setRightHover(isSun ? 'moon' : 'sun')} onMouseLeave={() => setRightHover(null)}>
           <button onClick={() => { setTheme(themeForToggle(isSun)); setRightActive(isSun ? 'moon' : 'sun'); }} title={isSun ? "Moon mode" : "Sun mode"} style={rightIconStyle(isSun ? 'moon' : 'sun', isSun ? "#4F46E5" : "#F59E0B", true)}>
             {isSun ? (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" /></svg>) : (<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="4" /><path d="M12 2v2" /><path d="M12 20v2" /><path d="m4.93 4.93 1.41 1.41" /><path d="m17.66 17.66 1.41 1.41" /><path d="M2 12h2" /><path d="M20 12h2" /><path d="m6.34 17.66-1.41 1.41" /><path d="m19.07 4.93-1.41 1.41" /></svg>)}
@@ -82,12 +107,6 @@ export function RightBar(props: RightBarProps) {
           </button>
           <span style={rightLabelStyle('private', "#22C55E", rightActive === 'private')}>Private</span>
         </div>
-        <div style={rightItemWrap} onMouseEnter={() => setRightHover('quick')} onMouseLeave={() => setRightHover(null)}>
-          <button onClick={() => setRightActive('quick')} title="Quick actions" style={rightIconStyle('quick', "#F59E0B", rightActive === 'quick')}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" /></svg>
-          </button>
-          <span style={rightLabelStyle('quick', "#F59E0B", rightActive === 'quick')}>Quick</span>
-        </div>
         <div style={rightItemWrap} onMouseEnter={() => setRightHover('invite')} onMouseLeave={() => setRightHover(null)}>
           <button onClick={() => setRightActive('invite')} title="Invite" style={rightIconStyle('invite', "#7C3AED", rightActive === 'invite')}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="10" cy="8" r="4" /><path d="M3 20c0-3.6 3.1-6 7-6 1.6 0 3 .4 4.1 1.1" /><path d="M17 15v6" /><path d="M14 18h6" /></svg>
@@ -96,12 +115,6 @@ export function RightBar(props: RightBarProps) {
         </div>
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: "10px", alignItems: "center", paddingBottom: "8px" }}>
-        <div style={rightItemWrap} onMouseEnter={() => setRightHover('settings')} onMouseLeave={() => setRightHover(null)}>
-          <button onClick={() => { setRightActive('settings'); setShowSettingsPopup(true); setUserMenuOpen(false); setShowHelpPopup(false); }} title="Settings" style={rightIconStyle('settings', "#2563EB", rightActive === 'settings' || showSettingsPopup)}>
-            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="3" /><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" /></svg>
-          </button>
-          <span style={rightLabelStyle('settings', "#2563EB", rightActive === 'settings' || showSettingsPopup)}>Settings</span>
-        </div>
         <div style={rightItemWrap} onMouseEnter={() => setRightHover('help')} onMouseLeave={() => setRightHover(null)}>
           <button onClick={() => { setRightActive('help'); setShowHelpPopup(true); setShowSettingsPopup(false); }} title="Help" style={rightIconStyle('help', "#06B6D4", rightActive === 'help')}>
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>

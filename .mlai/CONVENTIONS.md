@@ -6,6 +6,11 @@
 - Before finishing, stop the servers and background commands you started; long-lived work goes in a job or the preview.
 - Report a test, build or fix as passing only after running it in the same task; quote the command and its result, and write "Not verified:" otherwise.
 
+## Desktop shell
+- There is no horizontal header on desktop (≥1101px): `.siteTopBar` in `GUTTER_CSS` hides `Header.tsx`, and `.mainResponsive` drops its 57px top padding. Below 1101px the header stays as the phone-only bar (menu, account, Get Started).
+- Left sidebar: `withStickyCta()` in `src/App.tsx` wraps `<Sidebar>` in a scroll column plus a fixed footer (Get Started + Sign In when logged out, account button when logged in). The aside itself is `overflow: hidden`.
+- Right rail top links (Workspace / How it works / Plans) live in `src/features/shell/RightBar.tsx` and highlight off the current `view`; Quick and Settings icons were removed on purpose.
+
 ## Auth and onboarding
 - The live sign-up sheet and its 3-stage onboarding (account type → purpose/industry → interests) are in `src/features/auth/AuthModal.tsx`. `OnboardingModal.tsx` is legacy and not imported anywhere; change `AuthModal`.
 - Account types: UI says "Company account" / "Personal account"; the database stores `account_type` as `enterprise` / `personal`.

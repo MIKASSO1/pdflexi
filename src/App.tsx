@@ -373,7 +373,31 @@ export default function App() {
     />
   );
 
-  const sidebarContent = <Sidebar isSun={true} sideText={sideText} sideMuted={sideMuted} sideFaint={sideFaint} sideCard={sideCard} sideCardBorder={sideCardBorder} setMobileMenuOpen={setMobileMenuOpen} accountType={accountType} setAccountType={setAccountType} setChat={setChat} freeOpen={freeOpen} setFreeOpen={setFreeOpen} proOpen={proOpen} setProOpen={setProOpen} handleToolClick={handleToolClick} goWorkspace={goWorkspace} navTo={navTo} sidebarRecentOpen={sidebarRecentOpen} setSidebarRecentOpen={setSidebarRecentOpen} activeTool={activeTool} />;
+  // DESKTOP SHELL: the horizontal bar is phone-only now, so the desktop sidebar keeps one
+  // fixed door under the scrolling list — Get Started for a visitor, the account menu otherwise.
+  const sidebarFooter = !authReady ? null : isLoggedIn ? (
+    <button onClick={handleUserClick} title="Account menu" style={{ display: "flex", alignItems: "center", gap: "8px", width: "100%", background: sideCard, border: `1px solid ${sideCardBorder}`, borderRadius: "10px", padding: "7px 10px", cursor: "pointer", color: sideText, fontFamily: "inherit", textAlign: "left" }}>
+      {avatarUrl ? (
+        <img src={avatarUrl} alt="" style={{ width: "26px", height: "26px", borderRadius: "999px", objectFit: "cover", flexShrink: 0 }} />
+      ) : (
+        <span style={{ width: "26px", height: "26px", borderRadius: "999px", background: "#7C3AED", color: "#FFFFFF", display: "grid", placeItems: "center", fontSize: "11px", fontWeight: 700, flexShrink: 0 }}>{(displayName || "Y").slice(0, 1).toUpperCase()}</span>
+      )}
+      <span style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", fontSize: "12.5px", fontWeight: 600 }}>{displayName || "Your account"}</span>
+      <span style={{ color: sideMuted, fontSize: "10px" }}>▲</span>
+    </button>
+  ) : (
+    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+      <button onClick={() => setAuthView("signup")} style={{ background: "#22D3EE", color: "#0B3A56", borderRadius: "999px", padding: "9px 16px", fontSize: "13.5px", fontWeight: 700, border: "none", cursor: "pointer", letterSpacing: "-0.01em", boxShadow: "0 0 0 1px rgba(34,211,238,0.5), 0 4px 16px rgba(34,211,238,0.35)" }}>Get Started</button>
+      <button onClick={() => setAuthView("login")} style={{ background: "transparent", border: `1px solid ${sideCardBorder}`, borderRadius: "999px", padding: "7px 16px", fontSize: "12px", fontWeight: 600, color: sideText, cursor: "pointer", fontFamily: "inherit" }}>Sign In</button>
+    </div>
+  );
+  const withStickyCta = (inner: React.ReactNode) => (
+    <div className="sidebarShell" style={{ display: "flex", flexDirection: "column", height: "100%", minHeight: 0 }}>
+      <div className="leftSidebarScroll" style={{ flex: "1 1 auto", minHeight: 0, overflowY: "auto", overflowX: "hidden", overscrollBehaviorY: "contain", WebkitOverflowScrolling: "touch" }}>{inner}</div>
+      {sidebarFooter ? <div className="sidebarStickyFooter" style={{ flexShrink: 0, borderTop: `1px solid ${sideCardBorder}`, background: sideBg, boxShadow: "0 -8px 18px rgba(0,0,0,0.05)", padding: "12px 16px" }}>{sidebarFooter}</div> : null}
+    </div>
+  );
+  const sidebarContent = withStickyCta(<Sidebar isSun={true} sideText={sideText} sideMuted={sideMuted} sideFaint={sideFaint} sideCard={sideCard} sideCardBorder={sideCardBorder} setMobileMenuOpen={setMobileMenuOpen} accountType={accountType} setAccountType={setAccountType} setChat={setChat} freeOpen={freeOpen} setFreeOpen={setFreeOpen} proOpen={proOpen} setProOpen={setProOpen} handleToolClick={handleToolClick} goWorkspace={goWorkspace} navTo={navTo} sidebarRecentOpen={sidebarRecentOpen} setSidebarRecentOpen={setSidebarRecentOpen} activeTool={activeTool} />);
 
   // Mobile drawers (left menu and Tools menu) invert the side panel: Sun = dark, Moon = light.
   // The desktop panels keep the palette above; only the phone versions read these.
@@ -391,7 +415,7 @@ export default function App() {
     </div>
   );
 
-  const leftSidebarStyle: React.CSSProperties = { width: "280px", background: sideBg, borderRight: `1px solid ${sideBorder}`, flexDirection: "column", position: "fixed", top: 0, left: 0, bottom: 0, height: "100vh", minHeight: 0, overflowY: "auto", overflowX: "hidden", overscrollBehaviorY: "contain", WebkitOverflowScrolling: "touch", flexShrink: 0, display: "flex", zIndex: 90 };
+  const leftSidebarStyle: React.CSSProperties = { width: "280px", background: sideBg, borderRight: `1px solid ${sideBorder}`, flexDirection: "column", position: "fixed", top: 0, left: 0, bottom: 0, height: "100vh", minHeight: 0, overflow: "hidden", overflowX: "hidden", overscrollBehaviorY: "contain", flexShrink: 0, display: "flex", zIndex: 90 };
   const rightBar = (
     <RightBar
       sideBg={sideBg}
@@ -421,6 +445,7 @@ export default function App() {
       showSettingsPopup={showSettingsPopup}
       showHelpPopup={showHelpPopup}
       navTo={navTo}
+      view={view}
     />
   );
   // Plans is a modal over the site: the page underneath stays mounted and visible
