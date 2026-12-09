@@ -27,5 +27,3 @@ jobs:
       - run: npm test --if-present
       - run: npm run build --if-present
       - run: npm run format:check --if-present
-        # Temporarily non-blocking until legacy formatting debt is cleaned in a dedicated task.
-        continue-on-error: true
