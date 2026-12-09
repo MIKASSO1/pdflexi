@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { readShellSource } from "./helpers/shell-source.mjs";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -76,9 +77,9 @@ test("the workspace is named on the phone header", () => {
 // Regression: a cold editor chunk left the whole page blank. There must be a visible
 // loading placeholder instead of an empty Suspense fallback.
 test("the editor chunk shows a loading placeholder, never a blank page", () => {
-  const app = read("src/App.tsx");
+  const app = readShellSource();
   assert.doesNotMatch(app, /<Suspense fallback=\{null\}>/);
-  assert.match(app, /<Suspense fallback=\{<div[^>]*>Opening the workspace/);
+  assert.match(app, /<Suspense[\s\S]*?fallback=\{[\s\S]*?<div[\s\S]*?Opening the workspace/);
 });
 
 // Regression: the SECTION 6 cards used plain green line icons, so they read as

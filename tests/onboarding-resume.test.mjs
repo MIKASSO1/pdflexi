@@ -2,12 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
+import { readShellSource } from "./helpers/shell-source.mjs";
 import ts from "typescript";
 import * as ast from "./helpers/source-ast.mjs";
 
 const modal = readAuthModalSource();
 const header = readFileSync(new URL("../src/components/Header.tsx", import.meta.url), "utf8");
-const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+const app = readShellSource();
 const provider = ast.loadSource("src/features/auth");
 const modalState = ast.loadSource("src/features/auth/hooks/useAuthModalState.ts");
 
@@ -96,5 +97,5 @@ test("no half-second flash of the signed-out site while a session is restored", 
   assert.match(index, /\[\?&\]\(code\|error_description\)=/);
   // And it can never trap the page if the session read never answers.
   assert.match(index, /setTimeout\(function\(\)\{document\.documentElement\.classList\.remove\("auth-booting"\)\},10000\)/);
-  assert.match(app, /if \(authStatus === 'loading'\) return;\n\s*document\.documentElement\.classList\.remove\('auth-booting'\);/);
+  assert.match(app, /if \(authStatus === ["']loading["']\) return;\s*document\.documentElement\.classList\.remove\(["']auth-booting["']\);/);
 });
