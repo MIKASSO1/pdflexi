@@ -202,10 +202,10 @@ export function useSignUpFlow(options: SignUpOptions) {
     // Before the email is confirmed there is no session, so the write-side RPC cannot
     // run yet. Ask the database to scan the sentence now; the email step is only
     // reached for an accepted answer. The preflight writes nothing.
+    // prettier-ignore because tests/device-fingerprint.test.mjs asserts this line as single-line source text
     if (!session) {
       setSaving(true);
       try {
-        // one line: device-fingerprint.test.mjs
         // prettier-ignore
         const answer = await previewActivity(activity.trim(), email.trim() || null, await deviceFingerprint());
         if (answer.decision === "rejected") {
