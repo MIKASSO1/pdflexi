@@ -65,7 +65,10 @@ export function useSignUpFlow(options: SignUpOptions) {
   } = auth;
 
   const prefill = forceOnboarding ? profile : null;
+  // Answers given before the email is confirmed have no session to save into; they
+  // ride in localStorage and are written the moment the confirmed session lands.
   const [draftOnboarding, setDraftOnboarding] = useState(false);
+  // Where the account was created, so step 1 can go back to it.
   const [entryScreen, setEntryScreen] = useState<Screen>("providers");
   const [stage, setStage] = useState<ObStage>("accountType");
   const [accountType, setAccountType] = useState<
@@ -84,6 +87,8 @@ export function useSignUpFlow(options: SignUpOptions) {
   );
   const [purpose, setPurpose] = useState(() => prefill?.personal_purpose ?? "");
   const [remember, setRemember] = useState(true);
+  // Company verification (Step 2): one declared field of work. The server scans
+  // it, so the form collects the words and nothing else.
   const [activity, setActivity] = useState("");
   const [activityError, setActivityError] = useState<string | null>(null);
   // A refusal is final for this sign-up: once the database rejects the field of
@@ -99,6 +104,9 @@ export function useSignUpFlow(options: SignUpOptions) {
   const [otherActive, setOtherActive] = useState(() =>
     Boolean(prefill?.interest_other),
   );
+  // A provider chosen on the sign-up screen: the steps run first, and the round trip
+  // starts only after they pass, so nothing is created with Google/GitHub/Microsoft
+  // before the activity has been checked.
   const [pendingProvider, setPendingProvider] = useState<OAuthProvider | null>(
     null,
   );
@@ -160,6 +168,8 @@ export function useSignUpFlow(options: SignUpOptions) {
     return () => window.clearTimeout(timer);
   }, [resendLeft]);
 
+  // A session that has not finished the steps cannot close the sheet: the account
+  // exists at the provider, and these steps are the only way into the site.
   const onboardingLocked =
     Boolean(session) && needsOnboarding && !forceOnboarding;
   const stageIndex =
@@ -499,6 +509,7 @@ export function useSignUpFlow(options: SignUpOptions) {
 
 const ONBOARDING_DRAFT_KEY = "pdflexi-onboarding-draft";
 
+/** The answers saved before the provider round trip, read without side effects. */
 function peekOnboardingDraft() {
   try {
     const raw =
