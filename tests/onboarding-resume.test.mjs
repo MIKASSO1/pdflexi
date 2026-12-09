@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
+import { readAuthProviderSource } from "./helpers/auth-provider-source.mjs";
 
 const modal = readAuthModalSource();
 const header = readFileSync(new URL("../src/components/Header.tsx", import.meta.url), "utf8");
@@ -32,7 +33,7 @@ test("the account menu claims nothing until the profile row is read", () => {
   // so the menu never shows a finished or an unfinished account before it knows.
   assert.match(app, /const profilePending = Boolean\(session\) && !profileSettled;/);
   assert.match(app, /profilePending=\{profilePending\}/);
-  const provider = readFileSync(new URL("../src/features/auth/AuthProvider.tsx", import.meta.url), "utf8");
+  const provider = readAuthProviderSource();
   assert.match(provider, /profileSettled: !session \|\| \(profileUserId === session\.user\.id && status !== "loading"\)/);
 });
 
@@ -47,7 +48,7 @@ test("a returned session shows one wait screen, never the form or the steps firs
 });
 
 test("the profile is read before, and apart from, the blocklist gate", () => {
-  const provider = readFileSync(new URL("../src/features/auth/AuthProvider.tsx", import.meta.url), "utf8");
+  const provider = readAuthProviderSource();
   // A slow or failing blocklist call must not leave the account looking empty.
   assert.ok(
     provider.indexOf("void loadProfile(userId);") < provider.indexOf("await checkAccountBlock()"),

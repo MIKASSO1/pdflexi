@@ -3,13 +3,14 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
+import { readAuthProviderSource } from "./helpers/auth-provider-source.mjs";
 
 // The activity decision belongs to the database. These assertions keep the client
 // a renderer: one sentence in, a decision out, no rule logic and no table access.
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const step = read("src/features/auth/CompanyComplianceStep.tsx");
 const modal = readAuthModalSource();
-const provider = read("src/features/auth/AuthProvider.tsx");
+const provider = readAuthProviderSource();
 const migration = read("supabase/migrations/0010_activity_blocklist.sql");
 const css = read("src/styles/auth.css");
 
