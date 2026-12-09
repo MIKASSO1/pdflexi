@@ -2,15 +2,24 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
-import { readAuthProviderSource } from "./helpers/auth-provider-source.mjs";
+import ts from "typescript";
+import * as ast from "./helpers/source-ast.mjs";
 
 const modal = readAuthModalSource();
 const header = readFileSync(new URL("../src/components/Header.tsx", import.meta.url), "utf8");
 const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+const provider = ast.loadSource("src/features/auth");
+const modalState = ast.loadSource("src/features/auth/hooks/useAuthModalState.ts");
 
 test("the sheet starts on the finishing screen when saved answers exist", () => {
   // First paint after the provider return: no step screen at all.
-  assert.match(modal, /useState\(\(\) => peekOnboardingDraft\(\) !== null\)/);
+  assert.ok(
+    ast.findWhere(modalState, (n) =>
+      ts.isCallExpression(n) && n.expression.getText() === "useState" &&
+      ast.sameCode(n.arguments[0], "() => peekOnboardingDraft() !== null"),
+    ).length > 0,
+    "finishingOnboarding is seeded from the saved draft",
+  );
   assert.match(modal, /finishingOnboarding && session && needsOnboarding/);
   assert.match(modal, /Finishing your account/);
   // The finishing screen renders before the steps branch.
@@ -33,8 +42,13 @@ test("the account menu claims nothing until the profile row is read", () => {
   // so the menu never shows a finished or an unfinished account before it knows.
   assert.match(app, /const profilePending = Boolean\(session\) && !profileSettled;/);
   assert.match(app, /profilePending=\{profilePending\}/);
-  const provider = readAuthProviderSource();
-  assert.match(provider, /profileSettled: !session \|\| \(profileUserId === session\.user\.id && status !== "loading"\)/);
+  assert.ok(
+    ast.findWhere(provider, (n) =>
+      ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === "profileSettled" &&
+      ast.sameCode(n.initializer, '!session || (profileUserId === session.user.id && status !== "loading")'),
+    ).length > 0,
+    "profileSettled is false until the row for this user is read",
+  );
 });
 
 test("a returned session shows one wait screen, never the form or the steps first", () => {
@@ -48,13 +62,21 @@ test("a returned session shows one wait screen, never the form or the steps firs
 });
 
 test("the profile is read before, and apart from, the blocklist gate", () => {
-  const provider = readAuthProviderSource();
   // A slow or failing blocklist call must not leave the account looking empty.
-  assert.ok(
-    provider.indexOf("void loadProfile(userId);") < provider.indexOf("await checkAccountBlock()"),
-    "the profile lookup must start before the blocklist round trip",
-  );
-  assert.match(provider, /try \{\s*blocked = await checkAccountBlock\(\);\s*\} catch \{\s*blocked = null;/);
+  // Inside the gate effect the non-awaited lookup starts before the awaited round trip.
+  const blockFile = ast.loadSource("src/features/auth/guards/accountBlock.ts");
+  const load = ast.findWhere(blockFile, (n) => ast.sameCode(n, "void loadProfile(userId)") && ts.isExpressionStatement(n.parent))[0];
+  const gate = ast.findWhere(blockFile, (n) => ast.sameCode(n, "await checkAccountBlock()"))[0];
+  assert.ok(load, "the profile lookup is started without awaiting");
+  assert.ok(gate, "the gate awaits the blocklist");
+  assert.ok(load && gate && ast.orderedBeforeNested(load.node, gate.node),
+    "the profile lookup must start before the blocklist round trip");
+  const tryStmt = ast.findWhere(provider, (n) => ts.isTryStatement(n) &&
+    n.tryBlock.statements.length === 1 &&
+    ast.sameCode(n.tryBlock.statements[0], "blocked = await checkAccountBlock();") &&
+    n.catchClause && n.catchClause.block.statements.length === 1 &&
+    ast.sameCode(n.catchClause.block.statements[0], "blocked = null;"));
+  assert.ok(tryStmt.length > 0, "a failing blocklist leaves blocked null instead of throwing");
 });
 
 test("no half-second flash of the signed-out site while a session is restored", () => {

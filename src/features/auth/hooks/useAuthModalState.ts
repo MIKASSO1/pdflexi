@@ -48,9 +48,9 @@ export function useAuthModalState({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState<Busy>(null);
-  // prettier-ignore because tests/onboarding-resume.test.mjs asserts this line as single-line source text
-  // prettier-ignore
-  const [finishingOnboarding, setFinishingOnboarding] = useState(() => peekOnboardingDraft() !== null);
+  const [finishingOnboarding, setFinishingOnboarding] = useState(
+    () => peekOnboardingDraft() !== null,
+  );
   const [showcase] = useState(() => pickShowcase());
 
   const passwordMeter = password.length > 0 ? passwordStrength(password) : null;
@@ -113,9 +113,8 @@ export function useAuthModalState({
     setFieldErrors({});
   };
 
-  // prettier-ignore because tests/profiles-api.test.mjs asserts this line as single-line source text
-  // prettier-ignore
-  const onboardingLocked = Boolean(session) && needsOnboarding && !forceOnboarding;
+  const onboardingLocked =
+    Boolean(session) && needsOnboarding && !forceOnboarding;
   const closeIfAllowed = onboardingLocked ? () => {} : onClose;
 
   return {

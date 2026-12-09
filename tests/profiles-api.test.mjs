@@ -3,7 +3,8 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
-import { readAuthProviderSource } from "./helpers/auth-provider-source.mjs";
+import * as ast from "./helpers/source-ast.mjs";
+import ts from "typescript";
 
 // The migrations are written for Supabase, so this suite rebuilds the tiny part
 // of the Supabase environment they depend on (schema auth, auth.users, auth.uid)
@@ -151,7 +152,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   const src = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
   const header = src("src/components/Header.tsx");
   const app = src("src/App.tsx");
-  const provider = readAuthProviderSource();
+  const provider = ast.loadSource("src/features/auth");
   const modal = readAuthModalSource();
   const client = src("src/lib/supabaseClient.ts");
 
@@ -163,17 +164,54 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(client, /detectSessionInUrl: false/);
   assert.match(client, /flowType: "pkce"/);
   // Every callback shape is consumed explicitly, and a failure reaches the sheet.
-  assert.match(provider, /exchangeCodeForSession\(cb\.code, cb\.flowId \? \{ flowId: cb\.flowId \} : undefined\)/);
-  assert.match(provider, /client\.auth\.setSession\(\{ access_token: cb\.accessToken, refresh_token: cb\.refreshToken \}\)/);
-  assert.match(provider, /client\.auth\.verifyOtp\(\{ token_hash: cb\.tokenHash/);
-  assert.match(provider, /setOauthError\(redirect\.error\)/);
+  assert.ok(
+    ast.callsNamed(provider, "client.auth.exchangeCodeForSession").some(({ node }) =>
+      ast.sameCode(node.arguments[0], "cb.code") &&
+      ast.sameCode(node.arguments[1], "cb.flowId ? { flowId: cb.flowId } : undefined"),
+    ),
+    "the PKCE code is exchanged with its conditional flow id",
+  );
+  assert.ok(
+    ast.callsNamed(provider, "client.auth.setSession").some(({ node }) => {
+      const access = ast.propOf(node.arguments[0], "access_token");
+      const refresh = ast.propOf(node.arguments[0], "refresh_token");
+      return access && refresh &&
+        ast.sameCode(access.initializer ?? access, "cb.accessToken") &&
+        ast.sameCode(refresh.initializer ?? refresh, "cb.refreshToken");
+    }),
+    "an implicit callback sets the session from its access and refresh tokens",
+  );
+  assert.ok(
+    ast.callsNamed(provider, "client.auth.verifyOtp").some(({ node }) => {
+      const tokenHash = ast.propOf(node.arguments[0], "token_hash");
+      return tokenHash && ast.sameCode(tokenHash.initializer ?? tokenHash, "cb.tokenHash");
+    }),
+    "an email-OTP callback verifies the token hash",
+  );
+  assert.ok(
+    ast.callsNamed(provider, "setOauthError").some(({ node }) => ast.sameCode(node.arguments[0], "redirect.error")),
+    "a failed callback reaches the sheet as an oauth error",
+  );
   assert.match(app, /if \(oauthError \|\| accountBlocked\) setAuthView/);
   assert.match(app, /if \(signingIn\) setAuthView/);
   // The session gate asks the database, and keeps working before 0014 is applied by
   // asking the preflight that already exists; only its explicit block flag counts.
-  assert.match(provider, /rpc\("compliance_account_block"/);
-  assert.match(provider, /rpc\("compliance_preview_activity"/);
-  assert.match(provider, /answer\.blocked === true/);
+  assert.ok(
+    ast.callsEndingWith(provider, ".rpc").some(({ node }) =>
+      ast.sameCode(node.arguments[0], '"compliance_account_block"'),
+    ),
+    "the session gate asks the compliance_account_block RPC",
+  );
+  assert.ok(
+    ast.callsEndingWith(provider, ".rpc").some(({ node }) =>
+      ast.sameCode(node.arguments[0], '"compliance_preview_activity"'),
+    ),
+    "the session gate falls back to the preflight RPC",
+  );
+  assert.ok(
+    ast.findWhere(provider, (n) => ts.isBinaryExpression(n) && ast.sameCode(n, "answer.blocked === true")).length > 0,
+    "only the explicit block flag counts",
+  );
 
   // Signing up with a provider collects the two answers first; the provider consent
   // screen opens only after the activity passed, and the draft is applied on return.
@@ -193,7 +231,13 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.doesNotMatch(app, /dismissOnboarding|ONBOARDING_DISMISS_KEY/);
   assert.doesNotMatch(app, /if \(!session \|\| !needsOnboarding\) return;/);
   assert.match(app, /const usableSession = Boolean\(session\) && !needsOnboarding;/);
-  assert.match(modal, /const onboardingLocked = Boolean\(session\) && needsOnboarding && !forceOnboarding;/);
+  assert.ok(
+    ast.sameCode(
+      ast.findVarInit(ast.loadSource("src/features/auth/hooks/useAuthModalState.ts"), "onboardingLocked"),
+      "Boolean(session) && needsOnboarding && !forceOnboarding",
+    ),
+    "the sheet cannot be dismissed while onboarding is pending",
+  );
   assert.match(modal, /\{!onboardingLocked && \(/);
   assert.match(modal, /if \(onboardingLocked\) return;/);
   assert.match(modal, /Sign out/);
@@ -204,7 +248,10 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(header, /\{profilePending \|\| plan === null \? \([\s\S]*?\) : isCompanyAccount \? \(/);
 
   // Auth state comes from Supabase, never from a literal user.
-  assert.match(provider, /onAuthStateChange\(/);
+  assert.ok(
+    ast.callsEndingWith(provider, ".onAuthStateChange").length > 0,
+    "auth state comes from Supabase, never from a literal user",
+  );
   assert.doesNotMatch(header, /kamalhohoud2/);
 
   // Signed in: the header shows only the account icon, and the menu carries the account.
@@ -237,9 +284,28 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(app, /email=\{session\?\.user\.email \?\? null\}/);
   // A session with no profile row is "setup incomplete", not a free plan.
   // A lookup started before the steps finished must not overwrite the saved profile.
-  assert.match(provider, /const request = \+\+profileRequest\.current;/);
-  assert.match(provider, /if \(request !== profileRequest\.current\) return;/);
-  assert.match(provider, /profileRequest\.current \+= 1;/);
+  assert.ok(
+    ast.findWhere(provider, (n) =>
+      ts.isPrefixUnaryExpression(n) &&
+      n.operator === ts.SyntaxKind.PlusPlusToken &&
+      ast.sameCode(n.operand, "profileRequest.current"),
+    ).length > 0,
+    "the profile read takes a request number so a stale answer loses",
+  );
+  assert.ok(
+    ast.findWhere(provider, (n) =>
+      ts.isIfStatement(n) && ast.sameCode(n.expression, "request !== profileRequest.current"),
+    ).length > 0,
+    "a stale profile answer is dropped before it reaches state",
+  );
+  assert.ok(
+    ast.findWhere(provider, (n) =>
+      ts.isBinaryExpression(n) &&
+      n.operatorToken.kind === ts.SyntaxKind.PlusEqualsToken &&
+      ast.sameCode(n, "profileRequest.current += 1"),
+    ).length > 0,
+    "resetting the profile bumps the request number",
+  );
   assert.match(app, /plan=\{profile \? profilePlan : null\}/);
   assert.match(header, /const setupIncomplete = plan === null && !profilePending;/);
   // Log out asks for confirmation before it runs (user spec: confirm dialog, not direct).
@@ -263,9 +329,22 @@ test("google sign-in drives the header and onboarding from the session", () => {
   assert.match(app, /if \(authStatus !== 'ready' \|\| !profileSettled \|\| needsOnboarding\) return;/);
   // A verifier-missing failure is retried without the flow id, and the leftovers are
   // cleared so the next attempt does not inherit a spent verifier.
-  assert.match(provider, /exchangeCodeForSession\(cb\.code\)/);
-  assert.match(provider, /clearOrphanedVerifiers\(\)/);
-  assert.match(provider, /console\.warn\("\[auth\] sign-in callback failed:"/);
+  assert.ok(
+    ast.callsNamed(provider, "client.auth.exchangeCodeForSession").some(({ node }) =>
+      node.arguments.length === 1 && ast.sameCode(node.arguments[0], "cb.code"),
+    ),
+    "a verifier-missing failure is retried without the flow id",
+  );
+  assert.ok(
+    ast.callsNamed(provider, "clearOrphanedVerifiers").length > 0,
+    "leftover verifiers are cleared after a failed callback",
+  );
+  assert.ok(
+    ast.callsNamed(provider, "console.warn").some(({ node }) =>
+      ast.sameCode(node.arguments[0], '"[auth] sign-in callback failed:"'),
+    ),
+    "a failed callback is kept on the console with its cause",
+  );
   // The callback reason reaches the sheet as readable text, not a bare provider string.
   assert.match(modal, /setError\(authErrorMessage\(oauthError\)\)/);
   assert.match(modal, /Sign-in could not be completed \(\$\{raw\}\)/);
