@@ -58,9 +58,8 @@ test("readable file size formatting", () => {
 
 // Engine registry (src/core/engines/registry.ts) is imported directly, the same way
 // tests/pdf-merge.test.mjs does.
-const { registerEngine, unregisterEngine, resolveEngine, listEngines } = await import(
-  "../src/core/engines/registry.ts"
-);
+const { registerEngine, unregisterEngine, resolveEngine, listEngines } =
+  await import("../src/core/engines/registry.ts");
 const capability = (overrides) => ({
   id: "merge",
   tier: "free",
@@ -90,7 +89,10 @@ test("a registered engine is listed and resolved for a capability it supports", 
 test("registering the same id twice throws", () => {
   registerEngine(engine("pdf-engine-twice"));
   try {
-    assert.throws(() => registerEngine(engine("pdf-engine-twice")), /already registered/);
+    assert.throws(
+      () => registerEngine(engine("pdf-engine-twice")),
+      /already registered/,
+    );
   } finally {
     unregisterEngine("pdf-engine-twice");
   }
@@ -99,7 +101,10 @@ test("registering the same id twice throws", () => {
 test("a capability is not resolved by an engine that does not support it", () => {
   registerEngine(engine("pdf-engine-picky", () => false));
   try {
-    assert.equal(resolveEngine(capability({ engine: "pdf-engine-picky" })), undefined);
+    assert.equal(
+      resolveEngine(capability({ engine: "pdf-engine-picky" })),
+      undefined,
+    );
   } finally {
     unregisterEngine("pdf-engine-picky");
   }
@@ -107,14 +112,20 @@ test("a capability is not resolved by an engine that does not support it", () =>
 
 test("a capability without an engine, or with an unknown one, resolves to nothing", () => {
   assert.equal(resolveEngine(capability({ engine: null })), undefined);
-  assert.equal(resolveEngine(capability({ engine: "no-such-engine" })), undefined);
+  assert.equal(
+    resolveEngine(capability({ engine: "no-such-engine" })),
+    undefined,
+  );
 });
 
 test("unregistering removes the engine and resolving returns nothing afterwards", () => {
   registerEngine(engine("pdf-engine-gone"));
   unregisterEngine("pdf-engine-gone");
   assert.equal(listEngines().includes("pdf-engine-gone"), false);
-  assert.equal(resolveEngine(capability({ engine: "pdf-engine-gone" })), undefined);
+  assert.equal(
+    resolveEngine(capability({ engine: "pdf-engine-gone" })),
+    undefined,
+  );
 });
 
 test("unregistering an unknown id does not throw", () => {
