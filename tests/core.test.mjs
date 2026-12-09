@@ -20,15 +20,15 @@ const order = (capabilityId, params, provenance = "merge my three PDFs into one"
 });
 
 test("the menu binds every registry capability to exactly one engine operation", () => {
-  assert.equal(menu.size, 30);
+  assert.equal(menu.size, 41);
   assert.deepEqual(issues, []);
   for (const capability of menu.values()) {
     assert.ok(capability.engine, `${capability.id} needs an engine`);
     assert.ok(capability.op, `${capability.id} needs an operation`);
     assert.ok(capability.params, `${capability.id} needs a parameter contract`);
   }
-  assert.equal([...menu.values()].filter((c) => c.tier === "free").length, 20);
-  assert.equal([...menu.values()].filter((c) => c.tier === "pro").length, 10);
+  assert.equal([...menu.values()].filter((c) => c.tier === "free").length, 25);
+  assert.equal([...menu.values()].filter((c) => c.tier === "pro").length, 16);
 });
 
 test("an unknown capability is refused instead of guessed", () => {
