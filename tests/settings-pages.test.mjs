@@ -1,12 +1,52 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import test from "node:test";
 
 const read = (path) => readFile(new URL(`../${path}`, import.meta.url), "utf8");
 
+// The account pages used to live in one file; they are now split across modules,
+// so this scan reads the whole feature directory in a stable order.
+async function readAccountSource() {
+  const root = "src/features/account";
+  const files = [];
+  const walk = async (dir) => {
+    const entries = await readdir(new URL(`../${dir}`, import.meta.url), { withFileTypes: true });
+    for (const entry of entries) {
+      const path = `${dir}/${entry.name}`;
+      if (entry.isDirectory()) await walk(path);
+      else if (/\.tsx?$/.test(entry.name)) files.push(path);
+    }
+  };
+  await walk(root);
+  files.sort();
+  const parts = [];
+  for (const file of files) parts.push(await read(file));
+  return parts.join("\n");
+}
+
+// Slice out a top-level `const NAME = [...]` definition from wherever it lives in the
+// merged source, instead of relying on alphabetical file order (e.g. stopping at
+// PLAN_SEATS, whose file only happens to sort after WorkspaceSettingsPage today).
+function extractArrayConst(source, name) {
+  const start = source.indexOf(`const ${name}`);
+  assert.notEqual(start, -1, `const ${name} not found in src/features/account`);
+  // Skip a type annotation like `: SettingsSection[]` by starting at the `[` after `=`.
+  const eq = source.indexOf("=", start);
+  const open = source.indexOf("[", eq);
+  let depth = 0;
+  for (let i = open; i < source.length; i++) {
+    if (source[i] === "[") depth++;
+    else if (source[i] === "]") {
+      depth--;
+      if (depth === 0) return source.slice(start, i + 1);
+    }
+  }
+  assert.fail(`const ${name} array is never closed`);
+}
+
 test("Company Settings exposes every requested section and control", async () => {
-  const source = await read("src/features/account/AccountPages.tsx");
-  const company = source.slice(source.indexOf("const COMPANY_SECTIONS"), source.indexOf("const WORKSPACE_SECTIONS"));
+  const source = await readAccountSource();
+  const company = extractArrayConst(source, "COMPANY_SECTIONS");
   for (const label of ["Company Profile", "Team Members", "Billing & Subscription", "Security", "API & Integrations", "Usage & Limits"]) {
     assert.match(company, new RegExp(`label: "${label}"`));
   }
@@ -19,8 +59,8 @@ test("Company Settings exposes every requested section and control", async () =>
 });
 
 test("Workspace Settings exposes every requested section and default", async () => {
-  const source = await read("src/features/account/AccountPages.tsx");
-  const workspace = source.slice(source.indexOf("const WORKSPACE_SECTIONS"), source.indexOf("PLAN_SEATS"));
+  const source = await readAccountSource();
+  const workspace = extractArrayConst(source, "WORKSPACE_SECTIONS");
   for (const label of ["General", "Members", "Default Settings", "File Settings", "Notifications"]) {
     assert.match(workspace, new RegExp(`label: "${label}"`));
   }
