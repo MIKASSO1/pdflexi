@@ -1,6 +1,7 @@
 [
   {
     "id": "merge",
+    "legacyId": 1,
     "tier": "free",
     "icon": "combine",
     "name": {
@@ -21,6 +22,7 @@
   },
   {
     "id": "split",
+    "legacyId": 2,
     "tier": "free",
     "icon": "scissors",
     "name": {
@@ -41,6 +43,7 @@
   },
   {
     "id": "compress",
+    "legacyId": 3,
     "tier": "free",
     "icon": "minimize",
     "name": {
@@ -61,6 +64,7 @@
   },
   {
     "id": "pdf-to-word",
+    "legacyId": 4,
     "tier": "free",
     "icon": "file-text",
     "name": {
@@ -81,6 +85,7 @@
   },
   {
     "id": "word-to-pdf",
+    "legacyId": 5,
     "tier": "free",
     "icon": "file-input",
     "name": {
@@ -101,6 +106,7 @@
   },
   {
     "id": "pdf-to-excel",
+    "legacyId": 6,
     "tier": "free",
     "icon": "table",
     "name": {
@@ -121,6 +127,7 @@
   },
   {
     "id": "excel-to-pdf",
+    "legacyId": 7,
     "tier": "free",
     "icon": "sheet",
     "name": {
@@ -141,6 +148,7 @@
   },
   {
     "id": "pdf-to-jpg",
+    "legacyId": 8,
     "tier": "free",
     "icon": "image",
     "name": {
@@ -161,6 +169,7 @@
   },
   {
     "id": "jpg-to-pdf",
+    "legacyId": 9,
     "tier": "free",
     "icon": "images",
     "name": {
@@ -181,6 +190,7 @@
   },
   {
     "id": "delete-pages",
+    "legacyId": 10,
     "tier": "free",
     "icon": "trash",
     "name": {
@@ -201,6 +211,7 @@
   },
   {
     "id": "rotate",
+    "legacyId": 11,
     "tier": "free",
     "icon": "rotate",
     "name": {
@@ -221,6 +232,7 @@
   },
   {
     "id": "reorder",
+    "legacyId": 12,
     "tier": "free",
     "icon": "order",
     "name": {
@@ -241,6 +253,7 @@
   },
   {
     "id": "watermark",
+    "legacyId": 13,
     "tier": "free",
     "icon": "droplet",
     "name": {
@@ -261,6 +274,7 @@
   },
   {
     "id": "page-numbers",
+    "legacyId": 14,
     "tier": "free",
     "icon": "hash",
     "name": {
@@ -281,6 +295,7 @@
   },
   {
     "id": "protect",
+    "legacyId": 15,
     "tier": "free",
     "icon": "lock",
     "name": {
@@ -301,6 +316,7 @@
   },
   {
     "id": "unlock",
+    "legacyId": 16,
     "tier": "free",
     "icon": "unlock",
     "name": {
@@ -321,6 +337,7 @@
   },
   {
     "id": "sign",
+    "legacyId": 17,
     "tier": "free",
     "icon": "pen",
     "name": {
@@ -341,6 +358,7 @@
   },
   {
     "id": "edit-text",
+    "legacyId": 18,
     "tier": "free",
     "icon": "text",
     "name": {
@@ -361,6 +379,7 @@
   },
   {
     "id": "repair",
+    "legacyId": 19,
     "tier": "free",
     "icon": "wrench",
     "name": {
@@ -381,6 +400,7 @@
   },
   {
     "id": "ocr",
+    "legacyId": 20,
     "tier": "free",
     "icon": "scan-text",
     "name": {
@@ -401,6 +421,7 @@
   },
   {
     "id": "chat-pdf",
+    "legacyId": 26,
     "tier": "pro",
     "icon": "messages",
     "name": {
@@ -421,6 +442,7 @@
   },
   {
     "id": "summarize-contract",
+    "legacyId": 27,
     "tier": "pro",
     "icon": "align",
     "name": {
@@ -441,6 +463,7 @@
   },
   {
     "id": "contract-risks",
+    "legacyId": 28,
     "tier": "pro",
     "icon": "shield-alert",
     "name": {
@@ -461,6 +484,7 @@
   },
   {
     "id": "forgery-signals",
+    "legacyId": 29,
     "tier": "pro",
     "icon": "scan",
     "name": {
@@ -481,6 +505,7 @@
   },
   {
     "id": "compare-contracts",
+    "legacyId": 30,
     "tier": "pro",
     "icon": "files",
     "name": {
@@ -501,6 +526,7 @@
   },
   {
     "id": "invoice-excel",
+    "legacyId": 31,
     "tier": "pro",
     "icon": "receipt",
     "name": {
@@ -521,6 +547,7 @@
   },
   {
     "id": "fill-form",
+    "legacyId": 32,
     "tier": "pro",
     "icon": "clipboard",
     "name": {
@@ -541,6 +568,7 @@
   },
   {
     "id": "translate-layout",
+    "legacyId": 33,
     "tier": "pro",
     "icon": "languages",
     "name": {
@@ -561,6 +589,7 @@
   },
   {
     "id": "tailor-cv",
+    "legacyId": 34,
     "tier": "pro",
     "icon": "briefcase",
     "name": {
@@ -581,6 +610,7 @@
   },
   {
     "id": "batch-stamp",
+    "legacyId": 35,
     "tier": "pro",
     "icon": "stamp",
     "name": {
@@ -597,6 +627,237 @@
       "en": "Help me batch-stamp up to 100 documents. Clarify whether legal certification is required.",
       "ar": "ساعدني على ختم حتى 100 وثيقة وحدّد إن كان التصديق القانوني مطلوبًا.",
       "fr": "Aide-moi à tamponner jusqu’à 100 documents. Clarifie le besoin de certification légale."
+    }
+  },
+  {
+    "id": "extract-images",
+    "legacyId": 21,
+    "tier": "free",
+    "icon": "image",
+    "name": {
+      "en": "Extract Images",
+      "ar": "استخراج الصور",
+      "fr": "Extraire les images"
+    },
+    "description": {
+      "en": "Pull every image out of a PDF",
+      "ar": "أخرج كل الصور من ملف PDF.",
+      "fr": "Sortez toutes les images d'un PDF."
+    },
+    "prompt": {
+      "en": "Extract all images from my PDF at their original quality.",
+      "ar": "استخرج كل الصور من ملف PDF بدقتها الأصلية.",
+      "fr": "Extrais toutes les images de mon PDF en qualité originale."
+    }
+  },
+  {
+    "id": "extract-tables-basic",
+    "legacyId": 22,
+    "tier": "free",
+    "icon": "table",
+    "name": {
+      "en": "Extract Tables (Basic)",
+      "ar": "استخراج الجداول (أساسي)",
+      "fr": "Extraire les tableaux (base)"
+    },
+    "description": {
+      "en": "Copy tables into a spreadsheet",
+      "ar": "انقل الجداول إلى جدول بيانات.",
+      "fr": "Copiez les tableaux dans un tableur."
+    },
+    "prompt": {
+      "en": "Extract the tables from my PDF into a spreadsheet.",
+      "ar": "استخرج الجداول من ملف PDF إلى جدول بيانات.",
+      "fr": "Extrais les tableaux de mon PDF vers un tableur."
+    }
+  },
+  {
+    "id": "redact-basic",
+    "legacyId": 23,
+    "tier": "free",
+    "icon": "eye-off",
+    "name": {
+      "en": "Redact Sensitive Info (Basic)",
+      "ar": "حجب المعلومات الحساسة (أساسي)",
+      "fr": "Masquer les infos sensibles (base)"
+    },
+    "description": {
+      "en": "Black out names, numbers and emails",
+      "ar": "احجب الأسماء والأرقام والبريد الإلكتروني.",
+      "fr": "Masquez noms, numéros et e-mails."
+    },
+    "prompt": {
+      "en": "Redact the names and numbers you find in this PDF.",
+      "ar": "احجب الأسماء والأرقام الموجودة في ملف PDF هذا.",
+      "fr": "Masque les noms et les numéros trouvés dans ce PDF."
+    }
+  },
+  {
+    "id": "auto-rename",
+    "legacyId": 24,
+    "tier": "free",
+    "icon": "tag",
+    "name": {
+      "en": "Auto Rename from Title",
+      "ar": "تسمية تلقائية من العنوان",
+      "fr": "Renommage auto d'après le titre"
+    },
+    "description": {
+      "en": "Name the file after what it is",
+      "ar": "سمِّ الملف بحسب عنوانه.",
+      "fr": "Nommez le fichier d'après son titre."
+    },
+    "prompt": {
+      "en": "Rename this file using its title.",
+      "ar": "أعد تسمية هذا الملف باستخدام عنوانه.",
+      "fr": "Renomme ce fichier d'après son titre."
+    }
+  },
+  {
+    "id": "pdf-to-json",
+    "legacyId": 25,
+    "tier": "free",
+    "icon": "braces",
+    "name": {
+      "en": "PDF to JSON (Basic)",
+      "ar": "PDF إلى JSON (أساسي)",
+      "fr": "PDF vers JSON (base)"
+    },
+    "description": {
+      "en": "Structured text and fields, ready for code",
+      "ar": "نص وحقول منظّمة جاهزة للبرمجة.",
+      "fr": "Texte et champs structurés, prêts pour le code."
+    },
+    "prompt": {
+      "en": "Turn this PDF into JSON with its text and fields.",
+      "ar": "حوّل ملف PDF هذا إلى JSON مع نصّه وحقوله.",
+      "fr": "Convertis ce PDF en JSON avec son texte et ses champs."
+    }
+  },
+  {
+    "id": "bank-statement-excel",
+    "legacyId": 36,
+    "tier": "pro",
+    "icon": "landmark",
+    "name": {
+      "en": "Bank Statement to Excel",
+      "ar": "كشف حساب إلى Excel",
+      "fr": "Relevé bancaire vers Excel"
+    },
+    "description": {
+      "en": "Transactions into clean rows",
+      "ar": "حوّل الحركات إلى صفوف مرتّبة.",
+      "fr": "Des transactions en lignes propres."
+    },
+    "prompt": {
+      "en": "Turn my bank statement into a table of transactions.",
+      "ar": "حوّل كشف حسابي إلى جدول بالحركات.",
+      "fr": "Transforme mon relevé bancaire en tableau de transactions."
+    }
+  },
+  {
+    "id": "smart-split-content",
+    "legacyId": 37,
+    "tier": "pro",
+    "icon": "split",
+    "name": {
+      "en": "Smart Split by Content",
+      "ar": "تقسيم ذكي حسب المحتوى",
+      "fr": "Découpage intelligent"
+    },
+    "description": {
+      "en": "Split where the document changes topic",
+      "ar": "اقسم الملف عند تغيّر الموضوع.",
+      "fr": "Coupez là où le document change de sujet."
+    },
+    "prompt": {
+      "en": "Split this PDF where its sections change.",
+      "ar": "اقسم ملف PDF هذا عند تغيّر الأقسام.",
+      "fr": "Découpe ce PDF là où les sections changent."
+    }
+  },
+  {
+    "id": "generate-quiz",
+    "legacyId": 38,
+    "tier": "pro",
+    "icon": "help",
+    "name": {
+      "en": "Generate Quiz & Flashcards",
+      "ar": "توليد اختبار وبطاقات",
+      "fr": "Générer quiz et fiches"
+    },
+    "description": {
+      "en": "Study cards from any document",
+      "ar": "بطاقات مراجعة من أي مستند.",
+      "fr": "Des fiches de révision depuis un document."
+    },
+    "prompt": {
+      "en": "Create a quiz and flashcards from this document.",
+      "ar": "أنشئ اختباراً وبطاقات مراجعة من هذا المستند.",
+      "fr": "Crée un quiz et des fiches de révision à partir de ce document."
+    }
+  },
+  {
+    "id": "simplify-text",
+    "legacyId": 39,
+    "tier": "pro",
+    "icon": "feather",
+    "name": {
+      "en": "Simplify & Rewrite Text",
+      "ar": "تبسيط النص وإعادة صياغته",
+      "fr": "Simplifier et réécrire"
+    },
+    "description": {
+      "en": "Same meaning, plainer words",
+      "ar": "نفس المعنى بكلمات أبسط.",
+      "fr": "Même sens, mots plus simples."
+    },
+    "prompt": {
+      "en": "Simplify this PDF's text so anyone can follow it.",
+      "ar": "بسّط نص ملف PDF هذا ليتبعه أي قارئ.",
+      "fr": "Simplifie le texte de ce PDF pour qu'il soit accessible."
+    }
+  },
+  {
+    "id": "extract-tables-ai",
+    "legacyId": 40,
+    "tier": "pro",
+    "icon": "grid",
+    "name": {
+      "en": "Extract Tables (AI)",
+      "ar": "استخراج الجداول (AI)",
+      "fr": "Extraire les tableaux (IA)"
+    },
+    "description": {
+      "en": "Tables the basic parser misses",
+      "ar": "جداول يعجز عنها المحلّل الأساسي.",
+      "fr": "Les tableaux que l'analyse basique rate."
+    },
+    "prompt": {
+      "en": "Extract every table from this PDF, even the complex ones.",
+      "ar": "استخرج كل الجداول من ملف PDF هذا، حتى المعقّدة.",
+      "fr": "Extrais tous les tableaux de ce PDF, même complexes."
+    }
+  },
+  {
+    "id": "redact-ai",
+    "legacyId": 41,
+    "tier": "pro",
+    "icon": "shield",
+    "name": {
+      "en": "Redact Sensitive Info (AI)",
+      "ar": "حجب المعلومات الحساسة (AI)",
+      "fr": "Masquer les infos sensibles (IA)"
+    },
+    "description": {
+      "en": "Finds what to hide without rules",
+      "ar": "يجد ما يجب حجبه دون قواعد.",
+      "fr": "Trouve quoi masquer sans règles."
+    },
+    "prompt": {
+      "en": "Redact anything sensitive in this PDF.",
+      "ar": "احجب كل ما هو حسّاس في ملف PDF هذا.",
+      "fr": "Masque tout ce qui est sensible dans ce PDF."
     }
   }
 ]

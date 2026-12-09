@@ -34,6 +34,17 @@ const BINDINGS = {
   "translate-layout": { engine: "ai", op: "translateLayout", output: "pdf", requiresAi: true, params: { targetLanguage: { type: "language", required: true } } },
   "tailor-cv": { engine: "ai", op: "tailorCv", output: "text", requiresAi: true, params: { role: { type: "text", min: 3, max: 200, required: true } } },
   "batch-stamp": { engine: "pdf", op: "batchStamp", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 100, required: true }, text: { type: "text", min: 1, max: 120, required: true } } },
+  "extract-images": { engine: "pdf", op: "extractImages", output: "files", requiresAi: false, params: { pages: { type: "pages" } } },
+  "extract-tables-basic": { engine: "pdf", op: "extractTablesBasic", output: "files", requiresAi: false, params: { pages: { type: "pages" } } },
+  "redact-basic": { engine: "pdf", op: "redactBasic", output: "pdf", requiresAi: false, params: { patterns: { type: "record", required: true } } },
+  "auto-rename": { engine: "pdf", op: "autoRename", output: "text", requiresAi: false, params: {} },
+  "pdf-to-json": { engine: "pdf", op: "pdfToJson", output: "json", requiresAi: false, params: { pages: { type: "pages" } } },
+  "bank-statement-excel": { engine: "ai", op: "bankStatementToRows", output: "json", requiresAi: true, params: {} },
+  "smart-split-content": { engine: "ai", op: "smartSplitContent", output: "files", requiresAi: true, params: {} },
+  "generate-quiz": { engine: "ai", op: "generateQuiz", output: "json", requiresAi: true, params: { count: { type: "integer", min: 3, max: 50 } } },
+  "simplify-text": { engine: "ai", op: "simplifyText", output: "text", requiresAi: true, params: { level: { type: "enum", values: ["kid", "teen", "adult"] } } },
+  "extract-tables-ai": { engine: "ai", op: "extractTablesAi", output: "json", requiresAi: true, params: { pages: { type: "pages" } } },
+  "redact-ai": { engine: "ai", op: "redactAi", output: "pdf", requiresAi: true, params: { instructions: { type: "text", min: 3, max: 500, required: true } } },
 };
 
 const issue = (code, message, extra) => ({ code, message, ...extra });
