@@ -2,10 +2,11 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fingerprintInput, hashHex } from "../src/lib/deviceFingerprint.ts";
+import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
 
 const source = readFileSync(new URL("../src/lib/deviceFingerprint.ts", import.meta.url), "utf8");
 const provider = readFileSync(new URL("../src/features/auth/AuthProvider.tsx", import.meta.url), "utf8");
-const modal = readFileSync(new URL("../src/features/auth/AuthModal.tsx", import.meta.url), "utf8");
+const modal = readAuthModalSource();
 
 const signals = {
   userAgent: "Mozilla/5.0 test",

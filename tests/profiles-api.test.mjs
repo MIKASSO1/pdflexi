@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
+import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
 
 // The migrations are written for Supabase, so this suite rebuilds the tiny part
 // of the Supabase environment they depend on (schema auth, auth.users, auth.uid)
@@ -150,7 +151,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   const header = src("src/components/Header.tsx");
   const app = src("src/App.tsx");
   const provider = src("src/features/auth/AuthProvider.tsx");
-  const modal = src("src/features/auth/AuthModal.tsx");
+  const modal = readAuthModalSource();
   const client = src("src/lib/supabaseClient.ts");
 
   // Session survives a refresh on the deployed host: stored locally, PKCE callback.
