@@ -3,14 +3,15 @@ import assert from "node:assert/strict";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
-import { readAuthProviderSource } from "./helpers/auth-provider-source.mjs";
+import * as ast from "./helpers/source-ast.mjs";
+import ts from "typescript";
 
 // The activity decision belongs to the database. These assertions keep the client
 // a renderer: one sentence in, a decision out, no rule logic and no table access.
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 const step = read("src/features/auth/CompanyComplianceStep.tsx");
 const modal = readAuthModalSource();
-const provider = readAuthProviderSource();
+const provider = ast.loadSource("src/features/auth");
 const migration = read("supabase/migrations/0010_activity_blocklist.sql");
 const css = read("src/styles/auth.css");
 
@@ -44,7 +45,15 @@ test("the signup payload sends the sentence, not a classification", () => {
   assert.match(modal, /activity: activity\.trim\(\)/);
   assert.doesNotMatch(modal, /main_industry:/);
   assert.doesNotMatch(modal, /products: declaredProducts/);
-  assert.match(provider, /activity: string/);
+  assert.ok(
+    ast.findWhere(ast.loadSource("src/features/auth/guards/activityPreview.ts"), (n) =>
+      ts.isFunctionDeclaration(n) && n.name?.text === "previewActivity" &&
+      n.parameters.length > 0 &&
+      ts.isIdentifier(n.parameters[0].name) && n.parameters[0].name.text === "activity" &&
+      n.parameters[0].type && n.parameters[0].type.getText() === "string",
+    ).length > 0,
+    "the preflight's first parameter is the raw activity sentence, typed string",
+  );
 });
 
 test("the neutral rejection is the exact sentence the request asks for", () => {
@@ -80,8 +89,16 @@ test("Step 2 asks the database to classify before the email step is shown", () =
   );
   assert.match(saveCompany, /decision === "rejected"[\s\S]{0,160}return;/);
   assert.match(saveCompany, /decision === "invalid"[\s\S]{0,160}return;/);
-  assert.match(provider, /rpc\("compliance_preview_activity"/);
-  assert.match(provider, /p_email/);
+  assert.ok(
+    ast.callsEndingWith(provider, ".rpc").some(({ node }) => ast.sameCode(node.arguments[0], '"compliance_preview_activity"')),
+    "the preflight RPC is the one the request names",
+  );
+  assert.ok(
+    ast.findWhere(provider, (n) =>
+      ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === "p_email",
+    ).length > 0,
+    "the preflight sends the email for the address blocklist",
+  );
 });
 
 test("a rejected sign-up is locked out by address, not only by sentence", () => {

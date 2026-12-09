@@ -65,9 +65,10 @@ export function consumeAuthRedirect(
         return { error: message };
       };
       if (cb.code) {
-        // prettier-ignore because tests/profiles-api.test.mjs asserts this call as single-line source text
-        // prettier-ignore
-        let { error } = await client.auth.exchangeCodeForSession(cb.code, cb.flowId ? { flowId: cb.flowId } : undefined);
+        let { error } = await client.auth.exchangeCodeForSession(
+          cb.code,
+          cb.flowId ? { flowId: cb.flowId } : undefined,
+        );
         // The SDK looks the verifier up in the slot named by ?sb_flow_id and fails fast
         // when that slot is missing. Retry once without the flow id: that path uses the
         // fixed key the SDK dual-writes, which recovers flow ids from older links.
@@ -79,15 +80,17 @@ export function consumeAuthRedirect(
       // Supabase also returns implicit callbacks (#access_token=...) and email links
       // (?token_hash=&type=). Both used to be dropped in silence: no session, no error.
       if (cb.accessToken && cb.refreshToken) {
-        // prettier-ignore because tests/profiles-api.test.mjs asserts this call as single-line source text
-        // prettier-ignore
-        const { error } = await client.auth.setSession({ access_token: cb.accessToken, refresh_token: cb.refreshToken });
+        const { error } = await client.auth.setSession({
+          access_token: cb.accessToken,
+          refresh_token: cb.refreshToken,
+        });
         return error ? failed(error.message) : { error: null };
       }
       if (cb.tokenHash && cb.otpType) {
-        // prettier-ignore because tests/profiles-api.test.mjs asserts this call's opening line as source text
-        // prettier-ignore
-        const { error } = await client.auth.verifyOtp({ token_hash: cb.tokenHash, type: cb.otpType as EmailOtpType });
+        const { error } = await client.auth.verifyOtp({
+          token_hash: cb.tokenHash,
+          type: cb.otpType as EmailOtpType,
+        });
         return error ? failed(error.message) : { error: null };
       }
       return { error: null };

@@ -1,4 +1,10 @@
-import { createContext, useCallback, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useMemo,
+  type ReactNode,
+} from "react";
 import { supabase } from "../../lib/supabaseClient";
 import { signInWithOAuth, signInWithPassword } from "./actions/signIn";
 import { resendConfirmation, signUpWithPassword } from "./actions/signUp";
@@ -29,18 +35,51 @@ const AuthContext = createContext<AuthContextValue | null>(null);
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const profileState = useProfileState();
-  const { profile, status, setStatus, profileError, profileUserId, loadProfile, writeProfile, resetProfile, forgetProfile, setProfile } =
-    profileState;
-  const { session, ready, setReady, oauthError, clearOAuthError } = useSession({ onSignedOut: resetProfile, setStatus });
-  const { retryProfile, refreshProfile, updateProfileFields } = useProfileSession(session, loadProfile, setProfile);
-  const { accountBlocked, setAccountBlocked, checkAccountBlock, clearAccountBlocked } = useAccountBlock(session);
+  const {
+    profile,
+    status,
+    setStatus,
+    profileError,
+    profileUserId,
+    loadProfile,
+    writeProfile,
+    resetProfile,
+    forgetProfile,
+    setProfile,
+  } = profileState;
+  const { session, ready, setReady, oauthError, clearOAuthError } = useSession({
+    onSignedOut: resetProfile,
+    setStatus,
+  });
+  const { retryProfile, refreshProfile, updateProfileFields } =
+    useProfileSession(session, loadProfile, setProfile);
+  const {
+    accountBlocked,
+    setAccountBlocked,
+    checkAccountBlock,
+    clearAccountBlocked,
+  } = useAccountBlock(session);
 
-  useAccountBlockGate({ userId: session?.user.id, loadProfile, checkAccountBlock, resetProfile, setAccountBlocked, setReady });
+  useAccountBlockGate({
+    userId: session?.user.id,
+    loadProfile,
+    checkAccountBlock,
+    resetProfile,
+    setAccountBlocked,
+    setReady,
+  });
 
-  const saveOnboarding = useOnboarding({ session, checkAccountBlock, writeProfile });
+  const saveOnboarding = useOnboarding({
+    session,
+    checkAccountBlock,
+    writeProfile,
+  });
   const signOut = useCallback(() => endSession(forgetProfile), [forgetProfile]);
 
-  const displayName = useMemo(() => displayNameOf(session, profile), [session, profile]);
+  const displayName = useMemo(
+    () => displayNameOf(session, profile),
+    [session, profile],
+  );
   const avatarUrl = useMemo(() => avatarUrlOf(session), [session]);
 
   const value = useMemo<AuthContextValue>(
@@ -51,11 +90,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       ready,
       profileError,
       needsOnboarding:
-        Boolean(session) && profileUserId === session?.user.id && status !== "loading" && !profile?.onboarding_completed,
+        Boolean(session) &&
+        profileUserId === session?.user.id &&
+        status !== "loading" &&
+        !profile?.onboarding_completed,
       // A session whose row has not been read yet is neither finished nor incomplete: the
       // provider return lands before the profile write, and reading it as "done" closed
       // the steps and dropped the user into a menu that knew no account type.
-      profileSettled: !session || (profileUserId === session.user.id && status !== "loading"),
+      profileSettled:
+        !session || (profileUserId === session.user.id && status !== "loading"),
       configured: Boolean(supabase),
       displayName,
       avatarUrl,

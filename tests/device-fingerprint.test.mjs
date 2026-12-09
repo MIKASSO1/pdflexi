@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fingerprintInput, hashHex } from "../src/lib/deviceFingerprint.ts";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
-import { readAuthProviderSource } from "./helpers/auth-provider-source.mjs";
+import * as ast from "./helpers/source-ast.mjs";
+import ts from "typescript";
 
 const source = readFileSync(new URL("../src/lib/deviceFingerprint.ts", import.meta.url), "utf8");
-const provider = readAuthProviderSource();
+const provider = ast.loadSource("src/features/auth");
 const modal = readAuthModalSource();
 
 const signals = {
@@ -36,12 +37,39 @@ test("a different device or browser changes the hash", async () => {
 });
 
 test("the sign-up sends the fingerprint with the preflight", () => {
-  assert.match(modal, /previewActivity\(activity\.trim\(\), email\.trim\(\) \|\| null, await deviceFingerprint\(\)\)/);
-  assert.match(provider, /p_fingerprint: fingerprint \?\? null/);
+  // The fingerprint rides along with the preflight call (AST: argument order and shape).
+  assert.ok(
+    ast.callsNamed(ast.loadSource("src/features/auth/hooks/useSignUp.ts"), "previewActivity").some(({ node }) =>
+      node.arguments.length === 3 &&
+      ast.containsCode(node.arguments[0], "activity.trim()") &&
+      ast.containsCode(node.arguments[1], "email.trim() || null") &&
+      ast.containsCode(node.arguments[2], "await deviceFingerprint()"),
+    ),
+    "the preflight carries activity, email and the device fingerprint",
+  );
+  assert.ok(
+    ast.findWhere(provider, (n) =>
+      ts.isPropertyAssignment(n) && ts.isIdentifier(n.name) && n.name.text === "p_fingerprint",
+    ).some((p) => ast.containsCode(p.node.initializer, "fingerprint ?? null")),
+    "the preflight payload carries the device fingerprint when known",
+  );
 });
 
 test("an older database without the fingerprint argument still answers", () => {
-  assert.match(provider, /code === "PGRST202"[\s\S]{0,220}p_text: activity,[\s\S]{0,80}p_email: email \?\? null,/);
+  // The PGRST202 retry must resend the sentence (and email) without the fingerprint.
+  const preview = ast.callsEndingWith(provider, ".rpc").filter(({ node }) =>
+    ast.sameCode(node.arguments[0], '"compliance_preview_activity"'),
+  );
+  const withFingerprint = preview.filter(({ node }) => ast.propOf(node.arguments[1], "p_fingerprint") !== null);
+  const without = preview.filter(({ node }) => ast.propOf(node.arguments[1], "p_fingerprint") === null);
+  assert.ok(withFingerprint.length >= 1, "one call carries the fingerprint");
+  assert.ok(without.length >= 1, "the retry drops it");
+  for (const call of without) {
+    assert.ok(ast.containsCode(ast.propOf(call.node.arguments[1], "p_text")?.initializer ?? null, "activity"),
+      "the retry still sends the activity sentence");
+    assert.ok(ast.containsCode(ast.propOf(call.node.arguments[1], "p_email")?.initializer ?? null, "email ?? null"),
+      "the retry still sends the email");
+  }
 });
 
 test("the fingerprint is built from visible browser settings only", () => {

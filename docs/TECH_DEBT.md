@@ -2,33 +2,26 @@
 
 ## Source-string assertions in tests
 
-Four tests read source code as single-line literal text instead of behaviour:
+Resolved (2026-12-09, branch `test/format-insensitive-source-assertions`):
+the four tests that read source code as single-line literal text now assert the
+same facts through the TypeScript AST (`tests/helpers/source-ast.mjs`), so
+formatting, line breaks and file order cannot flip a result.
 
 - tests/onboarding-resume.test.mjs
 - tests/company-activity.test.mjs
 - tests/device-fingerprint.test.mjs
 - tests/profiles-api.test.mjs
 
-This forces prettier-ignore on (`src/`, six directives):
+Consequences:
 
-- src/features/auth/hooks/useAuthModalState.ts:52 — guards `finishingOnboarding` (onboarding-resume)
-- src/features/auth/hooks/useAuthModalState.ts:117 — guards `onboardingLocked` (profiles-api)
-- src/features/auth/hooks/useSignUp.ts:221 — guards the activity-scan call (device-fingerprint)
-- src/features/auth/session/authCallback.ts:69 — guards `exchangeCodeForSession` with the flow id (profiles-api)
-- src/features/auth/session/authCallback.ts:83 — guards `setSession` (profiles-api)
-- src/features/auth/session/authCallback.ts:89 — guards `verifyOtp` (profiles-api)
+- All six `prettier-ignore` directives in `src/` are gone (`grep -r prettier-ignore src/` is empty).
+- `src/features/auth/AuthProvider.tsx` is removed from `.prettierignore` and now prettier-checked like the rest of `src/`.
+- `tests/helpers/auth-provider-source.mjs` (the order-dependent concatenating helper) is deleted; `tests/helpers/auth-modal-source.mjs` remains for the regex assertions that do not depend on formatting.
+- Each converted assertion was mutation-tested: breaking the guarded call, flag or ordering made exactly that test fail.
+- A few existence-only assertions (`onAuthStateChange`, `try`/`catch`) were not individually mutation-tested because they verify that the construct is present, not a value. Revisit in a later task if needed.
+- `tests/auth-provider.test.mjs` line budget raised from 150 to 170 because prettier reflows the provider's imports and destructuring; `AuthProvider.tsx` is 156 lines and still only a shell (context, provider, `useAuth`).
 
-src/features/auth/AuthProvider.tsx also stays in `.prettierignore`: the line it holds,
-`profileSettled` at src/features/auth/AuthProvider.tsx:58, is asserted as single-line
-source text by tests/onboarding-resume.test.mjs. The test's sibling single-line
-assertion, `profilePending`, lives in src/App.tsx:340, which is listed separately.
-
-tests/helpers/auth-provider-source.mjs concatenates the provider shell and its
-`session/`, `guards/` and `actions/` modules in the pre-split file order, so the
-source-reading assertions still match after the split. Delete the helper together
-with these tests when they are rewritten.
-
-Fix later in a dedicated task: rewrite these tests to assert behaviour or export values, not source text. Then remove the prettier-ignore lines.
+The `typescript` package (already a devDependency) is used at test time.
 
 ## Pre-existing landing page UI issues (not caused by this branch)
 
