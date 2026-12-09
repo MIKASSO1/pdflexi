@@ -24,6 +24,10 @@ export type MoreNavigationItem = {
   en: string;
   icon: string;
   more: true;
+  // Carries no capability data: these stay undefined so list rendering can read
+  // color and tier from either member of the union.
+  color?: string;
+  tier?: string;
 };
 
 export type ToolPresentation = { en: string; icon: string; color: string };

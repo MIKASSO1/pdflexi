@@ -1,8 +1,8 @@
 import { runCapability } from "../../core/engines/setup";
 
-const MERGE_TOOL_ID = 1;
-
-export const isMergeTool = (tool: { id?: number } | null | undefined): boolean => tool?.id === MERGE_TOOL_ID;
+// Merge is identified by its capability id, never by a display name or a list position.
+export const isMergeTool = (tool: { capabilityId?: string } | null | undefined): boolean =>
+  tool?.capabilityId === "merge";
 
 const pickPdfFiles = (): Promise<File[]> =>
   new Promise((resolve) => {

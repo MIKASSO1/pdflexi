@@ -2,6 +2,7 @@
 // registry, and the presentation layer must stay display-only.
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 
 import registryJson from "../src/data/capabilities.json" with { type: "json" };
 import {
@@ -145,4 +146,80 @@ test("dropping a capability from the registry fails the catalog build", () => {
     () => buildToolCatalog(registry, toolPresentation),
     /merge is bound but not in the registry/,
   );
+});
+
+// The home grid and the click logic must resolve tools by capability identity,
+// never by list number or English display name.
+const homePageSource = readFileSync(
+  new URL("../src/features/home/HomePage.tsx", import.meta.url),
+  "utf8",
+);
+const mergeToolSource = readFileSync(
+  new URL("../src/features/home/mergeTool.ts", import.meta.url),
+  "utf8",
+);
+const appShellSource = readFileSync(
+  new URL("../src/features/shell/AppShell.tsx", import.meta.url),
+  "utf8",
+);
+
+const HOME_CARDS = [
+  "merge",
+  "split",
+  "compress",
+  "sign",
+  "summarize-contract",
+  "translate-layout",
+];
+
+test("every home card carries a capabilityId that exists in the registry", () => {
+  const ids = [
+    ...homePageSource.matchAll(/capabilityId:\s*"([a-z0-9-]+)"/g),
+  ].map((match) => match[1]);
+  assert.deepEqual(ids, HOME_CARDS);
+  for (const id of ids) {
+    assert.ok(officialIds.includes(id), `home card ${id} is not a capability`);
+    assert.ok(
+      toolByCapabilityId.has(id),
+      `home card ${id} is not in the catalog`,
+    );
+  }
+});
+
+test("home cards take tier and identity from the catalog, not from numbers", () => {
+  assert.doesNotMatch(homePageSource, /\{\s*id:\s*\d+,\s*en:/);
+  assert.doesNotMatch(homePageSource, /key=\{t\.id\}/);
+  assert.doesNotMatch(homePageSource, /handleToolClick\(t\)/);
+  assert.match(homePageSource, /toolByCapabilityId\.get\(t\.capabilityId\)/);
+});
+
+test("merge is recognised by capabilityId, never by list position", () => {
+  assert.match(mergeToolSource, /capabilityId === "merge"/);
+  assert.doesNotMatch(mergeToolSource, /MERGE_TOOL_ID/);
+  assert.doesNotMatch(mergeToolSource, /\bid\s*===\s*1\b/);
+});
+
+test("pro classification comes from the tier, never from the display name", () => {
+  assert.doesNotMatch(appShellSource, /PRO_TOOL_NAMES/);
+  assert.match(appShellSource, /tool\.tier === "pro"/);
+  assert.doesNotMatch(appShellSource, /has\(tool\.en\)/);
+});
+
+test("modified tool surfaces never test tool.en in a condition", () => {
+  const files = [
+    "../src/components/Sidebar.tsx",
+    "../src/features/shell/AppShell.tsx",
+    "../src/features/home/HomePage.tsx",
+    "../src/features/workspace/Workspace.tsx",
+    "../src/features/workspace/WorkspaceChatPanel.tsx",
+    "../src/features/workspace/useWorkspace.ts",
+  ];
+  for (const file of files) {
+    const source = readFileSync(new URL(file, import.meta.url), "utf8");
+    assert.doesNotMatch(
+      source,
+      /tool\.en\s*(===|!==|==|!=)/,
+      `${file} classifies by display name`,
+    );
+  }
 });
