@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
+import { readAuthProviderSource } from "./helpers/auth-provider-source.mjs";
 
 // The migrations are written for Supabase, so this suite rebuilds the tiny part
 // of the Supabase environment they depend on (schema auth, auth.users, auth.uid)
@@ -150,7 +151,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   const src = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
   const header = src("src/components/Header.tsx");
   const app = src("src/App.tsx");
-  const provider = src("src/features/auth/AuthProvider.tsx");
+  const provider = readAuthProviderSource();
   const modal = readAuthModalSource();
   const client = src("src/lib/supabaseClient.ts");
 

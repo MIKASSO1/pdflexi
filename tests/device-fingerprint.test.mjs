@@ -3,9 +3,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { fingerprintInput, hashHex } from "../src/lib/deviceFingerprint.ts";
 import { readAuthModalSource } from "./helpers/auth-modal-source.mjs";
+import { readAuthProviderSource } from "./helpers/auth-provider-source.mjs";
 
 const source = readFileSync(new URL("../src/lib/deviceFingerprint.ts", import.meta.url), "utf8");
-const provider = readFileSync(new URL("../src/features/auth/AuthProvider.tsx", import.meta.url), "utf8");
+const provider = readAuthProviderSource();
 const modal = readAuthModalSource();
 
 const signals = {
