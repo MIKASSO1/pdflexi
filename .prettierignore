@@ -17,7 +17,6 @@ src/data/showcase.ts
 src/features/account/AccountPages.tsx
 src/features/admin/BlockedIdentitiesPage.tsx
 src/features/auth/AccountTypeStep.tsx
-src/features/auth/AuthModal.tsx
 src/features/auth/AuthProvider.tsx
 src/features/auth/CompanyComplianceStep.tsx
 src/features/auth/EnterpriseIndustryStep.tsx

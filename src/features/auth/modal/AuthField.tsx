@@ -67,7 +67,7 @@ export function PasswordField({
   onChange: (value: string) => void;
   showPassword: boolean;
   onToggleShow: () => void;
-  passwordMeter: Meter;
+  passwordMeter: Meter | null;
   error?: string;
 }) {
   return (

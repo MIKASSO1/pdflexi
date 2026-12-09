@@ -11,4 +11,3 @@ export function sheetClassName(screen: Screen): string {
 
 // Inline spacing used by the onboarding steps.
 export const stepActionStyle = { marginTop: 18 };
-export const stepRowStyle = { display: "flex", gap: 10, marginTop: 18 };
