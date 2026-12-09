@@ -83,9 +83,11 @@ export function useSignUpFlow(options: SignUpOptions) {
     () => prefill?.workspace_name ?? "",
   );
   const [companyName, setCompanyName] = useState(
-    () => prefill?.company_name ?? "",
+    () => prefill?.workspace_name ?? "",
   );
-  const [purpose, setPurpose] = useState(() => prefill?.personal_purpose ?? "");
+  const [purpose, setPurpose] = useState(
+    () => prefill?.personal_purpose || "work",
+  );
   const [remember, setRemember] = useState(true);
   // Company verification (Step 2): one declared field of work. The server scans
   // it, so the form collects the words and nothing else.
