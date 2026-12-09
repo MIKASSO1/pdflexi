@@ -67,6 +67,5 @@ tests/pdf-merge.test.mjs
 tests/plans-compare.test.mjs
 tests/profiles-api.test.mjs
 tests/refusal-memory.test.mjs
-tests/registry.test.mjs
 tests/settings-pages.test.mjs
 vite.config.ts
