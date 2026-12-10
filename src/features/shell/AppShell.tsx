@@ -5,7 +5,12 @@ import { createRouter } from "../../app/router";
 import { planOf } from "../../lib/accountData";
 import { getFileInfo } from "../../data/showcase";
 import { consumeGuestRun, rememberGuestWork } from "../../lib/guestSession";
-import { isMergeTool, runMergeFromPicker } from "../home/mergeTool";
+import {
+  isMergeTool,
+  isRunnablePdfTool,
+  runMergeFromPicker,
+  runPdfToolFromPicker,
+} from "../home/mergeTool";
 import type { WorkspaceHandle } from "../workspace/Workspace";
 import { toFileRef } from "../workspace/constants";
 import { useTheme } from "../../ui/ThemeProvider";
@@ -157,6 +162,11 @@ export function AppShell() {
         return;
       }
       alert(t("workspace.proLock", undefined, { tool: tool.en }));
+      return;
+    }
+    if (isRunnablePdfTool(tool) && tool.capabilityId !== "merge") {
+      // split and rotate run through the same picker + engine path as merge.
+      void runPdfToolFromPicker(tool.capabilityId);
       return;
     }
     if (isMergeTool(tool)) {

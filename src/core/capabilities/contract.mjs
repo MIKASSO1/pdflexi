@@ -5,7 +5,7 @@ export const CONTRACT_VERSION = 1;
 
 const BINDINGS = {
   merge: { engine: "pdf", op: "merge", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 2, max: 10, required: true } } },
-  split: { engine: "pdf", op: "split", output: "files", requiresAi: false, params: { mode: { type: "enum", values: ["ranges", "each"], required: true }, pages: { type: "pages" } } },
+  split: { engine: "pdf", op: "split", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, mode: { type: "enum", values: ["ranges", "each"], required: true }, pages: { type: "pages" } } },
   compress: { engine: "pdf", op: "compress", output: "pdf", requiresAi: false, params: { level: { type: "enum", values: ["low", "medium", "high"] } } },
   "pdf-to-word": { engine: "convert", op: "pdfToWord", output: "files", requiresAi: false, params: {} },
   "word-to-pdf": { engine: "convert", op: "wordToPdf", output: "pdf", requiresAi: false, params: {} },
@@ -14,7 +14,7 @@ const BINDINGS = {
   "pdf-to-jpg": { engine: "pdf", op: "pdfToImages", output: "files", requiresAi: false, params: { pages: { type: "pages" } } },
   "jpg-to-pdf": { engine: "convert", op: "imagesToPdf", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 10, required: true } } },
   "delete-pages": { engine: "pdf", op: "deletePages", output: "pdf", requiresAi: false, params: { pages: { type: "pages", required: true } } },
-  rotate: { engine: "pdf", op: "rotate", output: "pdf", requiresAi: false, params: { pages: { type: "pages", required: true }, angle: { type: "enum", values: [90, 180, 270], required: true } } },
+  rotate: { engine: "pdf", op: "rotate", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages", required: true }, angle: { type: "enum", values: [90, 180, 270], required: true } } },
   reorder: { engine: "pdf", op: "reorder", output: "pdf", requiresAi: false, params: { order: { type: "order", required: true } } },
   watermark: { engine: "pdf", op: "watermark", output: "pdf", requiresAi: false, params: { text: { type: "text", min: 1, max: 120, required: true }, opacity: { type: "number", min: 0.05, max: 1 }, position: { type: "enum", values: ["center", "top", "bottom", "diagonal"] } } },
   "page-numbers": { engine: "pdf", op: "pageNumbers", output: "pdf", requiresAi: false, params: { start: { type: "integer", min: 1, max: 9999 }, position: { type: "enum", values: ["top-left", "top-center", "top-right", "bottom-left", "bottom-center", "bottom-right"] } } },

@@ -72,7 +72,7 @@ test("a wrong value type is rejected", () => {
       validateOrder(
         {
           capabilityId: "rotate",
-          params: { pages: [1], angle: "90" },
+          params: { files: ["a.pdf"], pages: [1], angle: "90" },
           provenance: "rotate it",
         },
         menu,
