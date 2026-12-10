@@ -11,6 +11,9 @@ export type ToolCatalogItem = {
   legacyId: number;
   tier: Tier;
   en: string;
+  // The shortened label the editor has always shown for the page-editing tools
+  // ("Sign" for Sign PDF). Optional: every other tool shows its full name.
+  shortLabel?: string;
   icon: string;
   color: string;
   engine: string;
@@ -30,15 +33,26 @@ export type MoreNavigationItem = {
   tier?: string;
 };
 
-export type ToolPresentation = { en: string; icon: string; color: string };
+export type ToolPresentation = {
+  en: string;
+  // Short label the editor shows instead of the full name (page-editing tools).
+  shortLabel?: string;
+  icon: string;
+  color: string;
+};
 
 // PRESENTATION ONLY — temporary until the copy and the icons move to the
 // translation files. Never a source of identity, tier or order: a missing entry
 // or an entry for an unknown capability makes the catalog fail to build.
 export const toolPresentation: Record<string, ToolPresentation> = {
-  merge: { en: "Merge PDF", icon: "🔗", color: "#7C3AED" },
-  split: { en: "Split PDF", icon: "✂️", color: "#2563EB" },
-  compress: { en: "Compress PDF", icon: "🗜️", color: "#D97706" },
+  merge: { en: "Merge PDF", shortLabel: "Merge", icon: "🔗", color: "#7C3AED" },
+  split: { en: "Split PDF", shortLabel: "Split", icon: "✂️", color: "#2563EB" },
+  compress: {
+    en: "Compress PDF",
+    shortLabel: "Compress",
+    icon: "🗜️",
+    color: "#D97706",
+  },
   "pdf-to-word": { en: "PDF to Word", icon: "📄", color: "#2563EB" },
   "word-to-pdf": { en: "Word to PDF", icon: "📝", color: "#059669" },
   "pdf-to-excel": { en: "PDF to Excel", icon: "📊", color: "#059669" },
@@ -52,8 +66,13 @@ export const toolPresentation: Record<string, ToolPresentation> = {
   "page-numbers": { en: "Page Numbers", icon: "🔢", color: "#7C3AED" },
   protect: { en: "Protect PDF", icon: "🛡️", color: "#D97706" },
   unlock: { en: "Unlock PDF", icon: "🔑", color: "#D97706" },
-  sign: { en: "Sign PDF", icon: "✍️", color: "#7C3AED" },
-  "edit-text": { en: "Edit PDF", icon: "✏️", color: "#2563EB" },
+  sign: { en: "Sign PDF", shortLabel: "Sign", icon: "✍️", color: "#7C3AED" },
+  "edit-text": {
+    en: "Edit PDF",
+    shortLabel: "Edit",
+    icon: "✏️",
+    color: "#2563EB",
+  },
   repair: { en: "Repair PDF", icon: "🛠️", color: "#DC2626" },
   ocr: { en: "OCR - Extract Text", icon: "👁️", color: "#4F46E5" },
   "extract-images": {
@@ -185,6 +204,7 @@ export function buildToolCatalog(
       legacyId: entry.legacyId,
       tier: capability.tier,
       en: display.en,
+      shortLabel: display.shortLabel,
       icon: display.icon,
       color: display.color,
       engine: capability.engine,
@@ -224,3 +244,14 @@ export const toolByLegacyId = new Map<number, ToolCatalogItem>(
 
 export const toolKey = (tool: ToolCatalogItem | MoreNavigationItem): string =>
   "capabilityId" in tool ? tool.capabilityId : `more-${tool.id}`;
+
+// Display is always derived from the capability id: no caller stores or compares a
+// tool name. An unknown or absent id has no label, so the UI falls back to its own
+// wording ("Free Tools", "AI Tools") instead of showing a stale name.
+export const toolLabel = (capabilityId: string | null): string =>
+  (capabilityId && toolByCapabilityId.get(capabilityId)?.en) || "";
+
+export const toolShortLabel = (capabilityId: string | null): string => {
+  const tool = capabilityId ? toolByCapabilityId.get(capabilityId) : undefined;
+  return tool ? (tool.shortLabel ?? tool.en) : "";
+};

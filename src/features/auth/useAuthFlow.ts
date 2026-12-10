@@ -27,7 +27,7 @@ type AuthFlowParams = {
   router: ReturnType<typeof createRouter>;
   view: ViewName;
   file: FileIntakeState;
-  setActiveTool: (tool: string) => void;
+  setActiveTool: (tool: string | null) => void;
 };
 
 // Every effect that reacts to the session: the account gate, provider returns,

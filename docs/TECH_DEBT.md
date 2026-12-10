@@ -27,6 +27,12 @@ The `typescript` package (already a devDependency) is used at test time.
 
 toolCatalog.ts throws at module load if catalog data is inconsistent; CI catches this before main, but a runtime fallback (error boundary) should be considered when the UI error handling task comes.
 
+## Workspace tool identity (task 5-2b)
+
+- The default export format is fixed per capability in `src/features/workspace/exportTarget.ts`; when the engines are built, bind the export to the contract's `output` field. Twelve tools currently take the "Edit PDF" export format, and moving to `output` changes which format they offer first.
+- Inside the editor, every user sees the PRO upgrade message, including paying subscribers; the subscription check belongs to the payment stage.
+- `guestSession.ts:45` can still save a file name into the `tool` field. Reading it is now protected by `normalizeStoredTool` (an unknown value becomes `null`), but the write is not fixed yet. Deferred.
+
 ## Pre-existing landing page UI issues (not caused by this branch)
 
 - Overlap at 1440px: "See Plans", "Merge files, extract invoice d..."
