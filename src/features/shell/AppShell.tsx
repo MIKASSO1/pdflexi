@@ -5,7 +5,12 @@ import { createRouter } from "../../app/router";
 import { planOf } from "../../lib/accountData";
 import { getFileInfo } from "../../data/showcase";
 import { consumeGuestRun, rememberGuestWork } from "../../lib/guestSession";
-import { isMergeTool, isRunnablePdfTool, runMergeFromPicker, runPdfToolFromPicker } from "../home/mergeTool";
+import {
+  isMergeTool,
+  isRunnablePdfTool,
+  runMergeFromPicker,
+  runPdfToolFromPicker,
+} from "../home/mergeTool";
 import type { WorkspaceHandle } from "../workspace/Workspace";
 import { toFileRef } from "../workspace/constants";
 import { useTheme } from "../../ui/ThemeProvider";
