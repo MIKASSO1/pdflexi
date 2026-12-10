@@ -1,6 +1,6 @@
 export type WorkspaceHandle = {
   goWorkspace: (name: string, msg?: string) => void;
-  loadFileForEdit: (f: any) => void;
+  loadFileForEdit: (f: File) => void;
 };
 
 export type WorkspaceProps = {
@@ -8,7 +8,7 @@ export type WorkspaceProps = {
   fileName: string;
   setFileName: (n: string) => void;
   setView: (v: string) => void;
-  initialFile?: any;
+  initialFile?: File | null;
   initialMsg?: string;
   onConsumed?: () => void;
   onLogout?: () => void;
