@@ -3,7 +3,7 @@ import { useAuth } from "../auth/AuthProvider";
 import type { ViewName } from "../../app/router";
 import { createRouter } from "../../app/router";
 import { planOf } from "../../lib/accountData";
-import { proTools, getFileInfo } from "../../data/showcase";
+import { getFileInfo } from "../../data/showcase";
 import { consumeGuestRun, rememberGuestWork } from "../../lib/guestSession";
 import { isMergeTool, runMergeFromPicker } from "../home/mergeTool";
 import type { WorkspaceHandle } from "../workspace/Workspace";
@@ -16,12 +16,6 @@ import { useAuthFlow } from "../auth/useAuthFlow";
 import { useTypewriter } from "../home/useTypewriter";
 import { buildShellElements } from "./shellElements";
 import { renderAppRoutes } from "./AppRoutes";
-
-const PRO_TOOL_NAMES = new Set(
-  proTools
-    .filter((tool: { more?: boolean; en: string }) => !tool.more)
-    .map((tool: { en: string }) => tool.en),
-);
 
 // FIX-V12-SHARP: mobile-only VECTOR page. The blur was NEVER about pixels:
 // a bitmap (PNG/canvas) always blurs when CSS zoom shrinks it.
@@ -142,11 +136,12 @@ export function AppShell() {
   const handleToolClick = (tool: {
     en: string;
     more?: boolean;
-    id?: number;
+    capabilityId?: string;
+    tier?: string;
   }) => {
     setActiveTool(tool.en);
     setMobileMenuOpen(false);
-    const isPro = Boolean(tool.more) || PRO_TOOL_NAMES.has(tool.en);
+    const isPro = Boolean(tool.more) || tool.tier === "pro";
     if (isPro) {
       // PRO tools need an account and a plan; ask in the sheet, never a bare alert, and
       // keep the file + tool so signing in returns to the same tool.

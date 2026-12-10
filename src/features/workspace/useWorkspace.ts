@@ -3,7 +3,7 @@ import type { Ref } from "react";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { WorkspaceHandle, WorkspaceProps } from "./workspaceTypes";
-import { freeTools } from "../../data/showcase";
+import { freeTools } from "../../data/toolCatalog";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 

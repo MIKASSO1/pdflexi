@@ -5,6 +5,7 @@ import { MicButton, SpeechError } from "../chat/MicButton";
 import { useSpeechToText } from "../chat/useSpeechToText";
 import CarouselArrows from "../../components/CarouselArrows";
 import { pdfs, quickPills, faqs } from "../../data/showcase";
+import { toolByCapabilityId } from "../../data/toolCatalog";
 
 type FileInfo = { label: string; color: string; meta: string };
 type NavTarget = "homepage" | "how" | "plans" | "privacy" | "terms" | "why-private";
@@ -202,14 +203,14 @@ export function HomePage(props: HomePageProps) {
               </div>
               <div className="pdfGrid hscroll" id="toolsCarousel" style={{ display: "grid", gridTemplateColumns: "repeat(3,1fr)", gap: "16px", marginTop: "8px" }}>
                 {[
-                  { id: 1, en: "Merge PDF", icon: "🔗", desc: "Combine many PDFs into one clean file.", tag: "FREE" },
-                  { id: 2, en: "Split PDF", icon: "✂", desc: "Split by pages or extract what you need.", tag: "FREE" },
-                  { id: 3, en: "Compress PDF", icon: "🗜", desc: "Shrink under 2MB without losing quality.", tag: "FREE" },
-                  { id: 17, en: "Sign PDF", icon: "✍", desc: "Add your signature in one chat.", tag: "FREE" },
-                  { id: 22, en: "Summarize Contract in 3 Lines", icon: "⚡", desc: "Understand a 120-page contract in seconds.", tag: "PRO" },
-                  { id: 28, en: "Translate PDF - Keep Design", icon: "🌍", desc: "Translate and keep the original layout.", tag: "PRO" },
+                  { capabilityId: "merge", en: "Merge PDF", icon: "🔗", desc: "Combine many PDFs into one clean file.", tag: "FREE" },
+                  { capabilityId: "split", en: "Split PDF", icon: "✂", desc: "Split by pages or extract what you need.", tag: "FREE" },
+                  { capabilityId: "compress", en: "Compress PDF", icon: "🗜", desc: "Shrink under 2MB without losing quality.", tag: "FREE" },
+                  { capabilityId: "sign", en: "Sign PDF", icon: "✍", desc: "Add your signature in one chat.", tag: "FREE" },
+                  { capabilityId: "summarize-contract", en: "Summarize Contract in 3 Lines", icon: "⚡", desc: "Understand a 120-page contract in seconds.", tag: "PRO" },
+                  { capabilityId: "translate-layout", en: "Translate PDF - Keep Design", icon: "🌍", desc: "Translate and keep the original layout.", tag: "PRO" },
                 ].map(t => (
-                  <div key={t.id} onClick={() => handleToolClick(t)} className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "16px", cursor: "pointer" }}>
+                  <div key={t.capabilityId} onClick={() => handleToolClick({ ...toolByCapabilityId.get(t.capabilityId)!, ...t })} className="glowCard" style={{ background: middleCard, border: `1px solid ${middleCardBorder}`, boxShadow: isSun ? "0 1px 3px rgba(0,0,0,0.06)" : "none", borderRadius: "16px", padding: "16px", cursor: "pointer" }}>
                     <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center" }}><span style={{ fontSize: "22px", color: isSun ? "#111" : "#F1F5F9" }}>{t.icon}</span><span style={{ fontSize: "9px", color: t.tag === "PRO" ? "white" : isSun ? "#15803D" : "#4ADE80", padding: "3px 8px", borderRadius: "999px", fontWeight: 700, background: t.tag === "PRO" ? "#7C3AED" : isSun ? "#DCFCE7" : "rgba(34,197,94,0.15)" }}>{t.tag}</span></div>
                     <div style={{ fontSize: "13px", fontWeight: 600, color: middleText, marginTop: "12px", overflowWrap: "anywhere" }}>{t.en}</div>
                     <div style={{ fontSize: "11px", color: middleMuted, marginTop: "4px", lineHeight: 1.5, overflowWrap: "anywhere" }}>{t.desc}</div>
