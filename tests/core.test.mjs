@@ -87,7 +87,7 @@ test("the orchestrator runs verified steps in order and stops at the first failu
     goal: "merge then number the pages",
     steps: [
       { id: "s1", capabilityId: "merge", params: { files: ["a", "b"] }, provenance: "merge the files" },
-      { id: "s2", capabilityId: "page-numbers", params: { start: 1 }, provenance: "number the pages", dependsOn: ["s1"] },
+      { id: "s2", capabilityId: "page-numbers", params: { files: ["a"], start: 1 }, provenance: "number the pages", dependsOn: ["s1"] },
     ],
   };
 

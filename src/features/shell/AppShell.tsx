@@ -165,7 +165,7 @@ export function AppShell() {
       return;
     }
     if (isRunnablePdfTool(tool) && tool.capabilityId !== "merge") {
-      // split and rotate run through the same picker + engine path as merge.
+      // split, rotate, watermark, page numbers and repair share one picker + engine path.
       void runPdfToolFromPicker(tool.capabilityId);
       return;
     }

@@ -125,7 +125,7 @@ test("values outside their range are rejected", () => {
       validateOrder(
         {
           capabilityId: "watermark",
-          params: { text: "draft", opacity: 2 },
+          params: { files: ["draft.pdf"], text: "draft", opacity: 2 },
           provenance: "stamp draft",
         },
         menu,
@@ -219,7 +219,14 @@ test("a ticket with an unsupported schema version is rejected", () => {
   const ticket = {
     schemaVersion: 2,
     goal: "x y z",
-    steps: [{ id: "a", capabilityId: "repair", provenance: "fix it" }],
+    steps: [
+      {
+        id: "a",
+        capabilityId: "repair",
+        params: { files: ["in.pdf"] },
+        provenance: "fix it",
+      },
+    ],
   };
   assert.ok(
     codes(validateTicket(ticket, menu)).includes("unsupported_version"),
@@ -394,7 +401,12 @@ test("an engine error stops the ticket at the failing step", async () => {
     schemaVersion: 1,
     goal: "two steps",
     steps: [
-      { id: "a", capabilityId: "repair", provenance: "fix it" },
+      {
+        id: "a",
+        capabilityId: "repair",
+        params: { files: ["in.pdf"] },
+        provenance: "fix it",
+      },
       {
         id: "b",
         capabilityId: "compress",
@@ -427,8 +439,18 @@ test("an aborted signal stops the ticket before the next step", async () => {
     schemaVersion: 1,
     goal: "two steps",
     steps: [
-      { id: "a", capabilityId: "repair", provenance: "fix it" },
-      { id: "b", capabilityId: "repair", provenance: "fix it" },
+      {
+        id: "a",
+        capabilityId: "repair",
+        params: { files: ["in.pdf"] },
+        provenance: "fix it",
+      },
+      {
+        id: "b",
+        capabilityId: "repair",
+        params: { files: ["in.pdf"] },
+        provenance: "fix it",
+      },
     ],
   };
   const outcome = await runTicket(ticket, {
@@ -451,7 +473,12 @@ test("a successful ticket reports every step and its events in order", async () 
     schemaVersion: 1,
     goal: "two steps",
     steps: [
-      { id: "a", capabilityId: "repair", provenance: "fix it" },
+      {
+        id: "a",
+        capabilityId: "repair",
+        params: { files: ["in.pdf"] },
+        provenance: "fix it",
+      },
       {
         id: "b",
         capabilityId: "compress",

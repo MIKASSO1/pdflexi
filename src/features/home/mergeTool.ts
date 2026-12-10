@@ -1,14 +1,31 @@
 import { runCapability } from "../../core/engines/setup";
+import { parsePageRange, splitFileNames } from "./pageRange";
 
 // Tools are identified by capability id, never by a display name or a list position.
 export const isMergeTool = (tool: { capabilityId?: string } | null | undefined): boolean =>
   tool?.capabilityId === "merge";
 
 // The tools whose engine runs locally today: merge and rotate hand back one PDF,
-// split hands back one PDF per page.
-export const RUNNABLE_PDF_TOOLS = ["merge", "split", "rotate"] as const;
+// split hands back one PDF per page, watermark, page numbers and repair rewrite the file.
+export const RUNNABLE_PDF_TOOLS = ["merge", "split", "rotate", "watermark", "page-numbers", "repair"] as const;
 export type RunnablePdfTool = (typeof RUNNABLE_PDF_TOOLS)[number];
 export type PageToolId = Exclude<RunnablePdfTool, "merge">;
+
+const TOOL_LABELS: Record<PageToolId, string> = {
+  split: "Split",
+  rotate: "Rotate",
+  watermark: "Watermark",
+  "page-numbers": "Page numbers",
+  repair: "Repair",
+};
+
+export const WATERMARK_TEXT_LIMIT = 100;
+
+const readPageCount = async (bytes: Uint8Array): Promise<number> => {
+  // PERF: pdf-lib stays out of the initial bundle, as in engines/setup.
+  const { PDFDocument } = await import("pdf-lib");
+  return (await PDFDocument.load(bytes)).getPageCount();
+};
 
 export const isRunnablePdfTool = (
   tool: { capabilityId?: string } | null | undefined,
@@ -70,33 +87,56 @@ export async function runMergeFromPicker(): Promise<void> {
 }
 
 export async function runPdfToolFromPicker(tool: PageToolId): Promise<void> {
-  const label = tool === "split" ? "Split" : "Rotate";
+  const label = TOOL_LABELS[tool];
   const files = await pickPdfFiles(false);
   if (files.length === 0) return;
 
   const file = files[0];
   const input = { name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) };
+  const base = file.name.replace(/\.pdf$/i, "") || "document";
+  const params: Record<string, unknown> = { files: [input] };
+  let fileNames: string[] = [];
 
-  let pageCount: number;
-  try {
-    // PERF: pdf-lib stays out of the initial bundle, as in engines/setup.
-    const { PDFDocument } = await import("pdf-lib");
-    pageCount = (await PDFDocument.load(input.bytes)).getPageCount();
-  } catch {
-    alert(`${label} failed: this file could not be read as a PDF`);
-    return;
-  }
-  if (pageCount === 0) {
-    alert(`${label} failed: this PDF has no pages`);
-    return;
-  }
+  if (tool === "watermark") {
+    const text = (window.prompt("Watermark text:") ?? "").trim();
+    if (text.length === 0 || text.length > WATERMARK_TEXT_LIMIT) return;
+    params.text = text;
+    fileNames = ["watermarked.pdf"];
+  } else if (tool === "page-numbers") {
+    fileNames = ["numbered.pdf"];
+  } else if (tool === "repair") {
+    fileNames = ["repaired.pdf"];
+  } else {
+    let pageCount: number;
+    try {
+      pageCount = await readPageCount(input.bytes);
+    } catch {
+      alert(`${label} failed: this file could not be read as a PDF`);
+      return;
+    }
+    if (pageCount === 0) {
+      alert(`${label} failed: this PDF has no pages`);
+      return;
+    }
 
-  // The click carries no page or angle input yet: split gives one PDF per page and
-  // rotate turns every page a quarter turn clockwise.
-  const params =
-    tool === "split"
-      ? { files: [input], mode: "each" }
-      : { files: [input], pages: { from: 1, to: pageCount }, angle: 90 };
+    if (tool === "rotate") {
+      params.pages = { from: 1, to: pageCount };
+      params.angle = 90;
+      fileNames = [`${base}-rotated.pdf`];
+    } else {
+      const answer = window.prompt(
+        "Pages to extract, e.g. 3 or 2-5. Leave empty to split every page:",
+        "",
+      );
+      if (answer === null) return;
+      // Bad input (letters, an empty span, a page past the end) cancels without a file.
+      const selection = parsePageRange(answer, pageCount);
+      if (!selection) return;
+      params.mode = selection.mode;
+      if (selection.mode === "ranges") params.pages = selection.pages;
+      fileNames = splitFileNames(selection, pageCount, base);
+    }
+  }
 
   const outcome = await runCapability(tool, params, `${label} PDF from the tools list`);
   if (!outcome.ok || outcome.outputs.length === 0) {
@@ -104,8 +144,7 @@ export async function runPdfToolFromPicker(tool: PageToolId): Promise<void> {
     return;
   }
 
-  const base = file.name.replace(/\.pdf$/i, "") || "document";
   outcome.outputs.forEach((bytes, index) => {
-    downloadPdf(bytes, tool === "split" ? `${base}-page-${index + 1}.pdf` : `${base}-rotated.pdf`);
+    downloadPdf(bytes, fileNames[index] ?? fileNames[0]);
   });
 }
