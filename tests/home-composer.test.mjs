@@ -64,8 +64,14 @@ test("chat mode stays a closed set of modes", () => {
 test("the editor opens on chat on a phone after a homepage hand-off", () => {
   const workspace = read("src/features/workspace/useWorkspace.ts");
   assert.match(workspace, /const isPhoneWidth = \(\) => window\.innerWidth < 900/);
-  assert.match(workspace, /if \(wsNarrow \|\| isPhoneWidth\(\)\) setWsMobileTab\("lexi"\)/);
-  assert.match(workspace, /else if \(initialMsg !== undefined\) \{\s*if \(isPhoneWidth\(\)\) setWsMobileTab\("lexi"\)/);
+  assert.match(
+    workspace,
+    /if \(layout\.wsNarrow \|\| isPhoneWidth\(\)\) layout\.setWsMobileTab\("lexi"\)/,
+  );
+  assert.match(
+    workspace,
+    /else if \(initialMsg !== undefined\) \{\s*if \(isPhoneWidth\(\)\) layout\.setWsMobileTab\("lexi"\)/,
+  );
 });
 
 // Regression: the editor names itself on a phone too, and no page copy repeats the
@@ -87,13 +93,16 @@ test("the workspace is named on the phone header", () => {
     const whenTrue = expr.whenTrue.getText();
     const whenFalse = expr.whenFalse.getText();
     if (cond !== "wsNarrow") return;
-    if (whenTrue !== "fileName") return;
+    // On a narrow screen the header shows the file's label. Since the state is
+    // string | null the label comes from fileLabel(fileName); a bare fileName would
+    // print "null", so only the helper is accepted here.
+    if (whenTrue !== "fileLabel(fileName)") return;
     if (!/^toolShortLabel\(wsTool\)$/.test(whenFalse)) return;
     found = `${head}\${${cond} ? ${whenTrue} : ${whenFalse}}`;
   });
   assert.equal(
     found,
-    "Workspace • ${wsNarrow ? fileName : toolShortLabel(wsTool)}",
+    "Workspace • ${wsNarrow ? fileLabel(fileName) : toolShortLabel(wsTool)}",
   );
   const homePage = read("src/features/home/HomePage.tsx");
   assert.ok(!/into the workspace\./i.test(homePage));

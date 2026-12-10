@@ -76,7 +76,7 @@ test("with no file the panel shows only the upload state", () => {
   const panel = read(PANEL);
   // "No file selected yet" is the honest label of the empty state, not a demo file
   // name, so it is expected here and in the shell; only real file names are forbidden.
-  assert.match(panel, /fileName === "No file selected yet"/);
+  assert.match(panel, /fileName === null/);
   assert.match(panel, /Upload a file to edit it here/);
   // No document element is rendered for the empty case: the pages block is guarded.
   assert.match(panel, /\{pdfPages\.length > 0 &&/);
