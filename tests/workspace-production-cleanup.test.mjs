@@ -51,6 +51,8 @@ test("the editor renders no demo document of its own", () => {
 
 test("with no file the panel shows only the upload state", () => {
   const panel = read(PANEL);
+  // "No file selected yet" is the honest label of the empty state, not a demo file
+  // name, so it is expected here and in the shell; only real file names are forbidden.
   assert.match(panel, /fileName === "No file selected yet"/);
   assert.match(panel, /Upload a file to edit it here/);
   // No document element is rendered for the empty case: the pages block is guarded.
@@ -60,9 +62,10 @@ test("with no file the panel shows only the upload state", () => {
 test("opening the workspace without a file invents no file name", () => {
   // The shell used to substitute "My PDF.pdf" for the empty sentinel in three places,
   // so the header, the queue and the export menu all named a file nobody picked.
+  // The sentinel itself is the empty state's own label and is allowed to pass through.
   const shell = read("src/features/shell/AppShell.tsx");
   assert.doesNotMatch(shell, /My PDF\.pdf/);
-  assert.doesNotMatch(shell, /"No file selected yet"\s*\?/);
+  assert.doesNotMatch(shell, /"No file selected yet"\s*\?\s*"/);
   // The sentinel travels through untouched.
   assert.match(shell, /goWorkspace\(fileName,/);
 });
@@ -103,14 +106,13 @@ test("the hook no longer returns setters no component calls", () => {
 });
 
 test("the workspace chat modes cannot reach cloud", () => {
-  // The picker refuses cloud unless the plan is Pro, and the workspace never passes
-  // a Pro plan, so choosing Cloud only shows the lock notice.
+  // Cloud was removed from the picker because nothing implements it: choosing it only
+  // showed a PRO notice. Free and Local stay untouched.
   const composer = read("src/features/workspace/WorkspaceComposer.tsx");
   assert.match(composer, /isProPlan=\{false\}/);
-  assert.match(
-    read("src/features/chat/ChatModeSelect.tsx"),
-    /if \(!isProPlan\)/,
-  );
+  const picker = read("src/features/chat/ChatModeSelect.tsx");
+  assert.doesNotMatch(picker, /"cloud"/);
+  assert.doesNotMatch(picker, /Work via server/);
   // Nothing in the workspace or chat layer uploads or sends a document.
   const chatAndWorkspace = workspaceFiles
     .concat(

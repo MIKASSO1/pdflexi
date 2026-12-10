@@ -55,7 +55,8 @@ test("the home chat renders text without an HTML injection sink", () => {
 });
 
 test("chat mode stays a closed set of modes", () => {
-  assert.match(modeSelect, /export type ChatMode = "free" \| "local" \| "cloud"/);
+  assert.match(modeSelect, /export type ChatMode = "free" \| "local"/);
+  assert.doesNotMatch(modeSelect, /"cloud"/);
 });
 
 // Regression: on a phone a task handed over from the homepage opened the Document

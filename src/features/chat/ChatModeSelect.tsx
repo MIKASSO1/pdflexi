@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
-export type ChatMode = "free" | "local" | "cloud";
+export type ChatMode = "free" | "local";
 
 export type ChatModeSelectProps = {
   isSun: boolean;
@@ -65,7 +65,7 @@ export function ChatModeSelect({ isSun, isProPlan, middleText, middleMuted, midd
     setOpen(false);
   };
 
-  const label = mode === "free" ? "Free" : mode === "local" ? "Local" : "Cloud";
+  const label = mode === "free" ? "Free" : "Local";
   const menuBg = middleCard;
 
   return (
@@ -81,10 +81,6 @@ export function ChatModeSelect({ isSun, isProPlan, middleText, middleMuted, midd
           <button role="option" aria-selected={mode === "local"} onClick={() => pick("local")} style={{ width: "100%", textAlign: "left", background: "transparent", border: "none", borderRadius: "8px", padding: "8px 10px", cursor: "pointer" }}>
             <div style={{ fontSize: "12.5px", fontWeight: 600, color: middleText }}>Work locally</div>
             <div style={{ fontSize: "11px", color: middleMuted, marginTop: "2px" }}>Runs the large model on your device</div>
-          </button>
-          <button role="option" aria-selected={mode === "cloud"} onClick={() => pick("cloud")} style={{ width: "100%", textAlign: "left", background: "transparent", border: "none", borderRadius: "8px", padding: "8px 10px", cursor: "pointer" }}>
-            <div style={{ fontSize: "12.5px", fontWeight: 600, color: middleText }}>Work via server</div>
-            <div style={{ fontSize: "11px", color: middleMuted, marginTop: "2px" }}>Sends your files to Lexi on the server</div>
           </button>
         </div>
       )}
