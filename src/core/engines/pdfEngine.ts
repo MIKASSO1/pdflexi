@@ -330,6 +330,14 @@ const imagesToPdf = async (order: Order): Promise<EngineResult> => {
 const isJpeg = (bytes: Uint8Array): boolean =>
   bytes.length > JPEG_SIGNATURE.length && JPEG_SIGNATURE.every((byte, index) => bytes[index] === byte);
 
+// What makes a render trustworthy: one image per requested page, and every image a JPEG.
+// Returns the failure code, or null when the outputs can be handed to the user.
+export const imageFailure = (images: Uint8Array[], expected: number): string | null => {
+  if (images.length !== expected) return "page_count_mismatch";
+  if (images.some((image) => !isJpeg(image))) return "jpeg_encode_failed";
+  return null;
+};
+
 const pageNumbersOf = (selection: PageSelection): number[] =>
   Array.isArray(selection)
     ? [...new Set(selection)]
@@ -357,13 +365,14 @@ const pdfToImages = async (order: Order, signal?: AbortSignal): Promise<EngineRe
   });
   if (!rendered.ok) return failed(rendered.code, rendered.message);
 
-  if (rendered.images.length !== rendered.pages.length) {
+  const problem = imageFailure(rendered.images, rendered.pages.length);
+  if (problem === "page_count_mismatch") {
     return failed(
       "page_count_mismatch",
       `rendered ${rendered.images.length} images, expected ${rendered.pages.length}`,
     );
   }
-  if (rendered.images.some((image) => !isJpeg(image))) {
+  if (problem === "jpeg_encode_failed") {
     return failed("jpeg_encode_failed", "the renderer returned something that is not a JPEG");
   }
 

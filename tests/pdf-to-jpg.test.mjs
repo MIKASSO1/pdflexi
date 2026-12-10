@@ -7,7 +7,7 @@ import {
   validateOrder,
 } from "../src/core/capabilities/contract.mjs";
 import { listEngines, registerEngine } from "../src/core/engines/registry.ts";
-import { pdfEngine } from "../src/core/engines/pdfEngine.ts";
+import { pdfEngine, imageFailure } from "../src/core/engines/pdfEngine.ts";
 import {
   MAX_PAGES_PER_RUN,
   renderPdfPagesToJpeg,
@@ -49,10 +49,20 @@ const FAKE_JPEG = new Uint8Array([
 ]);
 const NOT_A_JPEG = new Uint8Array([0x00, 0x01, 0x02, 0x03]);
 
+// A JPEG whose bytes carry the canvas size, so a test can say which page an output came
+// from instead of trusting the order of the array it sits in.
+const jpegWithSize = (width, height) =>
+  new Uint8Array([0xff, 0xd8, 0xff, width >> 8, width & 0xff, height >> 8, height & 0xff]);
+
+const sizeOfJpeg = (bytes) => ({
+  width: (bytes[3] << 8) | bytes[4],
+  height: (bytes[5] << 8) | bytes[6],
+});
+
 // A canvas that records what the renderer asks of it: the size it was given, the 2D
 // calls in order, and the JPEG bytes it "encodes". pdf.js draws through the same context,
 // so anything it asks for that the fake does not model answers with a no-op.
-const installFakeCanvas = (encoded = FAKE_JPEG) => {
+const installFakeCanvas = (encoded) => {
   const canvases = [];
   const contexts = [];
   const createContext = (canvas) => {
@@ -82,7 +92,9 @@ const installFakeCanvas = (encoded = FAKE_JPEG) => {
       height: 0,
       getContext: () => createContext(canvas),
       toBlob: (callback) =>
-        callback(new Blob([encoded], { type: "image/jpeg" })),
+        callback(
+          new Blob([encoded ?? jpegWithSize(canvas.width, canvas.height)], { type: "image/jpeg" }),
+        ),
     };
     canvases.push(canvas);
     return canvas;
@@ -155,15 +167,22 @@ test("a 3-page PDF without pages becomes three JPEGs, in page order", async () =
         "every output is a JPEG",
       );
     }
-    // Each page has its own size, so the canvases in creation order say which page went first.
+    // Each page has its own size, and the fake JPEG carries it, so the outputs themselves
+    // say which page came back in which position. Pages 1, 2, 3 at 150 dpi:
+    const sizes = [
+      [417, 625],
+      [625, 417],
+      [521, 521],
+    ];
+    assert.deepEqual(
+      result.outputs.map(sizeOfJpeg).map(({ width, height }) => [width, height]),
+      sizes,
+      "one image per page, in page order",
+    );
     assert.deepEqual(
       env.canvases.map((canvas) => [canvas.width, canvas.height]),
-      [
-        [417, 625],
-        [625, 417],
-        [521, 521],
-      ],
-      "pages 1, 2, 3 at 150 dpi",
+      sizes,
+      "one canvas per page, in page order",
     );
   } finally {
     env.restore();
@@ -182,7 +201,7 @@ test("an explicit page list keeps the order it was given", async () => {
     assert.equal(result.ok, true, result.error?.message);
     assert.equal(result.outputs.length, 2);
     assert.deepEqual(
-      env.canvases.map((canvas) => [canvas.width, canvas.height]),
+      result.outputs.map(sizeOfJpeg).map(({ width, height }) => [width, height]),
       [
         [521, 521],
         [417, 625],
@@ -263,17 +282,33 @@ test("a page past the end fails with page_out_of_range and no outputs", async ()
   }
 });
 
-test(`more than ${MAX_PAGES_PER_RUN} pages is refused before anything renders`, async () => {
+// The brief caps one run at 50 pages; the document here is built from that number, not
+// from the constant, so raising the constant breaks this test.
+const PAGE_CAP = 50;
+
+test("more than 50 pages is refused before anything renders", async () => {
+  assert.equal(MAX_PAGES_PER_RUN, PAGE_CAP, "the cap the brief asks for");
   const env = installFakeCanvas();
   try {
-    const bytes = await makePdf(
-      Array.from({ length: MAX_PAGES_PER_RUN + 1 }, () => [200, 200]),
-    );
+    const bytes = await makePdf(Array.from({ length: PAGE_CAP + 1 }, () => [200, 200]));
     const result = await run({ files: [{ name: "long.pdf", bytes }] });
 
     assert.equal(result.ok, false);
     assert.equal(result.error.code, "page_limit_exceeded");
     assert.equal(env.canvases.length, 0, "no page was rendered");
+  } finally {
+    env.restore();
+  }
+});
+
+test("exactly 50 pages still renders", async () => {
+  const env = installFakeCanvas();
+  try {
+    const bytes = await makePdf(Array.from({ length: PAGE_CAP }, () => [100, 100]));
+    const result = await run({ files: [{ name: "edge.pdf", bytes }] });
+
+    assert.equal(result.ok, true, result.error?.message);
+    assert.equal(result.outputs.length, PAGE_CAP);
   } finally {
     env.restore();
   }
@@ -310,6 +345,14 @@ test("bytes that are not a JPEG are refused, however many the renderer returns",
   } finally {
     env.restore();
   }
+});
+
+test("imageFailure refuses a count that does not match the pages asked for", () => {
+  const one = jpegWithSize(10, 10);
+  assert.equal(imageFailure([one], 3), "page_count_mismatch");
+  assert.equal(imageFailure([one, one, one], 3), null);
+  assert.equal(imageFailure([one, one, NOT_A_JPEG], 3), "jpeg_encode_failed");
+  assert.equal(imageFailure([], 0), null);
 });
 
 test("without a canvas and without a document, rendering reports canvas_unavailable", async () => {
