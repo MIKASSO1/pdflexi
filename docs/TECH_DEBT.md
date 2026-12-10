@@ -23,6 +23,10 @@ Consequences:
 
 The `typescript` package (already a devDependency) is used at test time.
 
+## Tool catalog load failure
+
+toolCatalog.ts throws at module load if catalog data is inconsistent; CI catches this before main, but a runtime fallback (error boundary) should be considered when the UI error handling task comes.
+
 ## Pre-existing landing page UI issues (not caused by this branch)
 
 - Overlap at 1440px: "See Plans", "Merge files, extract invoice d..."
