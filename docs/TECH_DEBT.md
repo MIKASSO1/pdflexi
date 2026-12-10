@@ -43,3 +43,10 @@ These exist on main before PR #9. Fix in a dedicated UI task.
 ## GitHub Actions Node 20 deprecation warning
 
 actions/checkout@v4 and actions/setup-node@v4 internally run on Node 20, which is deprecated. Bump to @v5 when stable.
+
+## Workspace production cleanup (task 6-a)
+
+- `WorkspaceDocumentPanel.tsx` still uses the placeholder page values `"BLANK_PAGE"` (three places) and `useWorkspace.ts` uses `"MOBILE_VECTOR"` for the mobile render path. They are real features, not demo text: keep them until the page model gets a typed page object.
+- `PRO_LOCK_MESSAGE` in `src/features/chat/ChatModeSelect.tsx` still says "Cloud and Local modes are available on Pro plans" although the Cloud option is gone. The wording was left untouched by the cleanup task; fix it with the next UI copy pass.
+- The page counter falls back to `extraPages` when no PDF is loaded, so it can still show a count with nothing open; a real page model should make the counter read only from `pdfPages.length`.
+- `scripts/qa-*.mjs` were written against the old demo document and are not run by CI; they need a fresh review before anyone runs them.
