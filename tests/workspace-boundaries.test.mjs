@@ -154,3 +154,18 @@ test("no workspace module reaches into a hook it does not own", () => {
     );
   }
 });
+
+test("the extracted modules need no unsafe cast", () => {
+  // The files created by task 6-b are typed on their own. The older inline JSX files
+  // still carry their historic casts; this rule keeps the count from growing into
+  // the new boundary, so a new `as any` there fails the build of this test.
+  const fresh = [
+    `${WS}/useWorkspace.ts`,
+    `${WS}/constants.ts`,
+    ...hookFiles.map((f) => `${WS}/hooks/${f}`),
+    ...componentFiles.map((f) => `${WS}/components/${f}`),
+  ];
+  for (const file of fresh) {
+    assert.doesNotMatch(read(file), /\bas any\b/, `${file} uses as any`);
+  }
+});

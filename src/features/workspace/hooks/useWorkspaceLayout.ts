@@ -49,14 +49,12 @@ export function useWorkspaceLayout({
       const s = ww > 900 ? 1 : Math.min(1, Math.max(0.35, (ww - 32) / 580));
       setAutoFit(s);
       // Workspace narrow detection: container width < 900 => stacked layout (document 100%, queue below, never squeezed)
-      const cw = (containerRef.current as any)?.clientWidth || ww;
+      const cw = containerRef.current?.clientWidth || ww;
       narrowRef.current = cw < 900;
       setWsNarrow(cw < 900);
     };
     update();
-    const ro = (window as any).ResizeObserver
-      ? new (window as any).ResizeObserver(update)
-      : null;
+    const ro = window.ResizeObserver ? new window.ResizeObserver(update) : null;
     if (ro) {
       ro.observe(el);
       if (containerRef.current) ro.observe(containerRef.current);

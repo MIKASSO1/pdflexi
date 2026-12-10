@@ -22,15 +22,10 @@ export function WorkspaceMain({
       style={{
         flex: 1,
         minHeight: 0,
-        height: wsNarrow
-          ? ("calc(100dvh - 62px)" as any)
-          : "calc(100vh - 56px)",
-        display:
-          wsNarrow && wsMobileTab === "lexi"
-            ? ("none" as any)
-            : ("flex" as any),
-        flexDirection: wsNarrow ? ("column" as any) : ("row" as any),
-        overflow: "hidden" as any,
+        height: wsNarrow ? "calc(100dvh - 62px)" : "calc(100vh - 56px)",
+        display: wsNarrow && wsMobileTab === "lexi" ? "none" : "flex",
+        flexDirection: wsNarrow ? "column" : "row",
+        overflow: "hidden",
       }}
     >
       <WorkspaceChatPanel
@@ -46,10 +41,7 @@ export function WorkspaceMain({
             ? "rgba(124,58,237,0.3)"
             : "rgba(255,255,255,0.04)",
           cursor: "col-resize",
-          display:
-            wsNarrow && wsMobileTab === "lexi"
-              ? ("none" as any)
-              : ("flex" as any),
+          display: wsNarrow && wsMobileTab === "lexi" ? "none" : "flex",
           alignItems: "center",
           justifyContent: "center",
           flexShrink: 0,

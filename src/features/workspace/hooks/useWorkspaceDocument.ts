@@ -48,11 +48,9 @@ export function useWorkspaceDocument({
     setSelectedPage(clamped - 1);
     setGoToPageInput("");
     setTimeout(() => {
-      const container: any = (docScrollRef as any)?.current;
+      const container: any = docScrollRef?.current;
       if (!container) return;
-      const el = container.querySelector(
-        `[data-doc-page="${clamped - 1}"]`,
-      ) as any;
+      const el = container.querySelector(`[data-doc-page="${clamped - 1}"]`);
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 50);
   };

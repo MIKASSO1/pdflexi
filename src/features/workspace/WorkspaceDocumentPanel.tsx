@@ -1,4 +1,5 @@
 import type { WorkspaceState } from "./useWorkspace";
+import { EMPTY_FILE_LABEL } from "./constants";
 import { WorkspaceQueuePanel } from "./WorkspaceQueuePanel";
 import { getFileInfo } from "../../data/showcase";
 import { SharpPdfCanvas } from "./PdfCanvas";
@@ -94,7 +95,7 @@ export function WorkspaceDocumentPanel({ ws }: { ws: WorkspaceState }) {
               {fileName === null && (
                 <div style={{ padding: "10px 16px", display: "flex", gap: "12px", alignItems: "center", justifyContent: "space-between", background: "#F8FAFC", borderBottom: "1px solid #E5E7EB", flexShrink: 0, flexWrap: "wrap" }}>
                   <div style={{ flex: 1, minWidth: "180px" }}>
-                    <div style={{ fontSize: "13px", fontWeight: 700, color: "#111" }}>No file selected yet</div>
+                    <div style={{ fontSize: "13px", fontWeight: 700, color: "#111" }}>{EMPTY_FILE_LABEL}</div>
                     <div style={{ fontSize: "11px", color: "#6B7280", marginTop: "2px" }}>Upload a file to edit it here — PDF, Word, Excel • 20 MB</div>
                   </div>
                   <button onClick={() => docUploadRef.current?.click()} style={{ background: "#111", color: "white", border: "none", borderRadius: "999px", padding: "8px 16px", fontSize: "12px", fontWeight: 700, cursor: "pointer", whiteSpace: "nowrap" }}>+ Upload a file</button>
