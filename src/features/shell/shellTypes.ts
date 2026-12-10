@@ -14,7 +14,7 @@ export type ShellElementsInput = {
   view: ViewName;
   baseView: ViewName;
   lastPageViewRef: React.MutableRefObject<PlanPage>;
-  activeTool: string;
+  activeTool: string | null;
   profilePlan: ReturnType<typeof planOf>;
   theme: ThemeState;
   plan: PlanState;

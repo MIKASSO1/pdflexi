@@ -21,7 +21,7 @@ interface SidebarProps {
   navTo: (v: 'homepage' | 'how' | 'plans' | 'privacy' | 'terms' | 'why-private') => void;
   sidebarRecentOpen: boolean;
   setSidebarRecentOpen: (v: boolean) => void;
-  activeTool: string;
+  activeTool: string | null;
 }
 
 export default function Sidebar({ isSun, sideText, sideMuted, sideFaint, sideCard, sideCardBorder, setMobileMenuOpen, accountType, setAccountType, setChat, freeOpen, setFreeOpen, proOpen, setProOpen, handleToolClick, goWorkspace, navTo, sidebarRecentOpen, setSidebarRecentOpen, activeTool }: SidebarProps) {

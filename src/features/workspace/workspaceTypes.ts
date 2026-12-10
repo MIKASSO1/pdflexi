@@ -4,7 +4,7 @@ export type WorkspaceHandle = {
 };
 
 export type WorkspaceProps = {
-  activeTool: string;
+  activeTool: string | null;
   fileName: string;
   setFileName: (n: string) => void;
   setView: (v: string) => void;

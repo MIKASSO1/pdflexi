@@ -1,6 +1,8 @@
 // Guest session: the 25 free tools work without an account. The picked file and the
 // tool stay in memory for the whole page (a route change is not a reload), and the
 // number of free runs is remembered in sessionStorage so a refresh does not refill it.
+import { toolByCapabilityId, toolCatalog } from "../../data/toolCatalog";
+
 const KEY = "pdflexi-guest-session";
 
 /** Runs a signed-out visitor gets before the sign-in sheet appears. */
@@ -15,6 +17,19 @@ type GuestState = {
 
 const EMPTY: GuestState = { runs: 0, fileName: null, tool: null, startedAt: "" };
 
+// A session written before tools had stable ids stored a display name ("Sign PDF",
+// "Sign", "PDF to Word"). Reading is where that is turned into a capability id, once.
+export function normalizeStoredTool(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const text = value.trim();
+  if (!text) return null;
+  if (toolByCapabilityId.has(text)) return text;
+  const match = toolCatalog.find(
+    (tool) => tool.en === text || tool.shortLabel === text,
+  );
+  return match ? match.capabilityId : null;
+}
+
 export function readGuestSession(): GuestState {
   try {
     const raw = window.sessionStorage.getItem(KEY);
@@ -23,7 +38,7 @@ export function readGuestSession(): GuestState {
     return {
       runs: Number.isFinite(parsed.runs) ? Number(parsed.runs) : 0,
       fileName: typeof parsed.fileName === "string" ? parsed.fileName : null,
-      tool: typeof parsed.tool === "string" ? parsed.tool : null,
+      tool: normalizeStoredTool(parsed.tool),
       startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : "",
     };
   } catch {

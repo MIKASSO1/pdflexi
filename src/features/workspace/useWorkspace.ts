@@ -3,7 +3,7 @@ import type { Ref } from "react";
 import { getDocument, GlobalWorkerOptions } from "pdfjs-dist";
 import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import type { WorkspaceHandle, WorkspaceProps } from "./workspaceTypes";
-import { freeTools } from "../../data/toolCatalog";
+import { freeTools, toolLabel } from "../../data/toolCatalog";
 
 GlobalWorkerOptions.workerSrc = workerUrl;
 
@@ -60,14 +60,12 @@ export function useWorkspace(
   const [queuePickerLoading, setQueuePickerLoading] = useState(false); // QUEUE ONLY
   const [wsMsgs, setWsMsgs] = useState<{ role: "user" | "lexi", text: string }[]>([]);
   const [wsInput, setWsInput] = useState("");
-  const [wsTool, setWsTool] = useState("Sign");
+  const [wsTool, setWsTool] = useState<string | null>("sign");
   const [wsToolsMenu, setWsToolsMenu] = useState<'free' | 'pro' | null>(null);
   const [wsToolsAnchor, setWsToolsAnchor] = useState<{ left: number, top: number } | null>(null); // FIX-DROPDOWN-ABOVE-DOC: fixed position from button rect, escapes overflow:hidden + doc stacking // WORKSPACE ONLY — which tools dropdown is open (Free / Advanced). One state for desktop + mobile rows, only one row is visible at a time.
-  const wsFullToShort: Record<string, string> = { "Edit PDF": "Edit", "Merge PDF": "Merge", "Split PDF": "Split", "Compress PDF": "Compress", "Sign PDF": "Sign" }; // keep Sign/Compress preview checks (wsTool === 'Sign' / 'Compress') working
-  const wsShortToFull: Record<string, string> = { Edit: "Edit PDF", Merge: "Merge PDF", Split: "Split PDF", Compress: "Compress PDF", Sign: "Sign PDF" };
-  const wsFreeMatch = freeTools.find((f: any) => f.en === wsTool || wsShortToFull[wsTool] === f.en); // active free tool, legacy short names included
+  const wsFreeMatch = freeTools.find((f: any) => f.capabilityId === wsTool); // active free tool, matched by its stable id
   const wsFreeIsActive = !!wsFreeMatch;
-  const wsFreeLabel = wsFreeMatch ? `${wsFreeMatch.en} ▾` : "Free Tools ▾";
+  const wsFreeLabel = wsFreeMatch ? `${toolLabel(wsTool)} ▾` : "Free Tools ▾";
   // WORKSPACE ONLY — document viewer state (zoom / page / live preview). Workspace only, no other page.
   const [docZoom, setDocZoom] = useState(30); // WORKSPACE ONLY - EDIT 1: first appearance = 30% (small), user zooms in if they want
   const [autoFit, setAutoFit] = useState(1); // desktop 1, phone/tablet <1 — scales page visually, never reflows text
@@ -339,8 +337,6 @@ export function useWorkspace(
     setWsToolsMenu,
     wsToolsAnchor,
     setWsToolsAnchor,
-    wsFullToShort,
-    wsShortToFull,
     wsFreeMatch,
     wsFreeIsActive,
     wsFreeLabel,

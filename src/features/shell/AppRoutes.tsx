@@ -36,7 +36,7 @@ export type RoutesInput = {
   navigateHomepage: () => void;
   workspace: {
     wsRef: RefObject<WorkspaceHandle | null>;
-    activeTool: string;
+    activeTool: string | null;
     fileName: string;
     setFileName: (value: string) => void;
     setView: (v: string) => void;

@@ -54,7 +54,7 @@ export function AppShell() {
   const plan = usePlan();
   const chrome = useChrome();
   const [chat, setChat] = useState("");
-  const [activeTool, setActiveTool] = useState("AI Tools");
+  const [activeTool, setActiveTool] = useState<string | null>(null);
   const [faqOpen, setFaqOpen] = useState(0);
   const [freeOpen, setFreeOpen] = useState(false);
   const [proOpen, setProOpen] = useState(false);
@@ -99,7 +99,7 @@ export function AppShell() {
   const fileInfo = getFileInfo(fileName);
   const askToSignIn = (name: string, msg?: string, tool?: string) => {
     rememberGuestWork(name, tool ?? activeTool ?? null);
-    pendingIntentRef.current = { name, msg, tool: tool ?? activeTool };
+    pendingIntentRef.current = { name, msg, tool: tool ?? activeTool ?? undefined };
     setMobileMenuOpen(false);
     setAuthView("login");
   };
@@ -109,7 +109,7 @@ export function AppShell() {
       // and the file + tool they were using are kept so they come back to them.
       const run = consumeGuestRun(name, activeTool ?? null);
       if (!run.allowed) {
-        pendingIntentRef.current = { name, msg, tool: activeTool };
+        pendingIntentRef.current = { name, msg, tool: activeTool ?? undefined };
         setMobileMenuOpen(false);
         setAuthView("login");
         return;
@@ -139,7 +139,7 @@ export function AppShell() {
     capabilityId?: string;
     tier?: string;
   }) => {
-    setActiveTool(tool.en);
+    setActiveTool(tool.capabilityId ?? null);
     setMobileMenuOpen(false);
     const isPro = Boolean(tool.more) || tool.tier === "pro";
     if (isPro) {
@@ -149,7 +149,7 @@ export function AppShell() {
         askToSignIn(
           fileName === "No file selected yet" ? "My PDF.pdf" : fileName,
           `I want to ${tool.en}`,
-          tool.en,
+          tool.capabilityId,
         );
         return;
       }
