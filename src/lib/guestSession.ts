@@ -1,7 +1,7 @@
 // Guest session: the 25 free tools work without an account. The picked file and the
 // tool stay in memory for the whole page (a route change is not a reload), and the
 // number of free runs is remembered in sessionStorage so a refresh does not refill it.
-import { toolByCapabilityId, toolCatalog } from "../../data/toolCatalog";
+import { toolByCapabilityId, toolCatalog } from "../data/toolCatalog";
 
 const KEY = "pdflexi-guest-session";
 

@@ -253,5 +253,5 @@ export const toolLabel = (capabilityId: string | null): string =>
 
 export const toolShortLabel = (capabilityId: string | null): string => {
   const tool = capabilityId ? toolByCapabilityId.get(capabilityId) : undefined;
-  return tool ? tool.shortLabel ?? tool.en : "";
+  return tool ? (tool.shortLabel ?? tool.en) : "";
 };

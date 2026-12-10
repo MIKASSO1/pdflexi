@@ -99,7 +99,11 @@ export function AppShell() {
   const fileInfo = getFileInfo(fileName);
   const askToSignIn = (name: string, msg?: string, tool?: string) => {
     rememberGuestWork(name, tool ?? activeTool ?? null);
-    pendingIntentRef.current = { name, msg, tool: tool ?? activeTool ?? undefined };
+    pendingIntentRef.current = {
+      name,
+      msg,
+      tool: tool ?? activeTool ?? undefined,
+    };
     setMobileMenuOpen(false);
     setAuthView("login");
   };

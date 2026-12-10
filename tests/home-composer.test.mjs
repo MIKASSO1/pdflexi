@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { readShellSource } from "./helpers/shell-source.mjs";
+import { loadSource, walk } from "./helpers/source-ast.mjs";
+import ts from "typescript";
 
 const read = (path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8");
 
@@ -68,8 +70,30 @@ test("the editor opens on chat on a phone after a homepage hand-off", () => {
 // Regression: the editor names itself on a phone too, and no page copy repeats the
 // word, so the header's "Workspace" entry stays the only match on screen.
 test("the workspace is named on the phone header", () => {
-  const workspace = read("src/features/workspace/Workspace.tsx");
-  assert.ok(workspace.includes("Workspace • ${wsNarrow ? fileName : wsTool}"));
+  // Read the expression through the AST so the label may come from the catalog
+  // (toolShortLabel(wsTool)) without weakening what is checked: on a narrow screen the
+  // header shows the file name, otherwise the active tool's short label.
+  const units = loadSource("src/features/workspace/Workspace.tsx");
+  let found = null;
+  walk(units, (node) => {
+    if (!ts.isTemplateExpression(node)) return;
+    const head = node.head.text;
+    if (!head.startsWith("Workspace • ")) return;
+    if (node.templateSpans.length !== 1) return;
+    const expr = node.templateSpans[0].expression;
+    if (!ts.isConditionalExpression(expr)) return;
+    const cond = expr.condition.getText();
+    const whenTrue = expr.whenTrue.getText();
+    const whenFalse = expr.whenFalse.getText();
+    if (cond !== "wsNarrow") return;
+    if (whenTrue !== "fileName") return;
+    if (!/^toolShortLabel\(wsTool\)$/.test(whenFalse)) return;
+    found = `${head}\${${cond} ? ${whenTrue} : ${whenFalse}}`;
+  });
+  assert.equal(
+    found,
+    "Workspace • ${wsNarrow ? fileName : toolShortLabel(wsTool)}",
+  );
   const homePage = read("src/features/home/HomePage.tsx");
   assert.ok(!/into the workspace\./i.test(homePage));
 });
