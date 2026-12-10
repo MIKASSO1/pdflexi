@@ -1,0 +1,192 @@
+// Task 6-a: the workspace ships no demo document and no state nothing reads.
+// Each assertion pins what production shows when there is no file: an honest upload
+// state, an empty queue, no invented document, no fake file name.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import ts from "typescript";
+import { loadSource, walk } from "./helpers/source-ast.mjs";
+
+const repoRoot = fileURLToPath(new URL("../", import.meta.url));
+const read = (rel) => readFileSync(join(repoRoot, rel), "utf8");
+
+const WORKSPACE_DIR = "src/features/workspace";
+const workspaceFiles = readdirSync(join(repoRoot, WORKSPACE_DIR))
+  .filter((f) => f.endsWith(".ts") || f.endsWith(".tsx"))
+  .map((f) => `${WORKSPACE_DIR}/${f}`);
+const workspaceSource = workspaceFiles.map(read).join("\n");
+
+const HOOK = "src/features/workspace/useWorkspace.ts";
+const PANEL = "src/features/workspace/WorkspaceDocumentPanel.tsx";
+
+test("the queue starts empty, never with a demo file", () => {
+  const hook = read(HOOK);
+  assert.doesNotMatch(hook, /useState<string\[\]>\(\s*\[[^\]]*\.pdf/i);
+  assert.match(
+    hook,
+    /const \[queueFiles, setQueueFiles\] = useState<string\[\]>\(\[\]\)/,
+  );
+});
+
+test("no removed demo file name survives anywhere in the workspace", () => {
+  assert.doesNotMatch(workspaceSource, /Contract\.pdf/);
+  assert.doesNotMatch(workspaceSource, /Contract-Tangier-2024\.pdf/);
+  // The home page seed lives outside the workspace and is not production state.
+  assert.doesNotMatch(workspaceSource, /My PDF\.pdf/);
+});
+
+test("the editor renders no demo document of its own", () => {
+  const panel = read(PANEL);
+  assert.doesNotMatch(panel, /Privacy Policy/);
+  // No hard-coded article text: every paragraph must come from the file.
+  assert.doesNotMatch(
+    panel,
+    /\u0647\u0630\u0647 \u0627\u0644\u0633\u064a\u0627\u0633\u0629/,
+  ); // "هذه السياسة"
+  assert.doesNotMatch(panel, /1\. Introduction|2\. Purpose of This Policy/);
+});
+
+test("with no file the panel shows only the upload state", () => {
+  const panel = read(PANEL);
+  assert.match(panel, /fileName === "No file selected yet"/);
+  assert.match(panel, /Upload a file to edit it here/);
+  // No document element is rendered for the empty case: the pages block is guarded.
+  assert.match(panel, /\{pdfPages\.length > 0 &&/);
+});
+
+test("opening the workspace without a file invents no file name", () => {
+  // The shell used to substitute "My PDF.pdf" for the empty sentinel in three places,
+  // so the header, the queue and the export menu all named a file nobody picked.
+  const shell = read("src/features/shell/AppShell.tsx");
+  assert.doesNotMatch(shell, /My PDF\.pdf/);
+  assert.doesNotMatch(shell, /"No file selected yet"\s*\?/);
+  // The sentinel travels through untouched.
+  assert.match(shell, /goWorkspace\(fileName,/);
+});
+
+test("app.py is only a code-file detector, never demo content", () => {
+  const lines = read(HOOK)
+    .split("\n")
+    .filter((l) => l.includes("app.py"));
+  assert.equal(lines.length, 1);
+  assert.match(lines[0], /isCodeFile/);
+});
+
+test("docRotate is a constant zero, with no state and no setter", () => {
+  const hook = read(HOOK);
+  assert.doesNotMatch(hook, /const \[docRotate/);
+  assert.doesNotMatch(hook, /setDocRotate/);
+  assert.match(hook, /docRotate:\s*0/);
+});
+
+test("the hook no longer returns setters no component calls", () => {
+  const hook = read(HOOK);
+  const returned = hook.slice(hook.lastIndexOf("return {"));
+  for (const name of [
+    "setPdfLoading",
+    "setPdfError",
+    "setLeftWidth",
+    "setAutoFit",
+    "setDocPage",
+    "setWsNarrow",
+    "consumedInitial",
+  ]) {
+    assert.doesNotMatch(
+      returned,
+      new RegExp(`^\\s{4}${name},?$`, "m"),
+      `${name} is still returned`,
+    );
+  }
+});
+
+test("the workspace chat modes cannot reach cloud", () => {
+  // The picker refuses cloud unless the plan is Pro, and the workspace never passes
+  // a Pro plan, so choosing Cloud only shows the lock notice.
+  const composer = read("src/features/workspace/WorkspaceComposer.tsx");
+  assert.match(composer, /isProPlan=\{false\}/);
+  assert.match(
+    read("src/features/chat/ChatModeSelect.tsx"),
+    /if \(!isProPlan\)/,
+  );
+  // Nothing in the workspace or chat layer uploads or sends a document.
+  const chatAndWorkspace = workspaceFiles
+    .concat(
+      readdirSync(join(repoRoot, "src/features/chat")).map(
+        (f) => `src/features/chat/${f}`,
+      ),
+    )
+    .map(read)
+    .join("\n");
+  assert.doesNotMatch(chatAndWorkspace, /\bfetch\(/);
+  assert.doesNotMatch(chatAndWorkspace, /new FormData\(/);
+  assert.doesNotMatch(chatAndWorkspace, /XMLHttpRequest/);
+});
+
+test("local and free modes are untouched", () => {
+  const composer = read("src/features/workspace/WorkspaceComposer.tsx");
+  assert.match(composer, /<ChatModeSelect/);
+  const picker = read("src/features/chat/ChatModeSelect.tsx");
+  assert.match(picker, /next === "local" \? LOCAL_NOTICE : null/);
+});
+
+test("the free guest path gained no sign-in requirement", () => {
+  // `signedIn` already switches the top-bar wording; what must not appear is a new
+  // gate in the files this change touches.
+  const touched = [
+    "src/features/workspace/useWorkspace.ts",
+    "src/features/workspace/Workspace.tsx",
+    "src/features/workspace/WorkspaceChatPanel.tsx",
+    "src/features/workspace/WorkspaceQueuePanel.tsx",
+    "src/features/workspace/WorkspaceDocumentPanel.tsx",
+  ];
+  const diff = execFileSync("git", ["diff", "origin/main", "--", ...touched], {
+    cwd: repoRoot,
+    encoding: "utf8",
+  });
+  const added = diff
+    .split("\n")
+    .filter((l) => l.startsWith("+") && !l.startsWith("+++"))
+    .filter((l) => /signedIn|session\s*\)|askToSignIn/.test(l));
+  assert.deepEqual(added, []);
+});
+
+test("the workspace modules import each other without a cycle", () => {
+  const graph = new Map();
+  for (const file of workspaceFiles) {
+    const dir = file.split("/").slice(0, -1).join("/");
+    const deps = [];
+    walk(loadSource(file), (node) => {
+      if (!ts.isImportDeclaration(node)) return;
+      const spec = node.moduleSpecifier.getText().replace(/["']/g, "");
+      if (!spec.startsWith(".")) return;
+      const resolved = [".ts", ".tsx", "/index.ts", "/index.tsx"]
+        .map(
+          (ext) =>
+            new URL(spec + ext, `file://${join(repoRoot, dir)}/x`).pathname,
+        )
+        .find((p) =>
+          workspaceFiles.includes(p.replace(repoRoot, "").replace(/^\//, "")),
+        );
+      if (resolved)
+        deps.push(resolved.replace(repoRoot, "").replace(/^\//, ""));
+    });
+    graph.set(file, deps);
+  }
+  const state = new Map();
+  const cycles = [];
+  const visit = (node, path) => {
+    if (state.get(node) === "done") return;
+    if (state.get(node) === "open") {
+      cycles.push([...path, node].join(" -> "));
+      return;
+    }
+    state.set(node, "open");
+    for (const dep of graph.get(node) ?? []) visit(dep, [...path, node]);
+    state.set(node, "done");
+  };
+  for (const file of workspaceFiles) visit(file, []);
+  assert.deepEqual(cycles, []);
+});

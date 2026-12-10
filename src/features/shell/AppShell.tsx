@@ -131,10 +131,7 @@ export function AppShell() {
   };
   const handleSend = () => {
     if (!chat.trim()) return;
-    goWorkspace(
-      fileName === "No file selected yet" ? "My PDF.pdf" : fileName,
-      chat,
-    );
+    goWorkspace(fileName, chat);
     setChat("");
   };
   const handleToolClick = (tool: {
@@ -150,11 +147,7 @@ export function AppShell() {
       // PRO tools need an account and a plan; ask in the sheet, never a bare alert, and
       // keep the file + tool so signing in returns to the same tool.
       if (!session) {
-        askToSignIn(
-          fileName === "No file selected yet" ? "My PDF.pdf" : fileName,
-          `I want to ${tool.en}`,
-          tool.capabilityId,
-        );
+        askToSignIn(fileName, `I want to ${tool.en}`, tool.capabilityId);
         return;
       }
       alert(
@@ -166,10 +159,7 @@ export function AppShell() {
       void runMergeFromPicker();
       return;
     }
-    goWorkspace(
-      fileName === "No file selected yet" ? "My PDF.pdf" : fileName,
-      `I want to ${tool.en}`,
-    );
+    goWorkspace(fileName, `I want to ${tool.en}`);
   };
   const handleUserClick = () => {
     setUserMenuOpen(!userMenuOpen);

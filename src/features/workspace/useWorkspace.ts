@@ -14,7 +14,7 @@ export function useWorkspace(
   ref: Ref<WorkspaceHandle>,
 ) {
   const [pdfFile, setPdfFile] = useState<any | null>(null);
-  const [queueFiles, setQueueFiles] = useState<string[]>(["Contract.pdf"]);
+  const [queueFiles, setQueueFiles] = useState<string[]>([]);
   const [queueFileObjs, setQueueFileObjs] = useState<Record<string, any>>({});
   const [queueMenuOpen, setQueueMenuOpen] = useState<any>(null);
   const [wsMobileTab, setWsMobileTab] = useState<'doc' | 'lexi' | 'queue'>('doc'); // phone only: which panel is visible
@@ -76,7 +76,7 @@ export function useWorkspace(
   const [lockedPages, setLockedPages] = useState<number[]>([]); // WORKSPACE ONLY - EDIT 2: go-to-page input value (empty = show current page)
   // WORKSPACE ONLY - EDIT 2: jump directly to page N (1-based). Clamps to 1..total, scrolls that page into view.
   const goToPage = (n: number) => {
-    const total = pdfPages.length > 0 ? pdfPages.length : 3 + extraPages;
+    const total = pdfPages.length > 0 ? pdfPages.length : extraPages;
     const clamped = Math.min(Math.max(1, Math.floor(n) || 1), total);
     setSelectedPage(clamped - 1); setDocPage(clamped); setGoToPageInput("");
     setTimeout(() => {
@@ -86,7 +86,6 @@ export function useWorkspace(
       if (el) el.scrollIntoView({ behavior: "smooth", block: "start" });
     }, 50);
   };
-  const [docRotate] = useState(0);
   const [showExportMenu, setShowExportMenu] = useState(false);
   const [docText, setDocText] = useState("");
   const [selectedPara, setSelectedPara] = useState<number | null>(null);
@@ -309,15 +308,12 @@ export function useWorkspace(
     pdfPages,
     setPdfPages,
     pdfLoading,
-    setPdfLoading,
     pdfError,
-    setPdfError,
     wsAttached,
     setWsAttached,
     docScrollRef,
     containerRef,
     leftWidth,
-    setLeftWidth,
     isDragging,
     setIsDragging,
     wsFileRef,
@@ -343,10 +339,8 @@ export function useWorkspace(
     docZoom,
     setDocZoom,
     autoFit,
-    setAutoFit,
     docLive,
     setDocLive,
-    setDocPage,
     goToPageInput,
     setGoToPageInput,
     hiddenPages,
@@ -354,7 +348,7 @@ export function useWorkspace(
     lockedPages,
     setLockedPages,
     goToPage,
-    docRotate,
+    docRotate: 0,
     showExportMenu,
     setShowExportMenu,
     docText,
@@ -368,10 +362,8 @@ export function useWorkspace(
     extraPages,
     setExtraPages,
     wsNarrow,
-    setWsNarrow,
     loadFileForEdit,
     openQueuePicker,
-    consumedInitial,
     isArabicFile,
     isCodeFile,
     cleanTitle,
