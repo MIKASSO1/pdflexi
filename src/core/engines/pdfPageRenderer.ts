@@ -8,7 +8,7 @@ export const DEFAULT_DPI = 150;
 export const DEFAULT_QUALITY = 90;
 // One run renders at most this many pages: 50 pages at 300 dpi is already hundreds of
 // megabytes of canvas, and every page becomes a separate download.
-export const MAX_PAGES_PER_RUN = 50;
+export const MAX_PAGES_PER_RENDER = 50;
 
 export type RenderCanvas = {
   width: number;
@@ -169,11 +169,11 @@ export async function renderPdfPagesToJpeg(
     const total = pdfDocument.numPages;
     const pages =
       request.pages ?? Array.from({ length: total }, (_, index) => index + 1);
-    if (pages.length > MAX_PAGES_PER_RUN) {
+    if (pages.length > MAX_PAGES_PER_RENDER) {
       return {
         ok: false,
         code: "page_limit_exceeded",
-        message: `${pages.length} pages were selected; one run renders at most ${MAX_PAGES_PER_RUN}`,
+        message: `${pages.length} pages were selected; one run renders at most ${MAX_PAGES_PER_RENDER}`,
         requestedPages: pages.length,
       };
     }
@@ -235,6 +235,10 @@ export async function renderPdfPagesToJpeg(
           };
         }
         images.push(encoded);
+        // The next page gets a new canvas; this one is released first so a long selection
+        // never holds more than one page in memory.
+        canvas.width = 0;
+        canvas.height = 0;
       } catch (cause) {
         return {
           ok: false,
