@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
-import { loadSource, walk } from "./helpers/source-ast.mjs";
+import { collapse, loadSource, walk } from "./helpers/source-ast.mjs";
 
 const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const read = (rel) => readFileSync(join(repoRoot, rel), "utf8");
@@ -22,12 +22,36 @@ const HOOK = "src/features/workspace/useWorkspace.ts";
 const PANEL = "src/features/workspace/WorkspaceDocumentPanel.tsx";
 
 test("the queue starts empty, never with a demo file", () => {
-  const hook = read(HOOK);
-  assert.doesNotMatch(hook, /useState<string\[\]>\(\s*\[[^\]]*\.pdf/i);
-  assert.match(
-    hook,
-    /const \[queueFiles, setQueueFiles\] = useState<string\[\]>\(\[\]\)/,
+  // AST, not source text: the old regex pinned the variable name and spacing, so a
+  // rename or reformat in task 6-b would break the test without breaking behaviour.
+  // The guarded truth is the same: a string[] state starts from [] and no state
+  // starts from a PDF file name.
+  const units = loadSource(WORKSPACE_DIR);
+  const emptyStringArrays = [];
+  const pdfSeeds = [];
+  walk(units, (node, unit) => {
+    if (!ts.isCallExpression(node)) return;
+    if (!ts.isIdentifier(node.expression)) return;
+    if (node.expression.text !== "useState") return;
+    const initial = node.arguments[0];
+    if (!initial || !ts.isArrayLiteralExpression(initial)) return;
+    const typeArg = node.typeArguments?.[0];
+    const isStringArray =
+      !!typeArg && collapse(typeArg.getText()) === "string[]";
+    if (isStringArray && initial.elements.length === 0) {
+      emptyStringArrays.push(unit.file);
+    }
+    for (const element of initial.elements) {
+      if (ts.isStringLiteralLike(element) && /\.pdf$/i.test(element.text)) {
+        pdfSeeds.push(`${element.text} in ${unit.file}`);
+      }
+    }
+  });
+  assert.ok(
+    emptyStringArrays.length > 0,
+    "a string[] state starts from an empty array",
   );
+  assert.deepEqual(pdfSeeds, [], "no state starts from a demo PDF name");
 });
 
 test("no removed demo file name survives anywhere in the workspace", () => {
