@@ -66,3 +66,11 @@ actions/checkout@v4 and actions/setup-node@v4 internally run on Node 20, which i
 - No language switcher exists yet: `setLocale()` is the seam, and `ThemeProvider` already applies `dir`/`lang` when the locale changes.
 - In an RTL context the English strings that are not migrated yet render with bidi punctuation (`?Already have an account`, `.Privacy Policy`). They disappear as each string moves to the catalogue; a `dir="auto"` wrapper is the alternative if any must stay English.
 - `ar` and `fr` are complete for the migrated keys and reviewed for tone, but neither has been proofread by a native speaker on screen.
+
+## PDF engine (phase A2)
+
+- `runPdfToolFromPicker` asks for the split pages and the watermark text with `window.prompt`, which looks the same on every browser but is not styled and does not preview the result. Replace it with an in-app dialog before the workspace gets its own upload flow.
+- Repair only re-saves the file through pdf-lib: that fixes a damaged cross-reference table, not every broken PDF. A file pdf-lib cannot parse at all comes back as `unreadable_pdf`, so it cannot be recovered from in the browser yet.
+- The contract accepts `watermark.opacity` and `watermark.position`, but `pdfEngine` always draws diagonal at 0.3; a valid order with other values is silently ignored. Implement or narrow the contract before Lexi generates orders.
+- The contract accepts `page-numbers.start` and `page-numbers.position`, but `pdfEngine` always starts at 1 at bottom-centre; the same silent mismatch as the watermark settings.
+- Split in `each` mode downloads one file per page with no upper bound; a large PDF triggers many downloads at once. Add a confirmation threshold when the chat flow replaces `window.prompt`.

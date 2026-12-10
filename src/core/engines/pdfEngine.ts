@@ -1,11 +1,12 @@
-import { PDFDocument, degrees } from "pdf-lib";
+import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
 import type { Engine, EngineResult, Order } from "../capabilities/contract.mjs";
 
 type PdfInput = { name?: string; bytes: Uint8Array };
 type PageSelection = number[] | { from: number; to: number };
 
-const OPS = ["merge", "split", "rotate"] as const;
+const OPS = ["merge", "split", "rotate", "watermark", "pageNumbers", "repair"] as const;
 const ANGLES = [90, 180, 270] as const;
+const WATERMARK_LIMIT = 100;
 
 const failed = (code: string, message: string): EngineResult => ({
   ok: false,
@@ -176,7 +177,101 @@ const rotate = async (order: Order): Promise<EngineResult> => {
   return { ok: true, verified: true, outputs: [bytes], warnings: [] };
 };
 
-const RUN = { merge, split, rotate } as const;
+const watermark = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "watermark");
+  if ("ok" in file) return file;
+
+  const raw = order.params?.text;
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (text.length === 0) return failed("invalid_text", "a watermark needs a text of 1 to 100 characters");
+  if (text.length > WATERMARK_LIMIT) {
+    return failed("invalid_text", `the watermark text is ${text.length} characters, at most ${WATERMARK_LIMIT} fit`);
+  }
+
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(file.bytes);
+  } catch (cause) {
+    return unreadable(cause);
+  }
+
+  try {
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const angle = Math.PI / 4;
+    for (const page of doc.getPages()) {
+      const width = page.getWidth();
+      const height = page.getHeight();
+      const size = Math.max(12, Math.round(width * 0.09));
+      const textWidth = font.widthOfTextAtSize(text, size);
+      page.drawText(text, {
+        x: width / 2 - (textWidth / 2) * Math.cos(angle) + (size / 2) * Math.sin(angle),
+        y: height / 2 - (textWidth / 2) * Math.sin(angle) - (size / 2) * Math.cos(angle),
+        size,
+        font,
+        color: rgb(0.5, 0.5, 0.5),
+        opacity: 0.3,
+        rotate: degrees(45),
+      });
+    }
+  } catch (cause) {
+    const message = cause instanceof Error ? cause.message : "the watermark text could not be drawn";
+    return failed("unencodable_text", `the watermark text cannot be drawn with the built-in font: ${message}`);
+  }
+
+  return verifyPages(doc, doc.getPageCount());
+};
+
+const pageNumbers = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "pageNumbers");
+  if ("ok" in file) return file;
+
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(file.bytes);
+  } catch (cause) {
+    return unreadable(cause);
+  }
+
+  const total = doc.getPageCount();
+  const font = await doc.embedFont(StandardFonts.Helvetica);
+  const size = 10;
+  doc.getPages().forEach((page, index) => {
+    const label = `${index + 1} / ${total}`;
+    page.drawText(label, {
+      x: (page.getWidth() - font.widthOfTextAtSize(label, size)) / 2,
+      y: 20,
+      size,
+      font,
+      color: rgb(0.2, 0.2, 0.2),
+    });
+  });
+
+  return verifyPages(doc, total);
+};
+
+// Loading and saving with pdf-lib rewrites the file structure, which is as far as
+// recovery goes: pages that cannot be read at all come back as an error, not a throw.
+const repair = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "repair");
+  if ("ok" in file) return file;
+
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(file.bytes);
+  } catch (cause) {
+    return unreadable(cause);
+  }
+
+  const pages = doc.getPageCount();
+  if (pages === 0) return failed("empty_document", "the repaired document has no pages, so nothing was recovered");
+
+  const bytes = await doc.save();
+  if (bytes.length === 0) return failed("empty_output", "the repaired document came back empty");
+
+  return { ok: true, verified: true, outputs: [bytes], warnings: [] };
+};
+
+const RUN = { merge, split, rotate, watermark, pageNumbers, repair } as const;
 
 export const pdfEngine: Engine = {
   id: "pdf",
