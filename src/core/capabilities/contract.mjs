@@ -12,7 +12,7 @@ const BINDINGS = {
   "pdf-to-excel": { engine: "convert", op: "pdfToExcel", output: "files", requiresAi: false, params: {} },
   "excel-to-pdf": { engine: "convert", op: "excelToPdf", output: "pdf", requiresAi: false, params: {} },
   "pdf-to-jpg": { engine: "pdf", op: "pdfToImages", output: "files", requiresAi: false, params: { pages: { type: "pages" } } },
-  "jpg-to-pdf": { engine: "convert", op: "imagesToPdf", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 10, required: true } } },
+  "jpg-to-pdf": { engine: "pdf", op: "imagesToPdf", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 10, required: true } } },
   "delete-pages": { engine: "pdf", op: "deletePages", output: "pdf", requiresAi: false, params: { pages: { type: "pages", required: true } } },
   rotate: { engine: "pdf", op: "rotate", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages", required: true }, angle: { type: "enum", values: [90, 180, 270], required: true } } },
   reorder: { engine: "pdf", op: "reorder", output: "pdf", requiresAi: false, params: { order: { type: "order", required: true } } },

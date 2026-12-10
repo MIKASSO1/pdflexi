@@ -4,7 +4,9 @@ import type { Engine, EngineResult, Order } from "../capabilities/contract.mjs";
 type PdfInput = { name?: string; bytes: Uint8Array };
 type PageSelection = number[] | { from: number; to: number };
 
-const OPS = ["merge", "split", "rotate", "watermark", "pageNumbers", "repair"] as const;
+const OPS = ["merge", "split", "rotate", "watermark", "pageNumbers", "repair", "imagesToPdf"] as const;
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
 const ANGLES = [90, 180, 270] as const;
 const WATERMARK_LIMIT = 100;
 
@@ -271,7 +273,51 @@ const repair = async (order: Order): Promise<EngineResult> => {
   return { ok: true, verified: true, outputs: [bytes], warnings: [] };
 };
 
-const RUN = { merge, split, rotate, watermark, pageNumbers, repair } as const;
+// The image format comes from the bytes, not the file name: a picked file can arrive
+// without an extension, and pdf-lib's embedJpg throws on anything that is not a JPEG.
+const imageKind = (bytes: Uint8Array): "png" | "jpeg" | null => {
+  if (bytes.length >= PNG_SIGNATURE.length && PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) {
+    return "png";
+  }
+  if (bytes.length >= JPEG_SIGNATURE.length && JPEG_SIGNATURE.every((byte, index) => bytes[index] === byte)) {
+    return "jpeg";
+  }
+  return null;
+};
+
+// One page per image, the page exactly the image's pixel size: no A4 fit, no rotation,
+// no margin. The order of the outputs is the order of the inputs.
+const imagesToPdf = async (order: Order): Promise<EngineResult> => {
+  const files = inputsOf(order);
+  if (files.length === 0) return failed("invalid_files", "jpg to pdf needs at least one image");
+
+  const doc = await PDFDocument.create();
+  for (const [index, file] of files.entries()) {
+    const kind = imageKind(file.bytes);
+    if (!kind) {
+      return failed("unsupported_image", `image ${index + 1} is not a JPG or PNG file`);
+    }
+    try {
+      const image = kind === "png" ? await doc.embedPng(file.bytes) : await doc.embedJpg(file.bytes);
+      const page = doc.addPage([image.width, image.height]);
+      page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "the image could not be read";
+      return failed("unsupported_image", `image ${index + 1} could not be embedded: ${message}`);
+    }
+  }
+
+  const bytes = await doc.save();
+  if (bytes.length === 0) return failed("empty_output", "the image PDF came back empty");
+  const check = await PDFDocument.load(bytes);
+  if (check.getPageCount() !== files.length) {
+    return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${files.length}`);
+  }
+
+  return { ok: true, verified: true, outputs: [bytes], warnings: [] };
+};
+
+const RUN = { merge, split, rotate, watermark, pageNumbers, repair, imagesToPdf } as const;
 
 export const pdfEngine: Engine = {
   id: "pdf",
