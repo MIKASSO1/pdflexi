@@ -36,6 +36,7 @@ writeFileSync(
     `export { exportTarget, exportFormats } from ${abs("src/features/workspace/exportTarget.ts")};`,
     `export { toolLabel, toolShortLabel, toolCatalog } from ${abs("src/data/toolCatalog.ts")};`,
     `export { normalizeStoredTool } from ${abs("src/lib/guestSession.ts")};`,
+    `export { readGuestSession } from ${abs("src/lib/guestSession.ts")};`,
   ].join("\n"),
 );
 const bundlePath = join(outDir, "bundle.mjs");
@@ -357,6 +358,73 @@ test("the two name→short maps are gone", () => {
     }
   }
   assert.deepEqual(found, []);
+});
+
+// ---- real guest sessions, as the app wrote them before this change ----
+const SESSION_KEY = "pdflexi-guest-session";
+
+function storeSession(json) {
+  const store = new Map([[SESSION_KEY, json]]);
+  globalThis.window = {
+    sessionStorage: {
+      getItem: (k) => (store.has(k) ? store.get(k) : null),
+      setItem: (k, v) => store.set(k, v),
+      removeItem: (k) => store.delete(k),
+    },
+  };
+  return store;
+}
+
+test("an old session that stored the full tool name reads back as its id", () => {
+  // Exactly what the previous build wrote after a guest picked Sign PDF.
+  storeSession(
+    JSON.stringify({
+      runs: 1,
+      fileName: "Q3 report.pdf",
+      tool: "Sign PDF",
+      startedAt: "2026-12-01T10:00:00.000Z",
+    }),
+  );
+  const session = runtime.readGuestSession();
+  assert.equal(session.tool, "sign");
+  assert.equal(session.fileName, "Q3 report.pdf");
+  assert.equal(session.runs, 1);
+  delete globalThis.window;
+});
+
+test("an old session that stored the editor's short form reads back as its id", () => {
+  storeSession(
+    JSON.stringify({
+      runs: 2,
+      fileName: "invoice.pdf",
+      tool: "Compress",
+      startedAt: "2026-12-02T09:30:00.000Z",
+    }),
+  );
+  const session = runtime.readGuestSession();
+  assert.equal(session.tool, "compress");
+  // The rest of the session survives the migration untouched.
+  assert.equal(session.fileName, "invoice.pdf");
+  assert.equal(session.runs, 2);
+  assert.equal(session.startedAt, "2026-12-02T09:30:00.000Z");
+  delete globalThis.window;
+});
+
+test("a corrupted session that stored a file name as the tool reads back with no tool", () => {
+  // guestSession.ts:45 could write the file name into `tool`; it must not become an id.
+  storeSession(
+    JSON.stringify({
+      runs: 0,
+      fileName: "REPORT Q3 2026.pdf",
+      tool: "REPORT Q3 2026.pdf",
+      startedAt: "",
+    }),
+  );
+  const session = runtime.readGuestSession();
+  assert.equal(session.tool, null);
+  assert.equal(session.fileName, "REPORT Q3 2026.pdf");
+  assert.equal(session.runs, 0);
+  delete globalThis.window;
 });
 
 function describe(node) {
