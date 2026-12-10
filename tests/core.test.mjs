@@ -44,12 +44,12 @@ test("an order must quote the request that produced it", () => {
 test("parameters are checked against the capability contract", () => {
   assert.deepEqual(validateOrder(order("merge", { files: ["a", "b"] }), menu), []);
   assert.ok(validateOrder(order("merge", { files: ["a"] }), menu).some((i) => i.code === "invalid_param"));
-  assert.ok(validateOrder(order("rotate", { pages: [1], angle: 45 }), menu).some((i) => i.code === "invalid_param"));
-  assert.deepEqual(validateOrder(order("rotate", { pages: [1], angle: 90 }), menu), []);
+  assert.ok(validateOrder(order("rotate", { files: ["a"], pages: [1], angle: 45 }), menu).some((i) => i.code === "invalid_param"));
+  assert.deepEqual(validateOrder(order("rotate", { files: ["a"], pages: [1], angle: 90 }), menu), []);
   assert.ok(validateOrder(order("delete-pages", {}), menu).some((i) => i.code === "missing_param"));
   assert.ok(validateOrder(order("compress", { level: "medium", files: ["a"] }), menu).some((i) => i.code === "unknown_param"));
-  assert.ok(validateOrder(order("rotate", { pages: { from: 5, to: 2 }, angle: 90 }), menu).some((i) => i.code === "invalid_param"));
-  assert.deepEqual(validateOrder(order("rotate", { pages: { from: 2, to: 5 }, angle: 90 }), menu), []);
+  assert.ok(validateOrder(order("rotate", { files: ["a"], pages: { from: 5, to: 2 }, angle: 90 }), menu).some((i) => i.code === "invalid_param"));
+  assert.deepEqual(validateOrder(order("rotate", { files: ["a"], pages: { from: 2, to: 5 }, angle: 90 }), menu), []);
 });
 
 test("a ticket refuses steps that depend on steps which have not run", () => {
@@ -114,7 +114,7 @@ test("a ticket stops when the required engine is not installed", async () => {
   const ticket = {
     schemaVersion: CONTRACT_VERSION,
     goal: "rotate page one",
-    steps: [{ id: "s1", capabilityId: "rotate", params: { pages: [1], angle: 90 }, provenance: "rotate page one" }],
+    steps: [{ id: "s1", capabilityId: "rotate", params: { files: ["a"], pages: [1], angle: 90 }, provenance: "rotate page one" }],
   };
   const outcome = await runTicket(ticket, { menu, resolveEngine: () => undefined });
   assert.equal(outcome.status, "unavailable");

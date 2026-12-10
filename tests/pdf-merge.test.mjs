@@ -62,7 +62,15 @@ test("the engine reports unreadable input instead of producing a broken file", a
 });
 
 test("pdf capabilities the engine does not implement resolve as unavailable", async () => {
-  const split = menu.get("split");
-  assert.equal(split.engine, "pdf");
-  assert.equal(resolveEngine(split), undefined);
+  const compress = menu.get("compress");
+  assert.equal(compress.engine, "pdf");
+  assert.equal(resolveEngine(compress), undefined);
+});
+
+test("the page tools are bound to the same engine", () => {
+  for (const id of ["split", "rotate"]) {
+    const capability = menu.get(id);
+    assert.equal(capability.engine, "pdf");
+    assert.equal(resolveEngine(capability)?.id, "pdf", `${id} resolves to the pdf engine`);
+  }
 });
