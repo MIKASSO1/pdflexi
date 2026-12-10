@@ -7,7 +7,15 @@ export const isMergeTool = (tool: { capabilityId?: string } | null | undefined):
 
 // The tools whose engine runs locally today: merge and rotate hand back one PDF,
 // split hands back one PDF per page, watermark, page numbers and repair rewrite the file.
-export const RUNNABLE_PDF_TOOLS = ["merge", "split", "rotate", "watermark", "page-numbers", "repair"] as const;
+export const RUNNABLE_PDF_TOOLS = [
+  "merge",
+  "split",
+  "rotate",
+  "watermark",
+  "page-numbers",
+  "repair",
+  "jpg-to-pdf",
+] as const;
 export type RunnablePdfTool = (typeof RUNNABLE_PDF_TOOLS)[number];
 export type PageToolId = Exclude<RunnablePdfTool, "merge">;
 
@@ -17,7 +25,10 @@ const TOOL_LABELS: Record<PageToolId, string> = {
   watermark: "Watermark",
   "page-numbers": "Page numbers",
   repair: "Repair",
+  "jpg-to-pdf": "JPG to PDF",
 };
+
+const IMAGE_ACCEPT = "image/jpeg,image/png,.jpg,.jpeg,.png";
 
 export const WATERMARK_TEXT_LIMIT = 100;
 
@@ -53,8 +64,30 @@ const pickPdfFiles = (multiple = true): Promise<File[]> =>
     window.addEventListener("focus", () => setTimeout(() => finish([...(input.files ?? [])]), 500), { once: true });
   });
 
-const downloadPdf = (bytes: Uint8Array, filename: string) => {
-  const blob = new Blob([new Uint8Array(bytes)], { type: "application/pdf" });
+// JPG to PDF takes several images in one go: the picker is multiple, and only JPEG/PNG are
+// offered because those are the two formats pdf-lib can embed.
+const pickImageFiles = (): Promise<File[]> =>
+  new Promise((resolve) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.accept = IMAGE_ACCEPT;
+    input.multiple = true;
+    input.style.display = "none";
+    let settled = false;
+    const finish = (files: File[]) => {
+      if (settled) return;
+      settled = true;
+      input.remove();
+      resolve(files);
+    };
+    input.addEventListener("change", () => finish([...(input.files ?? [])]));
+    input.addEventListener("cancel", () => finish([]));
+    document.body.appendChild(input);
+    input.click();
+    window.addEventListener("focus", () => setTimeout(() => finish([...(input.files ?? [])]), 500), { once: true });
+  });
+
+const downloadBlob = (blob: Blob, filename: string) => {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -64,6 +97,9 @@ const downloadPdf = (bytes: Uint8Array, filename: string) => {
   link.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 };
+
+const downloadPdf = (bytes: Uint8Array, filename: string) =>
+  downloadBlob(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }), filename);
 
 export async function runMergeFromPicker(): Promise<void> {
   const files = await pickPdfFiles();
@@ -86,7 +122,30 @@ export async function runMergeFromPicker(): Promise<void> {
   downloadPdf(outcome.outputs[0], "merged.pdf");
 }
 
+// JPG to PDF reads images, not a PDF, so it branches before the PDF picker.
+const runImagesToPdf = async (): Promise<void> => {
+  const files = await pickImageFiles();
+  if (files.length === 0) return;
+
+  const inputs = await Promise.all(
+    files.map(async (file) => ({ name: file.name, bytes: new Uint8Array(await file.arrayBuffer()) })),
+  );
+
+  const outcome = await runCapability("jpg-to-pdf", { files: inputs }, "JPG to PDF from the tools list");
+  if (!outcome.ok || outcome.outputs.length === 0) {
+    alert(`JPG to PDF failed: ${outcome.message ?? outcome.status}`);
+    return;
+  }
+
+  downloadPdf(outcome.outputs[0], "images.pdf");
+};
+
 export async function runPdfToolFromPicker(tool: PageToolId): Promise<void> {
+  if (tool === "jpg-to-pdf") {
+    await runImagesToPdf();
+    return;
+  }
+
   const label = TOOL_LABELS[tool];
   const files = await pickPdfFiles(false);
   if (files.length === 0) return;
@@ -141,6 +200,17 @@ export async function runPdfToolFromPicker(tool: PageToolId): Promise<void> {
   const outcome = await runCapability(tool, params, `${label} PDF from the tools list`);
   if (!outcome.ok || outcome.outputs.length === 0) {
     alert(`${label} failed: ${outcome.message ?? outcome.status}`);
+    return;
+  }
+
+  // Several files come back only from a whole-document split: one archive, one download,
+  // named page-1.pdf, page-2.pdf and so on inside it.
+  if (outcome.outputs.length > 1) {
+    const { zipOutputs } = await import("../../core/engines/zipOutputs");
+    const archive = await zipOutputs(
+      outcome.outputs.map((bytes, index) => ({ name: `page-${index + 1}.pdf`, bytes })),
+    );
+    downloadBlob(archive, `${base}-pages.zip`);
     return;
   }
 
