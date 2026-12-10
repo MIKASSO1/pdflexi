@@ -1,5 +1,6 @@
 import { passwordStrength } from "../passwordStrength";
 import type { AuthMode } from "../authValidation";
+import { t } from "../../../i18n/index.ts";
 
 type Meter = ReturnType<typeof passwordStrength>;
 
@@ -72,7 +73,7 @@ export function PasswordField({
 }) {
   return (
     <label className="authField">
-      <span className="authLabel">Password</span>
+      <span className="authLabel">{t("auth.password.label")}</span>
       <span className="authPasswordWrap">
         <input
           className="authInput"
@@ -82,7 +83,9 @@ export function PasswordField({
           value={password}
           onChange={(e) => onChange(e.target.value)}
           placeholder={
-            mode === "signup" ? "At least 8 characters" : "Your password"
+            mode === "signup"
+              ? t("auth.password.placeholderSignup")
+              : t("auth.password.placeholderLogin")
           }
           aria-invalid={Boolean(error)}
           aria-describedby={error ? "auth-password-error" : undefined}
@@ -91,9 +94,13 @@ export function PasswordField({
           type="button"
           className="authShow"
           onClick={onToggleShow}
-          aria-label={showPassword ? "Hide password" : "Show password"}
+          aria-label={
+            showPassword ? t("auth.password.hide") : t("auth.password.show")
+          }
         >
-          {showPassword ? "HIDE" : "SHOW"}
+          {showPassword
+            ? t("auth.password.hideShort")
+            : t("auth.password.showShort")}
         </button>
       </span>
       {passwordMeter && mode === "signup" && (

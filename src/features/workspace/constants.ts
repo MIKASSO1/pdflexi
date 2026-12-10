@@ -1,11 +1,29 @@
 // Shared constants for the workspace: the empty-state label, the upload hint, the
 // page fallback and the queue defaults. Components read the label from here instead
 // of comparing the file name against a hard-coded string.
+import { t, type Locale, type TranslationKey } from "../../i18n/index.ts";
 
-/** What the header shows when no file is open. A label, never a file name. */
+/**
+ * What the header shows when no file is open. A label, never a file name.
+ * The English text stays here because a stored session carries this exact string
+ * and toFileRef compares against it; the key is the translation identity, and
+ * emptyFileLabel() reads the same text from the catalogue.
+ */
+export const EMPTY_FILE_KEY: TranslationKey = "workspace.emptyFile";
 export const EMPTY_FILE_LABEL = "No file selected yet";
 
+export const UPLOAD_HINT_KEY: TranslationKey = "workspace.emptyHint";
 export const UPLOAD_HINT = "Upload a file to edit it here";
+
+/** The empty-state label in the active locale (or an explicit one). */
+export function emptyFileLabel(locale?: Locale): string {
+  return t(EMPTY_FILE_KEY, locale);
+}
+
+/** The upload hint in the active locale (or an explicit one). */
+export function uploadHint(locale?: Locale): string {
+  return t(UPLOAD_HINT_KEY, locale);
+}
 
 /** The page count shown while no PDF is loaded. */
 export const IDLE_PAGE_COUNT = 0;

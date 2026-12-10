@@ -57,3 +57,12 @@ actions/checkout@v4 and actions/setup-node@v4 internally run on Node 20, which i
 - The shell (`AppShell`) still stores the empty state as the label string, so `toFileRef()` in `constants.ts` is the single adapter back to `null`. Moving the shell to `string | null` removes the last label round-trip.
 - `src/features/workspace/WorkspaceDocumentPanel.tsx` keeps its historic `as any` casts in the inline styles. The new modules (hooks, components, `useWorkspace`, `constants`) carry none and a test keeps it that way.
 - `useWorkspaceDocument` receives `resetSelection` from the composer so a new file clears the annotation selection; a shared workspace context would remove that argument.
+
+## i18n foundation (task 7+8)
+
+- The foundation is in place but the migration is deliberately partial. Strings that still sit inline: the `AuthModal` headings ("Welcome back", "Sign in to open your workspace"), the editor title in `Workspace.tsx`, the router page titles in `src/app/router.ts`, and the main navigation labels. Move them with the next copy pass; `t()` is ready for them.
+- `src/features/workspace/constants.ts` keeps `EMPTY_FILE_LABEL` and `UPLOAD_HINT` as English literals next to their translation keys. A stored guest session carries that exact English string and `toFileRef()` compares against it, so the literal stays until the shell stores `string | null`; `emptyFileLabel()` already reads the catalogue for new call sites.
+- `ToolCatalogItem` keeps `en` alongside `nameKey`: `toolLabel()`/`toolShortLabel()` read the active locale, but `AppShell`, `Workspace` and the composer still render `tool.en` directly. They show English until those three call sites use `toolLabel()`.
+- No language switcher exists yet: `setLocale()` is the seam, and `ThemeProvider` already applies `dir`/`lang` when the locale changes.
+- In an RTL context the English strings that are not migrated yet render with bidi punctuation (`?Already have an account`, `.Privacy Policy`). They disappear as each string moves to the catalogue; a `dir="auto"` wrapper is the alternative if any must stay English.
+- `ar` and `fr` are complete for the migrated keys and reviewed for tone, but neither has been proofread by a native speaker on screen.

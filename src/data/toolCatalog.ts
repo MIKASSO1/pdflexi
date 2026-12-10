@@ -1,18 +1,24 @@
 // Single source of truth for every tool the interface shows.
 // Identity (capabilityId, legacyId), tier and order come from capabilities.json through
 // the order contract's menu; engine and output come from the contract bindings.
-// Only display strings live in the presentation map below, keyed by capabilityId.
+// Copy lives in src/i18n: each presentation entry carries the translation key, and
+// `en`/`shortLabel` are resolved from the English catalogue so no caller changes.
 import registryJson from "./capabilities.json" with { type: "json" };
 import { buildMenu } from "../core/capabilities/contract.mjs";
 import type { OutputKind, Tier } from "../core/capabilities/contract.mjs";
+import { t, type TranslationKey } from "../i18n/index.ts";
 
 export type ToolCatalogItem = {
   capabilityId: string;
   legacyId: number;
   tier: Tier;
+  // The translation key is the identity of the label; `en` is that key resolved in
+  // the English catalogue, kept for callers that already render an English string.
+  nameKey: TranslationKey;
   en: string;
   // The shortened label the editor has always shown for the page-editing tools
   // ("Sign" for Sign PDF). Optional: every other tool shows its full name.
+  shortKey?: TranslationKey;
   shortLabel?: string;
   icon: string;
   color: string;
@@ -34,125 +40,89 @@ export type MoreNavigationItem = {
 };
 
 export type ToolPresentation = {
+  nameKey: TranslationKey;
+  // The same key resolved in English, so the catalog stays readable without a locale.
   en: string;
-  // Short label the editor shows instead of the full name (page-editing tools).
+  // Short key and its English label, only for the page-editing tools.
+  shortKey?: TranslationKey;
   shortLabel?: string;
   icon: string;
   color: string;
 };
 
-// PRESENTATION ONLY — temporary until the copy and the icons move to the
-// translation files. Never a source of identity, tier or order: a missing entry
-// or an entry for an unknown capability makes the catalog fail to build.
-export const toolPresentation: Record<string, ToolPresentation> = {
-  merge: { en: "Merge PDF", shortLabel: "Merge", icon: "🔗", color: "#7C3AED" },
-  split: { en: "Split PDF", shortLabel: "Split", icon: "✂️", color: "#2563EB" },
-  compress: {
-    en: "Compress PDF",
-    shortLabel: "Compress",
-    icon: "🗜️",
-    color: "#D97706",
-  },
-  "pdf-to-word": { en: "PDF to Word", icon: "📄", color: "#2563EB" },
-  "word-to-pdf": { en: "Word to PDF", icon: "📝", color: "#059669" },
-  "pdf-to-excel": { en: "PDF to Excel", icon: "📊", color: "#059669" },
-  "excel-to-pdf": { en: "Excel to PDF", icon: "📈", color: "#059669" },
-  "pdf-to-jpg": { en: "PDF to JPG", icon: "🖼️", color: "#DB2777" },
-  "jpg-to-pdf": { en: "JPG to PDF", icon: "🖌️", color: "#DB2777" },
-  "delete-pages": { en: "Delete Pages", icon: "🗑️", color: "#DC2626" },
-  rotate: { en: "Rotate Pages", icon: "🔄", color: "#4F46E5" },
-  reorder: { en: "Reorder Pages", icon: "↕️", color: "#4F46E5" },
-  watermark: { en: "Watermark", icon: "💧", color: "#0891B2" },
-  "page-numbers": { en: "Page Numbers", icon: "🔢", color: "#7C3AED" },
-  protect: { en: "Protect PDF", icon: "🛡️", color: "#D97706" },
-  unlock: { en: "Unlock PDF", icon: "🔑", color: "#D97706" },
-  sign: { en: "Sign PDF", shortLabel: "Sign", icon: "✍️", color: "#7C3AED" },
-  "edit-text": {
-    en: "Edit PDF",
-    shortLabel: "Edit",
-    icon: "✏️",
-    color: "#2563EB",
-  },
-  repair: { en: "Repair PDF", icon: "🛠️", color: "#DC2626" },
-  ocr: { en: "OCR - Extract Text", icon: "👁️", color: "#4F46E5" },
-  "extract-images": {
-    en: "Extract Images (Original Quality)",
-    icon: "🖼️",
-    color: "#DB2777",
-  },
-  "extract-tables-basic": {
-    en: "Extract Tables (Basic)",
-    icon: "📋",
-    color: "#059669",
-  },
-  "redact-basic": {
-    en: "Redact Sensitive Info (Basic)",
-    icon: "🕶️",
-    color: "#DC2626",
-  },
-  "auto-rename": { en: "Auto Rename from Title", icon: "🏷️", color: "#7C3AED" },
-  "pdf-to-json": { en: "PDF to JSON (Basic)", icon: "{ }", color: "#0891B2" },
-  "chat-pdf": { en: "Chat with PDF", icon: "💬", color: "#7C3AED" },
-  "summarize-contract": {
-    en: "Summarize Contract in 3 Lines",
-    icon: "⚡",
-    color: "#D97706",
-  },
-  "contract-risks": {
-    en: "Detect Risky Clauses",
-    icon: "⚠️",
-    color: "#DC2626",
-  },
-  "forgery-signals": { en: "Detect Forgery", icon: "🕵️", color: "#4F46E5" },
-  "compare-contracts": {
-    en: "Compare Two Contracts",
-    icon: "⚖️",
-    color: "#2563EB",
-  },
-  "invoice-excel": {
-    en: "Extract Invoices to Excel",
-    icon: "🧾",
-    color: "#059669",
-  },
-  "fill-form": { en: "Fill Form by Chat", icon: "📋", color: "#0891B2" },
-  "translate-layout": {
-    en: "Translate PDF - Keep Design",
-    icon: "🌍",
-    color: "#059669",
-  },
-  "tailor-cv": { en: "Smart CV from Job Offer", icon: "🚀", color: "#DB2777" },
-  "batch-stamp": { en: "Bulk Stamp 100 Docs", icon: "📦", color: "#D97706" },
-  "bank-statement-excel": {
-    en: "Bank Statement to Excel",
-    icon: "🏦",
-    color: "#059669",
-  },
-  "smart-split-content": {
-    en: "Smart Split by Content",
-    icon: "🧠",
-    color: "#2563EB",
-  },
-  "generate-quiz": {
-    en: "Generate Quiz & Flashcards",
-    icon: "❓",
-    color: "#7C3AED",
-  },
-  "simplify-text": {
-    en: "Simplify & Rewrite Text",
-    icon: "✍️",
-    color: "#D97706",
-  },
-  "extract-tables-ai": {
-    en: "Extract Tables (AI)",
-    icon: "📊",
-    color: "#059669",
-  },
-  "redact-ai": {
-    en: "Redact Sensitive Info (AI)",
-    icon: "🕶️",
-    color: "#DC2626",
-  },
-};
+type ToolLook = { id: string; icon: string; color: string; short?: true };
+
+// PRESENTATION ONLY: icon, colour and whether the editor shows a short label.
+// Never a source of identity, tier or order: a missing entry or an entry for an
+// unknown capability makes the catalog fail to build.
+const TOOL_LOOKS: readonly ToolLook[] = [
+  { id: "merge", icon: "🔗", color: "#7C3AED", short: true },
+  { id: "split", icon: "✂️", color: "#2563EB", short: true },
+  { id: "compress", icon: "🗜️", color: "#D97706", short: true },
+  { id: "pdf-to-word", icon: "📄", color: "#2563EB" },
+  { id: "word-to-pdf", icon: "📝", color: "#059669" },
+  { id: "pdf-to-excel", icon: "📊", color: "#059669" },
+  { id: "excel-to-pdf", icon: "📈", color: "#059669" },
+  { id: "pdf-to-jpg", icon: "🖼️", color: "#DB2777" },
+  { id: "jpg-to-pdf", icon: "🖌️", color: "#DB2777" },
+  { id: "delete-pages", icon: "🗑️", color: "#DC2626" },
+  { id: "rotate", icon: "🔄", color: "#4F46E5" },
+  { id: "reorder", icon: "↕️", color: "#4F46E5" },
+  { id: "watermark", icon: "💧", color: "#0891B2" },
+  { id: "page-numbers", icon: "🔢", color: "#7C3AED" },
+  { id: "protect", icon: "🛡️", color: "#D97706" },
+  { id: "unlock", icon: "🔑", color: "#D97706" },
+  { id: "sign", icon: "✍️", color: "#7C3AED", short: true },
+  { id: "edit-text", icon: "✏️", color: "#2563EB", short: true },
+  { id: "repair", icon: "🛠️", color: "#DC2626" },
+  { id: "ocr", icon: "👁️", color: "#4F46E5" },
+  { id: "extract-images", icon: "🖼️", color: "#DB2777" },
+  { id: "extract-tables-basic", icon: "📋", color: "#059669" },
+  { id: "redact-basic", icon: "🕶️", color: "#DC2626" },
+  { id: "auto-rename", icon: "🏷️", color: "#7C3AED" },
+  { id: "pdf-to-json", icon: "{ }", color: "#0891B2" },
+  { id: "chat-pdf", icon: "💬", color: "#7C3AED" },
+  { id: "summarize-contract", icon: "⚡", color: "#D97706" },
+  { id: "contract-risks", icon: "⚠️", color: "#DC2626" },
+  { id: "forgery-signals", icon: "🕵️", color: "#4F46E5" },
+  { id: "compare-contracts", icon: "⚖️", color: "#2563EB" },
+  { id: "invoice-excel", icon: "🧾", color: "#059669" },
+  { id: "fill-form", icon: "📋", color: "#0891B2" },
+  { id: "translate-layout", icon: "🌍", color: "#059669" },
+  { id: "tailor-cv", icon: "🚀", color: "#DB2777" },
+  { id: "batch-stamp", icon: "📦", color: "#D97706" },
+  { id: "bank-statement-excel", icon: "🏦", color: "#059669" },
+  { id: "smart-split-content", icon: "🧠", color: "#2563EB" },
+  { id: "generate-quiz", icon: "❓", color: "#7C3AED" },
+  { id: "simplify-text", icon: "✍️", color: "#D97706" },
+  { id: "extract-tables-ai", icon: "📊", color: "#059669" },
+  { id: "redact-ai", icon: "🕶️", color: "#DC2626" },
+];
+
+export const nameKeyOf = (capabilityId: string): TranslationKey =>
+  `tools.${capabilityId}.name` as TranslationKey;
+
+export const shortKeyOf = (capabilityId: string): TranslationKey =>
+  `tools.${capabilityId}.short` as TranslationKey;
+
+export const toolPresentation: Record<string, ToolPresentation> =
+  Object.fromEntries(
+    TOOL_LOOKS.map((look) => [
+      look.id,
+      {
+        nameKey: nameKeyOf(look.id),
+        en: t(nameKeyOf(look.id), "en"),
+        ...(look.short
+          ? {
+              shortKey: shortKeyOf(look.id),
+              shortLabel: t(shortKeyOf(look.id), "en"),
+            }
+          : {}),
+        icon: look.icon,
+        color: look.color,
+      },
+    ]),
+  );
 
 type RegistryEntry = { id: string; legacyId?: number };
 
@@ -203,7 +173,9 @@ export function buildToolCatalog(
       capabilityId: entry.id,
       legacyId: entry.legacyId,
       tier: capability.tier,
+      nameKey: display.nameKey ?? nameKeyOf(entry.id),
       en: display.en,
+      shortKey: display.shortKey,
       shortLabel: display.shortLabel,
       icon: display.icon,
       color: display.color,
@@ -246,12 +218,16 @@ export const toolKey = (tool: ToolCatalogItem | MoreNavigationItem): string =>
   "capabilityId" in tool ? tool.capabilityId : `more-${tool.id}`;
 
 // Display is always derived from the capability id: no caller stores or compares a
-// tool name. An unknown or absent id has no label, so the UI falls back to its own
-// wording ("Free Tools", "AI Tools") instead of showing a stale name.
+// tool name. The label is read from the active locale, so switching language
+// changes the whole catalog without touching a caller. An unknown or absent id has
+// no label, so the UI falls back to its own wording ("Free Tools", "AI Tools").
 export const toolLabel = (capabilityId: string | null): string =>
-  (capabilityId && toolByCapabilityId.get(capabilityId)?.en) || "";
+  (capabilityId && toolByCapabilityId.get(capabilityId)
+    ? t(nameKeyOf(capabilityId))
+    : "") || "";
 
 export const toolShortLabel = (capabilityId: string | null): string => {
   const tool = capabilityId ? toolByCapabilityId.get(capabilityId) : undefined;
-  return tool ? (tool.shortLabel ?? tool.en) : "";
+  if (!tool) return "";
+  return tool.shortKey ? t(tool.shortKey) : toolLabel(capabilityId);
 };

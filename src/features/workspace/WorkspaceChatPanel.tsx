@@ -2,6 +2,7 @@ import type { WorkspaceState } from "./useWorkspace";
 import { freeTools } from "../../data/showcase";
 import { proTools } from "../../data/showcase";
 import { toolKey } from "../../data/toolCatalog";
+import { t } from "../../i18n/index.ts";
 import { WorkspaceComposer } from "./WorkspaceComposer";
 
 
@@ -40,7 +41,7 @@ export function WorkspaceChatPanel({ ws, signedIn = true, onRequireSignIn }: { w
               {wsMsgs.length === 0 ? (
                 <div style={{ marginTop: "16px", textAlign: "center" }}>
                   <div style={{ width: "48px", height: "48px", borderRadius: "999px", background: "rgba(124,58,237,0.15)", display: "grid", placeItems: "center", fontSize: "20px", margin: "0 auto" }}>✦</div>
-                  <div style={{ fontSize: "13px", fontWeight: 700, marginTop: "12px" }}>Ask Lexi to edit this file</div>
+                  <div style={{ fontSize: "13px", fontWeight: 700, marginTop: "12px" }}>{t("workspace.chat.emptyTitle")}</div>
                   <div style={{ fontSize: "12px", color: "rgba(255,255,255,0.55)", marginTop: "6px", lineHeight: 1.5 }}>Write what you want in plain words.<br />Lexi edits it here, you see it live on the right.</div>
                   <div style={{ display: "flex", gap: "6px", justifyContent: "center", flexWrap: "wrap", marginTop: "14px" }}>
                     <button onClick={() => setWsInput("Add my signature at the bottom")} style={{ background: "rgba(255,255,255,0.06)", color: "white", border: "1px solid rgba(255,255,255,0.1)", borderRadius: "999px", padding: "6px 10px", fontSize: "11px", cursor: "pointer" }}>✍️ Add signature</button>

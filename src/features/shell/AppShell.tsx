@@ -10,6 +10,7 @@ import type { WorkspaceHandle } from "../workspace/Workspace";
 import { toFileRef } from "../workspace/constants";
 import { useTheme } from "../../ui/ThemeProvider";
 import { usePlan } from "../billing/PlanProvider";
+import { t } from "../../i18n/index.ts";
 import { useChrome } from "./useChrome";
 import { useNotifications } from "./useNotifications";
 import { useFileIntake } from "../../lib/fileIntake";
@@ -148,19 +149,21 @@ export function AppShell() {
       // PRO tools need an account and a plan; ask in the sheet, never a bare alert, and
       // keep the file + tool so signing in returns to the same tool.
       if (!session) {
-        askToSignIn(fileName, `I want to ${tool.en}`, tool.capabilityId);
+        askToSignIn(
+          fileName,
+          t("workspace.intent", undefined, { tool: tool.en }),
+          tool.capabilityId,
+        );
         return;
       }
-      alert(
-        `${tool.en}\n\nThis is a PRO feature. Upgrade to Pro to unlock it.`,
-      );
+      alert(t("workspace.proLock", undefined, { tool: tool.en }));
       return;
     }
     if (isMergeTool(tool)) {
       void runMergeFromPicker();
       return;
     }
-    goWorkspace(fileName, `I want to ${tool.en}`);
+    goWorkspace(fileName, t("workspace.intent", undefined, { tool: tool.en }));
   };
   const handleUserClick = () => {
     setUserMenuOpen(!userMenuOpen);

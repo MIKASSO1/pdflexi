@@ -17,6 +17,47 @@ type GuestState = {
 
 const EMPTY: GuestState = { runs: 0, fileName: null, tool: null, startedAt: "" };
 
+// Whatever was left in sessionStorage is untrusted: a previous build, another tab,
+// or a person with the console open. Everything is validated field by field, so a
+// stored session can only ever produce the type readGuestSession promises.
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function parseJson(raw: string): unknown {
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+function readState(value: unknown): GuestState | null {
+  if (!isRecord(value)) return null;
+  return {
+    runs:
+      typeof value.runs === "number" && Number.isFinite(value.runs)
+        ? value.runs
+        : 0,
+    fileName: typeof value.fileName === "string" ? value.fileName : null,
+    tool: normalizeStoredTool(value.tool),
+    startedAt: typeof value.startedAt === "string" ? value.startedAt : "",
+  };
+}
+
+type StoredFile = { name: string; type: string; data: string };
+
+function readStoredFile(value: unknown): StoredFile | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.name !== "string" || !value.name) return null;
+  if (typeof value.data !== "string" || !value.data) return null;
+  return {
+    name: value.name,
+    type: typeof value.type === "string" ? value.type : "",
+    data: value.data,
+  };
+}
+
 // A session written before tools had stable ids stored a display name ("Sign PDF",
 // "Sign", "PDF to Word"). Reading is where that is turned into a capability id, once.
 export function normalizeStoredTool(value: unknown): string | null {
@@ -34,13 +75,7 @@ export function readGuestSession(): GuestState {
   try {
     const raw = window.sessionStorage.getItem(KEY);
     if (!raw) return { ...EMPTY };
-    const parsed = JSON.parse(raw) as Partial<GuestState>;
-    return {
-      runs: Number.isFinite(parsed.runs) ? Number(parsed.runs) : 0,
-      fileName: typeof parsed.fileName === "string" ? parsed.fileName : null,
-      tool: normalizeStoredTool(parsed.tool),
-      startedAt: typeof parsed.startedAt === "string" ? parsed.startedAt : "",
-    };
+    return readState(parseJson(raw)) ?? { ...EMPTY };
   } catch {
     return { ...EMPTY };
   }
@@ -127,12 +162,14 @@ export function loadGuestFile(): { file: File; tool: string | null } | null {
   try {
     const raw = window.sessionStorage.getItem(FILE_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as { name?: string; type?: string; data?: string };
-    if (!parsed.name || !parsed.data) return null;
-    const binary = atob(parsed.data);
+    const stored = readStoredFile(parseJson(raw));
+    if (!stored) return null;
+    const binary = atob(stored.data);
     const bytes = new Uint8Array(binary.length);
     for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i);
-    const file = new File([bytes], parsed.name, { type: parsed.type || "application/octet-stream" });
+    const file = new File([bytes], stored.name, {
+      type: stored.type || "application/octet-stream",
+    });
     window.sessionStorage.removeItem(FILE_KEY);
     return { file, tool: readGuestSession().tool };
   } catch {

@@ -1,5 +1,6 @@
 import type { AuthFieldErrors, AuthMode } from "../authValidation";
 import type { passwordStrength } from "../passwordStrength";
+import { t } from "../../../i18n/index.ts";
 import { AuthField, PasswordField } from "./AuthField";
 import { AuthError, AuthNotice } from "./AuthError";
 
@@ -93,25 +94,25 @@ export function SignUpForm({
 
       <form onSubmit={onSubmit} noValidate>
         <AuthField
-          label="Full name"
+          label={t("auth.name.label")}
           type="text"
           name="name"
           autoComplete="name"
           value={name}
           onChange={onName}
-          placeholder="Sara Mansour"
+          placeholder={t("auth.name.placeholder")}
           error={fieldErrors.name}
           errorId="auth-name-error"
         />
         <AuthField
-          label="Email"
+          label={t("auth.email.label")}
           type="email"
           name="email"
           autoComplete="email"
           inputMode="email"
           value={email}
           onChange={onEmail}
-          placeholder="you@example.com"
+          placeholder={t("auth.email.placeholder")}
           error={fieldErrors.email}
           errorId="auth-email-error"
         />
