@@ -289,6 +289,16 @@ test("wsTool and activeTool are compared only against capability ids", () => {
 });
 
 test("state is initialised from a capability id, never from a name", () => {
+  // A state may start from null or from a capability id literal. Since task 6-b the
+  // default lives in constants.ts (DEFAULT_WS_TOOL), so a named constant that resolves
+  // to a capability id counts too — a display name never does.
+  const constantIds = {};
+  const constantsSource = read("src/features/workspace/constants.ts");
+  for (const m of constantsSource.matchAll(
+    /export const ([A-Z_]+) = "([^"]*)"/g,
+  )) {
+    constantIds[m[1]] = m[2];
+  }
   const seen = [];
   walk(units, (node) => {
     if (!ts.isVariableDeclaration(node)) return;
@@ -310,10 +320,12 @@ test("state is initialised from a capability id, never from a name", () => {
       return;
     const arg = call.arguments[0];
     const text = arg ? arg.getText() : "undefined";
+    const resolved = ts.isIdentifier(arg) ? constantIds[arg.text] : undefined;
     const ok =
       text === "null" ||
       ((ts.isStringLiteral(arg) || ts.isNoSubstitutionTemplateLiteral(arg)) &&
-        capabilityIds.includes(arg.text));
+        capabilityIds.includes(arg.text)) ||
+      (resolved !== undefined && capabilityIds.includes(resolved));
     seen.push({ name, text, ok });
   });
   assert.ok(seen.length >= 2, `found ${JSON.stringify(seen)}`);

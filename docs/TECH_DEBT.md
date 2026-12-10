@@ -50,3 +50,10 @@ actions/checkout@v4 and actions/setup-node@v4 internally run on Node 20, which i
 - `PRO_LOCK_MESSAGE` in `src/features/chat/ChatModeSelect.tsx` still says "Cloud and Local modes are available on Pro plans" although the Cloud option is gone. The wording was left untouched by the cleanup task; fix it with the next UI copy pass.
 - The page counter falls back to `extraPages` when no PDF is loaded, so it can still show a count with nothing open; a real page model should make the counter read only from `pdfPages.length`.
 - `scripts/qa-*.mjs` were written against the old demo document and are not run by CI; they need a fresh review before anyone runs them.
+
+## Workspace boundaries (task 6-b)
+
+- `Workspace.tsx` still holds the header row and the two phone panes inline (102 lines). They were left in place because moving them needs the export-menu block to be passed twelve `ws` fields; do it with the next UI pass rather than by retyping 4.7 KB of JSX.
+- The shell (`AppShell`) still stores the empty state as the label string, so `toFileRef()` in `constants.ts` is the single adapter back to `null`. Moving the shell to `string | null` removes the last label round-trip.
+- `src/features/workspace/WorkspaceDocumentPanel.tsx` keeps its historic `as any` casts in the inline styles. The new modules (hooks, components, `useWorkspace`, `constants`) carry none and a test keeps it that way.
+- `useWorkspaceDocument` receives `resetSelection` from the composer so a new file clears the annotation selection; a shared workspace context would remove that argument.

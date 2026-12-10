@@ -7,6 +7,7 @@ import { getFileInfo } from "../../data/showcase";
 import { consumeGuestRun, rememberGuestWork } from "../../lib/guestSession";
 import { isMergeTool, runMergeFromPicker } from "../home/mergeTool";
 import type { WorkspaceHandle } from "../workspace/Workspace";
+import { toFileRef } from "../workspace/constants";
 import { useTheme } from "../../ui/ThemeProvider";
 import { usePlan } from "../billing/PlanProvider";
 import { useChrome } from "./useChrome";
@@ -95,7 +96,7 @@ export function AppShell() {
     setShowHelpPopup,
   } = chrome;
   const isLight = theme.theme === "light";
-  const hasFiles = fileName !== "No file selected yet";
+  const hasFiles = toFileRef(fileName) !== null;
   const fileInfo = getFileInfo(fileName);
   const askToSignIn = (name: string, msg?: string, tool?: string) => {
     rememberGuestWork(name, tool ?? activeTool ?? null);
