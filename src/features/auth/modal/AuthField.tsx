@@ -73,7 +73,7 @@ export function PasswordField({
 }) {
   return (
     <label className="authField">
-      <span className="authLabel">Password</span>
+      <span className="authLabel">{t("auth.password.label")}</span>
       <span className="authPasswordWrap">
         <input
           className="authInput"
@@ -98,7 +98,9 @@ export function PasswordField({
             showPassword ? t("auth.password.hide") : t("auth.password.show")
           }
         >
-          {showPassword ? "HIDE" : "SHOW"}
+          {showPassword
+            ? t("auth.password.hideShort")
+            : t("auth.password.showShort")}
         </button>
       </span>
       {passwordMeter && mode === "signup" && (

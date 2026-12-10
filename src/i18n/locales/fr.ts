@@ -12,6 +12,8 @@ export const fr = {
   "auth.password.placeholderLogin": "Votre mot de passe",
   "auth.password.show": "Afficher le mot de passe",
   "auth.password.hide": "Masquer le mot de passe",
+  "auth.password.showShort": "AFFICHER",
+  "auth.password.hideShort": "MASQUER",
   "auth.forgot": "Mot de passe oublié ?",
   "auth.forgot.sending": "Envoi…",
   "auth.reset.needEmail":

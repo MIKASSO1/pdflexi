@@ -13,6 +13,8 @@ export const en = {
   "auth.password.placeholderLogin": "Your password",
   "auth.password.show": "Show password",
   "auth.password.hide": "Hide password",
+  "auth.password.showShort": "SHOW",
+  "auth.password.hideShort": "HIDE",
   "auth.forgot": "Forgot password?",
   "auth.forgot.sending": "Sending…",
   "auth.reset.needEmail":

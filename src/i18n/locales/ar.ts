@@ -12,6 +12,8 @@ export const ar = {
   "auth.password.placeholderLogin": "كلمة مرورك",
   "auth.password.show": "إظهار كلمة المرور",
   "auth.password.hide": "إخفاء كلمة المرور",
+  "auth.password.showShort": "إظهار",
+  "auth.password.hideShort": "إخفاء",
   "auth.forgot": "هل نسيت كلمة المرور؟",
   "auth.forgot.sending": "جارٍ الإرسال…",
   "auth.reset.needEmail":
