@@ -348,7 +348,7 @@ test("google sign-in drives the header and onboarding from the session", () => {
   );
   // The callback reason reaches the sheet as readable text, not a bare provider string.
   assert.match(modal, /setError\(authErrorMessage\(oauthError\)\)/);
-  assert.match(modal, /Sign-in could not be completed \(\$\{raw\}\)/);
+  assert.match(modal, /t\("auth\.error\.exchangeCode", undefined, \{ raw \}\)/);
 
   // Signing in no longer throws the person into the file studio: the editor opens only
   // when the sign-in carried a file intent, and a callback that lands there goes home.

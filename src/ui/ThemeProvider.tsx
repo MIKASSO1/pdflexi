@@ -1,4 +1,5 @@
-import React, { createContext, useContext, useState } from "react";
+import React, { createContext, useContext, useEffect, useState } from "react";
+import { applyDirection, useTranslation } from "../i18n/index.ts";
 import { getPalette } from "./theme";
 
 export type ThemeState = {
@@ -11,7 +12,15 @@ const ThemeContext = createContext<ThemeState | null>(null);
 
 export function ThemeProvider({ children }: { children: React.ReactNode }) {
   const [theme, setTheme] = useState<"light" | "dark">("light");
+  const { locale } = useTranslation();
   const palette = getPalette(theme === "light" ? "light" : "dark");
+
+  // The document direction follows the locale, in one place: `dir` decides the
+  // reading order of every panel, and flipping it here keeps RTL out of components.
+  useEffect(() => {
+    applyDirection(locale);
+  }, [locale]);
+
   return (
     <ThemeContext.Provider value={{ theme, setTheme, palette }}>
       {children}

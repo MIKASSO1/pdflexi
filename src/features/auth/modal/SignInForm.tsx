@@ -1,5 +1,6 @@
 import type { AuthFieldErrors, AuthMode } from "../authValidation";
 import type { passwordStrength } from "../passwordStrength";
+import { t } from "../../../i18n/index.ts";
 import { AuthField, PasswordField } from "./AuthField";
 import { AuthError, AuthNotice } from "./AuthError";
 
@@ -56,7 +57,7 @@ export function SignInForm({
 
       <form onSubmit={onSubmit} noValidate>
         <AuthField
-          label="Email"
+          label={t("auth.email.label")}
           type="email"
           name="email"
           autoComplete="email"
@@ -64,7 +65,7 @@ export function SignInForm({
           autoFocus
           value={email}
           onChange={onEmail}
-          placeholder="you@example.com"
+          placeholder={t("auth.email.placeholder")}
           error={fieldErrors.email}
           errorId="auth-email-error"
         />
@@ -85,7 +86,7 @@ export function SignInForm({
             onClick={onForgot}
             disabled={busy !== null}
           >
-            {busy === "reset" ? "Sending…" : "Forgot password?"}
+            {busy === "reset" ? t("auth.forgot.sending") : t("auth.forgot")}
           </button>
         </div>
 

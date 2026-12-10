@@ -4,6 +4,7 @@ import { ChatModeSelect } from "../chat/ChatModeSelect";
 import { MicButton, SpeechError } from "../chat/MicButton";
 import { useSpeechToText } from "../chat/useSpeechToText";
 import { toolShortLabel } from "../../data/toolCatalog";
+import { t } from "../../i18n/index.ts";
 
 // One composer for both the desktop workspace panel and the phone Lexi tab,
 // so microphone, mode picker and the height cap never drift apart.
@@ -49,7 +50,7 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
       <input type="file" ref={queueFileRef} style={{ display: "none" }} accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.mp4,.mov,.txt,.rtf,.json,.csv" onChange={e => { setQueuePickerLoading(false); const f = e.target.files?.[0]; if (f) { setQueueFileObjs(prev => ({ ...prev, [f.name]: f })); setQueueFiles(prev => [...prev, f.name]); queueFile(f.name); } e.target.value = ""; }} />
       <input type="file" ref={wsFileRef} style={{ display: "none" }} accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.mp4,.mov,.txt,.rtf" onChange={e => { const f = e.target.files?.[0]; if (f) { setWsAttached(f.name); setQueueFileObjs(prev => ({ ...prev, [f.name]: f })); setQueueFiles(prev => [...prev, f.name]); queueFile(f.name); } e.target.value = ""; }} />
       {speech.error && (<SpeechError message={speech.error} onDismiss={speech.dismissError} light={false} />)}
-      <textarea ref={boxRef} value={wsInput} rows={1} onChange={e => { setWsInput(e.target.value); speech.noteEdit(e.target.value); }} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && wsInput.trim()) { e.preventDefault(); send(); } }} placeholder={`Ask Lexi to ${toolShortLabel(wsTool).toLowerCase()}...`} style={{ width: "100%", background: "transparent", border: "none", padding: "8px 4px 2px", fontSize: "13px", color: "white", outline: "none", resize: "none" as any, overflowY: "auto" as any, maxHeight: "120px", minHeight: "40px", lineHeight: 1.5, whiteSpace: "pre-wrap" as any, wordBreak: "break-word" as any, fontFamily: "inherit", boxSizing: "border-box" as any }} />
+      <textarea ref={boxRef} value={wsInput} rows={1} onChange={e => { setWsInput(e.target.value); speech.noteEdit(e.target.value); }} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && wsInput.trim()) { e.preventDefault(); send(); } }} placeholder={t("workspace.composer", undefined, { tool: toolShortLabel(wsTool).toLowerCase() })} style={{ width: "100%", background: "transparent", border: "none", padding: "8px 4px 2px", fontSize: "13px", color: "white", outline: "none", resize: "none" as any, overflowY: "auto" as any, maxHeight: "120px", minHeight: "40px", lineHeight: 1.5, whiteSpace: "pre-wrap" as any, wordBreak: "break-word" as any, fontFamily: "inherit", boxSizing: "border-box" as any }} />
       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
         <button onClick={() => { wsFileRef.current?.click(); }} title="Attach file" aria-label="Attach file" style={{ width: "34px", height: "34px", borderRadius: "999px", background: "transparent", color: "rgba(255,255,255,0.6)", border: "1px solid rgba(255,255,255,0.15)", cursor: "pointer", display: "grid", placeItems: "center", fontSize: "19px", flexShrink: 0 }}>+</button>
         <div style={{ flex: 1 }} />

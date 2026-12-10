@@ -3,6 +3,7 @@
 // The format is fixed per capability on purpose: binding it to the contract's `output`
 // field would change the first format twelve tools offer today.
 import { toolLabel } from "../../data/toolCatalog";
+import { t, type TranslationKey } from "../../i18n/index.ts";
 
 export type ExportFormat = {
   key: string;
@@ -84,12 +85,19 @@ export function exportTarget(
   return { label: toolLabel("edit-text"), targetKey: "PDF" };
 }
 
-export const exportFormats: ExportFormat[] = [
-  { key: "PDF", icon: "📄", label: "Export as PDF", ext: "PDF" },
-  { key: "Word", icon: "📝", label: "Export as Word", ext: ".docx" },
-  { key: "Excel", icon: "📊", label: "Export as Excel", ext: ".xlsx" },
-  { key: "Image", icon: "🖼", label: "Export as Image", ext: ".png" },
-  { key: "TXT", icon: "📃", label: "Export as Text", ext: ".txt" },
-  { key: "CSV", icon: "📑", label: "Export as CSV", ext: ".csv" },
-  { key: "ZIP", icon: "📦", label: "Export as ZIP", ext: ".zip" },
-];
+export const exportFormats: ExportFormat[] = (
+  [
+    { key: "PDF", icon: "📄", ext: "PDF" },
+    { key: "Word", icon: "📝", ext: ".docx" },
+    { key: "Excel", icon: "📊", ext: ".xlsx" },
+    { key: "Image", icon: "🖼", ext: ".png" },
+    { key: "TXT", icon: "📃", ext: ".txt" },
+    { key: "CSV", icon: "📑", ext: ".csv" },
+    { key: "ZIP", icon: "📦", ext: ".zip" },
+  ] as const
+).map((format) => ({
+  key: format.key,
+  icon: format.icon,
+  ext: format.ext,
+  label: t(`export.as.${format.key}` as TranslationKey),
+}));
