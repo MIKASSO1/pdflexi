@@ -35,6 +35,13 @@ export function fileLabel(fileName: string | null): string {
   return fileName ?? EMPTY_FILE_LABEL;
 }
 
+/** The first chat line of a workspace session: names the file, or says only that it is ready. */
+export function fileLoadedMessage(fileName: string | null): string {
+  return fileName === null
+    ? "Ready to edit."
+    : `File ${fileName} loaded - Ready to edit.`;
+}
+
 /**
  * The shell and the guest session still carry the empty state as the label string.
  * This is the only place that turns that label back into "no file".

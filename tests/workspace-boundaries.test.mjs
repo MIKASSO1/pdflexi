@@ -7,6 +7,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { collapse, loadSource, walk } from "./helpers/source-ast.mjs";
+import { fileLoadedMessage } from "../src/features/workspace/constants.ts";
 
 const root = fileURLToPath(new URL("../", import.meta.url));
 const WS = "src/features/workspace";
@@ -120,6 +121,25 @@ test("the file name is a string or null across the feature", () => {
   assert.match(composer, /const setFileName = \(name: string \| null\) =>/);
   const panel = read(`${WS}/WorkspaceDocumentPanel.tsx`);
   assert.match(panel, /fileName === null/);
+});
+
+test("the first chat line never shows a null file name", () => {
+  assert.doesNotMatch(
+    fileLoadedMessage(null),
+    /\bnull\b/,
+    "no file name means no null in the line",
+  );
+  assert.equal(fileLoadedMessage(null), "Ready to edit.");
+  assert.match(fileLoadedMessage("a.pdf"), /a\.pdf/);
+  assert.equal(
+    fileLoadedMessage("a.pdf"),
+    "File a.pdf loaded - Ready to edit.",
+  );
+  assert.match(
+    read(`${WS}/useWorkspace.ts`),
+    /text: fileLoadedMessage\(fileName\)/,
+    "the initial message goes through the helper",
+  );
 });
 
 test("the empty-state label lives in constants.ts only", () => {

@@ -1,7 +1,7 @@
 import { useEffect, useImperativeHandle, useRef } from "react";
 import type { Ref } from "react";
 import type { WorkspaceHandle, WorkspaceProps } from "./workspaceTypes";
-import { toFileRef } from "./constants";
+import { fileLoadedMessage, toFileRef } from "./constants";
 import { useWorkspaceAnnotations } from "./hooks/useWorkspaceAnnotations";
 import { useWorkspaceChat } from "./hooks/useWorkspaceChat";
 import { useWorkspaceDocument } from "./hooks/useWorkspaceDocument";
@@ -87,7 +87,7 @@ export function useWorkspace(
     } else if (initialMsg !== undefined) {
       if (isPhoneWidth()) layout.setWsMobileTab("lexi");
       chat.setWsMsgs([
-        { role: "lexi", text: `File ${fileName} loaded - Ready to edit.` },
+        { role: "lexi", text: fileLoadedMessage(fileName) },
         { role: "lexi", text: `Ready to edit — ask me to sign, compress, merge or split this file.` },
         ...(initialMsg ? [{ role: "user" as const, text: initialMsg }] : []),
       ]);
