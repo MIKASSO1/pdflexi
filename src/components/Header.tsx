@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { themeForToggle } from "../ui/themeToggle.mjs";
 
 interface HeaderProps {
@@ -181,7 +181,28 @@ interface UserMenuProps {
   onLogout: () => void;
 }
 
+// Desktop has a fixed 280px sidebar, so the account menu belongs beside it — bottom-left of
+// the content column, level with the account row that opens it — instead of over the page.
+// Below 1100px the sidebar is a drawer and the account icon rides the phone bar, so the
+// menu keeps its top-right anchor there.
+const DESKTOP_SIDEBAR_QUERY = "(min-width: 1101px)";
+
+function useDesktopSidebar() {
+  const [desktop, setDesktop] = useState(
+    () => typeof window !== "undefined" && window.matchMedia(DESKTOP_SIDEBAR_QUERY).matches,
+  );
+  useEffect(() => {
+    const query = window.matchMedia(DESKTOP_SIDEBAR_QUERY);
+    const sync = () => setDesktop(query.matches);
+    sync();
+    query.addEventListener("change", sync);
+    return () => query.removeEventListener("change", sync);
+  }, []);
+  return desktop;
+}
+
 export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, isSun, name, email, plan, unread, fileCount, onClose, onProfile, onAccountSettings, onRecentFiles, onNotifications, onCompanySettings, onDownloadApp, accountType, profilePending = false, onFinishSetup, onWorkspaceSettings, onHelp, onLogout }: UserMenuProps) {
+  const desktopSidebar = useDesktopSidebar();
   if (!userMenuOpen) return null;
   const itemStyle: React.CSSProperties = { padding: "8px 10px", fontSize: "12px", color: sideText, cursor: "pointer", borderRadius: "6px", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "10px", background: "none", border: "none", width: "100%", fontFamily: "inherit", textAlign: "left" };
   const run = (action: () => void) => { onClose(); action(); };
@@ -198,7 +219,7 @@ export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, is
   return (
     <>
       <div onClick={onClose} style={{ position: "fixed", inset: 0, background: "transparent", zIndex: 199 }} />
-      <div role="menu" aria-label="Account" style={{ position: "fixed", right: "16px", top: "65px", width: "292px", maxHeight: "calc(100vh - 32px)", overflow: "visible", background: isSun ? '#FFFFFF' : '#1A1A24', border: `1px solid ${sideCardBorder}`, borderRadius: "16px", padding: "6px", zIndex: 200, boxShadow: isSun ? "0 20px 40px rgba(0,0,0,0.15)" : "0 20px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05)" }}>
+      <div role="menu" aria-label="Account" style={{ position: "fixed", ...(desktopSidebar ? { left: "288px", bottom: "16px", top: "auto", right: "auto" } : { right: "16px", top: "65px", left: "auto", bottom: "auto" }), width: "292px", maxHeight: "calc(100vh - 32px)", overflowY: "auto", overflowX: "hidden", background: isSun ? '#FFFFFF' : '#1A1A24', border: `1px solid ${sideCardBorder}`, borderRadius: "16px", padding: "6px", zIndex: 200, boxShadow: isSun ? "0 20px 40px rgba(0,0,0,0.15)" : "0 20px 40px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.05)" }}>
         <div style={{ padding: "10px", borderBottom: `1px solid ${sideCardBorder}`, marginBottom: "4px", display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "10px" }}>
           <div style={{ flex: 1, minWidth: 0 }}>
             <div style={{ fontSize: "13px", fontWeight: 600, color: sideText, whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}>{name || "Your account"}</div>
@@ -211,7 +232,7 @@ export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, is
         {setupIncomplete && onFinishSetup && (
           <button type="button" role="menuitem" onClick={() => run(onFinishSetup)} style={itemStyle}>
             <span>Finish account setup</span>
-            <span style={{ fontSize: "10px", color: sideMuted }}>▸</span>
+            
           </button>
         )}
         {/* Two menus, not one list with items added: a company account gets the company
@@ -225,31 +246,31 @@ export function UserMenu({ userMenuOpen, sideText, sideMuted, sideCardBorder, is
               <span>🔔 Notifications</span>
               {unread > 0 ? <span style={{ fontSize: "10px", background: "#7C3AED", color: "white", padding: "2px 6px", borderRadius: "999px" }}>{unread}</span> : null}
             </button>
-            <button type="button" role="menuitem" onClick={() => run(onDownloadApp)} style={itemStyle}><span>⬇ Download App</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+            <button type="button" role="menuitem" onClick={() => run(onDownloadApp)} style={itemStyle}><span>⬇ Download App</span></button>
           </>
         ) : isCompanyAccount ? (
           <>
-            <button type="button" role="menuitem" onClick={() => run(onCompanySettings)} style={itemStyle}><span>🏢 Company Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
-            <button type="button" role="menuitem" onClick={() => run(() => onWorkspaceSettings?.())} style={itemStyle}><span>🗂 Workspace Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+            <button type="button" role="menuitem" onClick={() => run(onCompanySettings)} style={itemStyle}><span>🏢 Company Settings</span></button>
+            <button type="button" role="menuitem" onClick={() => run(() => onWorkspaceSettings?.())} style={itemStyle}><span>🗂 Workspace Settings</span></button>
             <button type="button" role="menuitem" onClick={() => run(onRecentFiles)} style={itemStyle}><span>📁 My Recent Files</span>{typeof fileCount === "number" && fileCount > 0 ? <span style={{ fontSize: "10px", color: sideMuted }}>{fileCount}</span> : null}</button>
             <button type="button" role="menuitem" onClick={() => run(onNotifications)} style={itemStyle}>
               <span>🔔 Notifications</span>
               {unread > 0 ? <span style={{ fontSize: "10px", background: "#7C3AED", color: "white", padding: "2px 6px", borderRadius: "999px" }}>{unread}</span> : null}
             </button>
-            <button type="button" role="menuitem" onClick={() => run(onDownloadApp)} style={itemStyle}><span>⬇ Download App</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
-            <a role="menuitem" href="mailto:support@pdflexi.com?subject=Priority%20support" onClick={onClose} style={{ ...itemStyle, textDecoration: "none" }}><span>🎧 Priority Support</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></a>
+            <button type="button" role="menuitem" onClick={() => run(onDownloadApp)} style={itemStyle}><span>⬇ Download App</span></button>
+            <a role="menuitem" href="mailto:support@pdflexi.com?subject=Priority%20support" onClick={onClose} style={{ ...itemStyle, textDecoration: "none" }}><span>🎧 Priority Support</span></a>
           </>
         ) : (
           <>
-            <button type="button" role="menuitem" onClick={() => run(onProfile)} style={itemStyle}><span>👤 My Profile</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
-            <button type="button" role="menuitem" onClick={() => run(onAccountSettings)} style={itemStyle}><span>⚙ Account Settings</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+            <button type="button" role="menuitem" onClick={() => run(onProfile)} style={itemStyle}><span>👤 My Profile</span></button>
+            <button type="button" role="menuitem" onClick={() => run(onAccountSettings)} style={itemStyle}><span>⚙ Account Settings</span></button>
             <button type="button" role="menuitem" onClick={() => run(onRecentFiles)} style={itemStyle}><span>📁 My Recent Files</span>{typeof fileCount === "number" && fileCount > 0 ? <span style={{ fontSize: "10px", color: sideMuted }}>{fileCount}</span> : null}</button>
             <button type="button" role="menuitem" onClick={() => run(onNotifications)} style={itemStyle}>
               <span>🔔 Notifications</span>
               {unread > 0 ? <span style={{ fontSize: "10px", background: "#7C3AED", color: "white", padding: "2px 6px", borderRadius: "999px" }}>{unread}</span> : null}
             </button>
-            <button type="button" role="menuitem" onClick={() => run(onDownloadApp)} style={itemStyle}><span>⬇ Download App</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
-            <button type="button" role="menuitem" onClick={() => run(() => onHelp?.())} style={itemStyle}><span>💬 Help &amp; Support</span><span style={{ fontSize: "10px", color: sideMuted }}>▸</span></button>
+            <button type="button" role="menuitem" onClick={() => run(onDownloadApp)} style={itemStyle}><span>⬇ Download App</span></button>
+            <button type="button" role="menuitem" onClick={() => run(() => onHelp?.())} style={itemStyle}><span>💬 Help &amp; Support</span></button>
           </>
         )}
         <button type="button" role="menuitem" onClick={() => { onClose(); onLogout(); }} style={{ ...itemStyle, color: "#F87171", borderTop: `1px solid ${sideCardBorder}`, marginTop: "4px" }}>🚪 Log out</button>
