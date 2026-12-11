@@ -73,28 +73,25 @@ test("the screen keeps the reference cards and their copy", async () => {
   assert.match(source, /Change email/);
 });
 
-test("the settings frame lists the reference navigation", async () => {
+test("the frame is a top bar with Billing & plan and Usage, not a side nav", async () => {
   const source = await read(FRAME);
-  for (const label of [
-    "General",
-    "Account",
-    "Security",
-    "Billing",
-    "Credits",
-    "Team & workspaces",
-    "Notifications",
-    "Referrals",
-    "Skills",
-    "Connectors",
-    "Memory",
-  ]) {
-    assert.match(
-      source,
-      new RegExp(`label: "${label.replace("&", "&")}"`),
-      `missing nav item ${label}`,
-    );
-  }
-  assert.match(source, /Search settings/);
+  assert.match(source, /Billing &amp; plan/);
+  assert.match(source, /Usage/);
+  assert.match(source, /aria-label="Account"/);
+  assert.match(
+    source,
+    /onNavigate\("billing"\)/,
+    "Billing & plan opens the billing view",
+  );
+  assert.doesNotMatch(source, /Search settings/, "the settings column is gone");
+  assert.doesNotMatch(source, /Customize/, "the settings column is gone");
+});
+
+test("the Usage link jumps to the account status card", async () => {
+  const frame = await read(FRAME);
+  const page = await read(PAGE);
+  assert.match(frame, /getElementById\("account-usage"\)/);
+  assert.match(page, /id="account-usage"/);
 });
 
 test("migration 0023 adds the handle, the avatar and the avatars bucket", async () => {

@@ -6,6 +6,7 @@ import { S } from "./SettingsFrame";
  * footer row split by a hairline. Matches the reference screen's card shape.
  */
 export function SettingsCard({
+  id,
   icon,
   title,
   description,
@@ -13,6 +14,7 @@ export function SettingsCard({
   children,
   footer,
 }: {
+  id?: string;
   icon: ReactNode;
   title: string;
   description: string;
@@ -22,6 +24,7 @@ export function SettingsCard({
 }) {
   return (
     <section
+      id={id}
       style={{
         background: S.card,
         border: `1px solid ${S.border}`,
