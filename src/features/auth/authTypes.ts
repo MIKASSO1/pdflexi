@@ -34,6 +34,9 @@ export type Profile = {
   workspace_color: string | null;
   default_export: string | null;
   ocr_quality: string | null;
+  /** Migration 0023: the public handle and the avatar shown on the Account screen. */
+  username: string | null;
+  avatar_url: string | null;
   /** Migration 0006: Enterprise workspaces are owned by an admin. */
   workspace_role: "admin" | "member" | null;
   created_at: string | null;

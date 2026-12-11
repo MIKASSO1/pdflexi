@@ -1,10 +1,20 @@
 import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
 import type { Engine, EngineResult, Order } from "../capabilities/contract.mjs";
+import { renderPdfPagesToJpeg } from "./pdfPageRenderer.ts";
 
 type PdfInput = { name?: string; bytes: Uint8Array };
 type PageSelection = number[] | { from: number; to: number };
 
-const OPS = ["merge", "split", "rotate", "watermark", "pageNumbers", "repair", "imagesToPdf"] as const;
+const OPS = [
+  "merge",
+  "split",
+  "rotate",
+  "watermark",
+  "pageNumbers",
+  "repair",
+  "imagesToPdf",
+  "pdfToImages",
+] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
 const ANGLES = [90, 180, 270] as const;
@@ -317,16 +327,78 @@ const imagesToPdf = async (order: Order): Promise<EngineResult> => {
   return { ok: true, verified: true, outputs: [bytes], warnings: [] };
 };
 
-const RUN = { merge, split, rotate, watermark, pageNumbers, repair, imagesToPdf } as const;
+const isJpeg = (bytes: Uint8Array): boolean =>
+  bytes.length > JPEG_SIGNATURE.length && JPEG_SIGNATURE.every((byte, index) => bytes[index] === byte);
+
+// What makes a render trustworthy: one image per requested page, and every image a JPEG.
+// Returns the failure code, or null when the outputs can be handed to the user.
+export const imageFailure = (images: Uint8Array[], expected: number): string | null => {
+  if (images.length !== expected) return "page_count_mismatch";
+  if (images.some((image) => !isJpeg(image))) return "jpeg_encode_failed";
+  return null;
+};
+
+const pageNumbersOf = (selection: PageSelection): number[] =>
+  Array.isArray(selection)
+    ? [...new Set(selection)]
+    : Array.from({ length: Math.max(0, selection.to - selection.from + 1) }, (_, offset) => selection.from + offset);
+
+// pdf.js draws each page on a canvas and the canvas encodes the JPEG. The engine trusts
+// bytes only: one JPEG per selected page and a JPEG signature on every one, or the run
+// fails instead of handing the user files that no viewer opens.
+const pdfToImages = async (order: Order, signal?: AbortSignal): Promise<EngineResult> => {
+  const file = singleInput(order, "pdf to jpg");
+  if ("ok" in file) return file;
+
+  const params = (order.params ?? {}) as { pages?: unknown; dpi?: number; quality?: number };
+  const selection = params.pages === undefined ? undefined : selectionOf(params.pages);
+  if (params.pages !== undefined && !selection) {
+    return failed("invalid_pages", "pdf to jpg needs a page list or a {from,to} range");
+  }
+
+  const rendered = await renderPdfPagesToJpeg({
+    bytes: file.bytes,
+    pages: selection ? pageNumbersOf(selection) : undefined,
+    dpi: typeof params.dpi === "number" ? params.dpi : undefined,
+    quality: typeof params.quality === "number" ? params.quality : undefined,
+    signal,
+  });
+  if (!rendered.ok) return failed(rendered.code, rendered.message);
+
+  const problem = imageFailure(rendered.images, rendered.pages.length);
+  if (problem === "page_count_mismatch") {
+    return failed(
+      "page_count_mismatch",
+      `rendered ${rendered.images.length} images, expected ${rendered.pages.length}`,
+    );
+  }
+  if (problem === "jpeg_encode_failed") {
+    return failed("jpeg_encode_failed", "the renderer returned something that is not a JPEG");
+  }
+
+  return { ok: true, verified: true, outputs: rendered.images, warnings: [] };
+};
+
+const RUN = {
+  merge,
+  split,
+  rotate,
+  watermark,
+  pageNumbers,
+  repair,
+  imagesToPdf,
+  pdfToImages,
+} as const;
 
 export const pdfEngine: Engine = {
   id: "pdf",
   supports: (capability) => capability.engine === "pdf" && OPS.includes(capability.op as (typeof OPS)[number]),
-  execute: async ({ capability, order }) => {
-    const run = RUN[capability.op as keyof typeof RUN];
+  execute: async ({ capability, order, signal }) => {
+    const run: ((order: Order, signal?: AbortSignal) => Promise<EngineResult>) | undefined =
+      RUN[capability.op as keyof typeof RUN];
     if (!run) {
       return failed("unsupported_op", `the pdf engine does not implement ${capability.op ?? "this op"} yet`);
     }
-    return run(order);
+    return run(order, signal);
   },
 };
