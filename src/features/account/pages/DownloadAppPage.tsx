@@ -67,6 +67,7 @@ export function DownloadAppPage({ onBack }: PageProps) {
       }}
     >
       <header
+        aria-hidden={soon ? true : undefined}
         style={{
           display: "flex",
           alignItems: "center",
@@ -89,7 +90,10 @@ export function DownloadAppPage({ onBack }: PageProps) {
         <span style={{ fontSize: "14px", fontWeight: 700 }}>Download App</span>
       </header>
 
-      <main style={{ padding: "56px 24px 72px" }}>
+      <main
+        aria-hidden={soon ? true : undefined}
+        style={{ padding: "56px 24px 72px" }}
+      >
         <div
           style={{
             maxWidth: "1080px",
@@ -258,8 +262,8 @@ function Panel({
       <div
         role="tablist"
         style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
+          display: "flex",
+          flexWrap: "wrap",
           gap: "6px",
         }}
       >
@@ -277,22 +281,22 @@ function Panel({
                 display: "inline-flex",
                 alignItems: "center",
                 justifyContent: "center",
-                gap: "8px",
-                flex: "1 1 0",
-                minWidth: "96px",
+                gap: "6px",
+                whiteSpace: "nowrap",
+                overflow: "hidden",
                 height: "40px",
-                padding: "0 12px",
+                padding: "0 9px",
                 borderRadius: "9px",
                 border: `1px solid ${selected ? S.border : "transparent"}`,
                 background: selected ? S.tab : "transparent",
                 color: selected ? S.text : S.muted,
                 fontFamily: "inherit",
-                fontSize: "13px",
+                fontSize: "12.5px",
                 fontWeight: 500,
                 cursor: "pointer",
               }}
             >
-              <Icon size={15} />
+              <Icon size={14} />
               {tab.label}
             </button>
           );
