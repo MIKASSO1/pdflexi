@@ -1,4 +1,5 @@
 import { runCapability } from "../../core/engines/setup";
+import { MAX_PAGES_PER_RENDER } from "../../core/engines/pdfPageRenderer.ts";
 import { parsePageRange, splitFileNames } from "./pageRange";
 
 // Tools are identified by capability id, never by a display name or a list position.
@@ -15,6 +16,7 @@ export const RUNNABLE_PDF_TOOLS = [
   "page-numbers",
   "repair",
   "jpg-to-pdf",
+  "pdf-to-jpg",
 ] as const;
 export type RunnablePdfTool = (typeof RUNNABLE_PDF_TOOLS)[number];
 export type PageToolId = Exclude<RunnablePdfTool, "merge">;
@@ -26,7 +28,13 @@ const TOOL_LABELS: Record<PageToolId, string> = {
   "page-numbers": "Page numbers",
   repair: "Repair",
   "jpg-to-pdf": "JPG to PDF",
+  "pdf-to-jpg": "PDF to JPG",
 };
+
+// JPEG for the tools list defaults: 150 dpi keeps an A4 page around 1240x1754, and 90
+// is the quality where text stays sharp without doubling the file.
+export const PDF_TO_JPG_DPI = 150;
+export const PDF_TO_JPG_QUALITY = 90;
 
 const IMAGE_ACCEPT = "image/jpeg,image/png,.jpg,.jpeg,.png";
 
@@ -100,6 +108,9 @@ const downloadBlob = (blob: Blob, filename: string) => {
 
 const downloadPdf = (bytes: Uint8Array, filename: string) =>
   downloadBlob(new Blob([new Uint8Array(bytes)], { type: "application/pdf" }), filename);
+
+const downloadJpeg = (bytes: Uint8Array, filename: string) =>
+  downloadBlob(new Blob([new Uint8Array(bytes)], { type: "image/jpeg" }), filename);
 
 export async function runMergeFromPicker(): Promise<void> {
   const files = await pickPdfFiles();
@@ -182,6 +193,30 @@ export async function runPdfToolFromPicker(tool: PageToolId): Promise<void> {
       params.pages = { from: 1, to: pageCount };
       params.angle = 90;
       fileNames = [`${base}-rotated.pdf`];
+    } else if (tool === "pdf-to-jpg") {
+      const answer = window.prompt(
+        "Pages to convert (e.g. 3 or 2-5). Leave empty for all pages:",
+        "",
+      );
+      if (answer === null) return;
+      // An empty answer converts the whole document; a page past the end cancels quietly.
+      const selection = parsePageRange(answer, pageCount);
+      if (!selection) return;
+      const selected =
+        selection.mode === "each"
+          ? pageCount
+          : Array.isArray(selection.pages)
+            ? selection.pages.length
+            : selection.pages.to - selection.pages.from + 1;
+      if (selected > MAX_PAGES_PER_RENDER) {
+        alert(
+          `That is ${selected} pages. Choose at most ${MAX_PAGES_PER_RENDER} pages, e.g. 1-10.`,
+        );
+        return;
+      }
+      if (selection.mode === "ranges") params.pages = selection.pages;
+      params.dpi = PDF_TO_JPG_DPI;
+      params.quality = PDF_TO_JPG_QUALITY;
     } else {
       const answer = window.prompt(
         "Pages to extract, e.g. 3 or 2-5. Leave empty to split every page:",
@@ -200,6 +235,21 @@ export async function runPdfToolFromPicker(tool: PageToolId): Promise<void> {
   const outcome = await runCapability(tool, params, `${label} PDF from the tools list`);
   if (!outcome.ok || outcome.outputs.length === 0) {
     alert(`${label} failed: ${outcome.message ?? outcome.status}`);
+    return;
+  }
+
+  if (tool === "pdf-to-jpg") {
+    // One image per page, numbered in page order; several pages arrive as one archive.
+    const imageName = (index: number) => `${base}-page-${String(index + 1).padStart(3, "0")}.jpg`;
+    if (outcome.outputs.length === 1) {
+      downloadJpeg(outcome.outputs[0], imageName(0));
+      return;
+    }
+    const { zipOutputs } = await import("../../core/engines/zipOutputs");
+    const archive = await zipOutputs(
+      outcome.outputs.map((bytes, index) => ({ name: imageName(index), bytes })),
+    );
+    downloadBlob(archive, `${base}-jpg.zip`);
     return;
   }
 
