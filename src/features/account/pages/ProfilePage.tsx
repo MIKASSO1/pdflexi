@@ -165,15 +165,7 @@ export function ProfilePage({ onBack, onNavigate }: PageProps) {
   };
 
   return (
-    <SettingsFrame
-      active="Account"
-      initial={initial}
-      teamTarget={
-        profile?.account_type === "enterprise" ? "company-settings" : null
-      }
-      onBack={onBack}
-      onNavigate={onNavigate}
-    >
+    <SettingsFrame onBack={onBack} onNavigate={onNavigate}>
       <header style={{ marginBottom: "22px" }}>
         <h1
           style={{
@@ -431,6 +423,7 @@ export function ProfilePage({ onBack, onNavigate }: PageProps) {
       </SettingsCard>
 
       <SettingsCard
+        id="account-usage"
         icon={<ShieldAlert size={16} strokeWidth={1.8} />}
         title="Account status"
         description="Your usage on this account."
