@@ -19,6 +19,20 @@ test("the account page saves the display name and the handle together", async ()
   assert.match(source, /Save changes/);
 });
 
+test("a missing username column does not block saving the display name", async () => {
+  const source = await read(PAGE);
+  assert.match(
+    source,
+    /if \(\/username\/i\.test\(message\)\)/,
+    "the save path must detect the missing username column",
+  );
+  assert.match(
+    source,
+    /await updateProfileFields\(\{ full_name: name\.trim\(\) \|\| null \}\)/,
+    "and retry with the display name alone so the form still works",
+  );
+});
+
 test("avatar uploads are limited to JPG, PNG and WebP under 5 MB", async () => {
   const source = await read(PAGE);
   assert.match(

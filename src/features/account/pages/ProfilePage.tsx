@@ -89,6 +89,20 @@ export function ProfilePage({ onBack, onNavigate }: PageProps) {
       });
       setState("saved");
     } catch (err) {
+      const message = err instanceof Error ? err.message : String(err);
+      if (/username/i.test(message)) {
+        // Migration 0023 not applied yet: keep the name editable instead of failing whole.
+        try {
+          await updateProfileFields({ full_name: name.trim() || null });
+          setState("saved");
+          setError(
+            "Name saved. Run migration 0023 to save the username and photo.",
+          );
+          return;
+        } catch {
+          /* fall through to the original error */
+        }
+      }
       setState("idle");
       setError(err instanceof Error ? err.message : String(err));
     }
