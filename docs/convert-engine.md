@@ -1,13 +1,13 @@
 # The convert engine
 
 The four document-format conversions the contract binds to engine `convert`.
-Two of them are implemented — `pdf-to-word` and `pdf-to-excel`, the PDF-out
-direction. The two into-PDF ops (`word-to-pdf`, `excel-to-pdf`) are registered
-and still answer `not_implemented`, each in its own step.
+All four are implemented: `pdf-to-word` and `pdf-to-excel` write OOXML from the
+pdf.js text layer, `word-to-pdf` and `excel-to-pdf` read the narrow OOXML subset
+described below and paginate it through `pdf-lib`.
 
-- `src/core/engines/convertEngine.ts` — the dispatcher and the two readers:
-  `supports` answers only the four ops, `execute` runs the implemented two and
-  refuses the rest with `not_implemented`.
+- `src/core/engines/convertEngine.ts` — the dispatcher and the four operations:
+  `supports` answers only the four ops, `execute` refuses anything else with
+  `unsupported_op`.
 - `src/core/engines/convertLib.ts` — the single library boundary, the same rule
   `pdfCrypto.ts` applies to `@cantoo/pdf-lib`: every archive read/write and
   format scan in `src/` imports from here and nowhere else.
@@ -21,12 +21,12 @@ over its input, so a refusal costs the user nothing but the message.
 
 ## The operations
 
-| Contract id    | Op           | Takes                   | Returns | Status          |
-| -------------- | ------------ | ----------------------- | ------- | --------------- |
-| `pdf-to-word`  | `pdfToWord`  | one file (`files` 1..1) | `files` | implemented     |
-| `word-to-pdf`  | `wordToPdf`  | one file (`files` 1..1) | `pdf`   | not implemented |
-| `pdf-to-excel` | `pdfToExcel` | one file (`files` 1..1) | `files` | implemented     |
-| `excel-to-pdf` | `excelToPdf` | one file (`files` 1..1) | `pdf`   | not implemented |
+| Contract id    | Op           | Takes                   | Returns | Status      |
+| -------------- | ------------ | ----------------------- | ------- | ----------- |
+| `pdf-to-word`  | `pdfToWord`  | one file (`files` 1..1) | `files` | implemented |
+| `word-to-pdf`  | `wordToPdf`  | one file (`files` 1..1) | `pdf`   | implemented |
+| `pdf-to-excel` | `pdfToExcel` | one file (`files` 1..1) | `files` | implemented |
+| `excel-to-pdf` | `excelToPdf` | one file (`files` 1..1) | `pdf`   | implemented |
 
 The `files` rules went in with Step 1: before them the contract accepted a
 convert order with no document at all and refused one that carried a file with
@@ -89,6 +89,39 @@ sits: rows are lines, columns are the clustered left edges of the cells.
 - **Not carried over, stated in the warning:** merged cells, borders, styling,
   column widths, formulas, multiple sheets (everything lands on one sheet).
 
+`word-to-pdf` reads `word/document.xml` from the .docx archive and lays the
+paragraphs out on A4 through `pdf-lib`: one paragraph per block, wrapped to the
+text column, page breaks where the document has them.
+
+- **Kept:** all paragraph text in document order, paragraph boundaries, bold and
+  italic runs (as Helvetica / Helvetica-Bold / Helvetica-Oblique), explicit page
+  breaks (`w:br w:type="page"`) and `w:pageBreakBefore`.
+- **Refused, with a code, the paragraph number and no file:** a paragraph with a
+  picture (`images_present`), a table (`table_present`), an embedded object or
+  `altChunk` (`unsupported_object`); a file that is not a .docx or has no
+  `word/document.xml` (`invalid_docx`); a document with no readable text
+  (`no_text_layer`); a corrupt archive (`invalid_archive`).
+- **Not carried over, stated in the warning on every successful run:** page size
+  and margins, fonts and sizes, colours, images, tables, lists and numbering,
+  columns, headers and footers, links.
+
+`excel-to-pdf` reads the workbook's single-sheet XML, places every cell by its own
+reference, and lays each sheet out as text rows on A4 — the sheet name as a
+heading, the first row in bold, numbers right-aligned in their column the way a
+spreadsheet shows them.
+
+- **Kept:** every cell's text and its row/column position (a gap in a row stays a
+  gap), numbers as numbers and text as text (`007` is not turned into `7`), sheet
+  order, one PDF page break every time the page fills.
+- **Refused, with a code, the sheet name and no file:** merged cells
+  (`merged_cells`), a drawing or picture (`images_present`), a formula
+  (`formula_present`), a sheet with no readable cells (`no_text_layer`), a file
+  that is not a .xlsx or has no readable sheet (`invalid_xlsx`), a corrupt archive
+  (`invalid_archive`).
+- **Not carried over, stated in the warning:** borders, fills, column widths,
+  number formats, formulas, multiple sheets per page (each sheet starts a new
+  page).
+
 ## Safety guards in the library boundary
 
 Every one of these is enforced in `convertLib.ts`, before the data is trusted:
@@ -101,31 +134,44 @@ Every one of these is enforced in `convertLib.ts`, before the data is trusted:
   segment are refused (`unsafe_archive_entry`).
 - **PDF bytes:** must start with `%PDF-` within the first 1 KB and be at least
   8 bytes (`unreadable_pdf`), checked before pdf.js is loaded.
+- **Office bytes:** the same archive guard runs on every .docx/.xlsx, so a file
+  whose entries are unsafe or expand past the budget is refused before any part
+  is parsed (`unsafe_archive_entry`, `archive_too_large`, `invalid_archive`).
 - **Output:** the docx/xlsx is reopened and its mandatory parts are checked
   (`output_invalid`) before it is reported as written — a zip that saved but
-  cannot be read back is a failure, not a file.
+  cannot be read back is a failure, not a file. A PDF output is reopened with
+  pdf.js: the page count must match and the text layer must not be empty
+  (`output_invalid`), otherwise no file is returned.
 
 ## How the output is verified
 
-- Every conversion reopens its own output (`verifyDocx`/`verifyXlsx`) and fails
-  without a file if a mandatory part or the body/sheet data is missing.
-- `tests/convert-engine.test.mjs` builds real PDFs with pdf-lib and asserts:
-  a clean PDF yields a docx whose paragraphs keep their order and an xlsx whose
-  cells land in the right references (`A1` = `Region`, `B2` = `1200` stays
-  numeric); a page with an image is refused with `images_present` and zero
-  outputs; a corrupt PDF and a non-PDF are refused with `unreadable_pdf`; the
-  archive guard refuses traversal, entry count and expansion; `word-to-pdf` and
-  `excel-to-pdf` still answer `not_implemented`.
+- Every conversion reopens its own output: `verifyDocx`/`verifyXlsx` for the
+  OOXML side, `verifyPdfOutput` (pdf.js, page count plus a non-empty text layer)
+  for the PDF side. A failed check is a failure with no file.
+- `tests/convert-engine.test.mjs` builds real PDFs with pdf-lib and real (small)
+  .docx/.xlsx archives with fflate, then asserts both directions: a clean PDF
+  yields a docx whose paragraphs keep their order and an xlsx whose cells land in
+  the right references (`A1` = `Region`, `B2` = `1200` stays numeric); a
+  two-paragraph docx yields a PDF that reopens with both paragraphs in order; a
+  sheet with `1200` and `007` yields a PDF that keeps both as written; a paragraph
+  with a picture is refused with `images_present` and `paragraph 2`, merged cells
+  with `merged_cells` and the sheet name; a docx without `word/document.xml` is
+  `invalid_docx`; a non-archive is `invalid_archive`; a page with an image is
+  refused with `images_present`; a corrupt PDF and a non-PDF are refused with
+  `unreadable_pdf`; the archive guard refuses traversal, entry count and
+  expansion. Every refusal asserts zero outputs.
 
 ## What convert will and will not preserve (the full promise)
 
 - Refuses and reports, never silently drops: images, multi-column layouts and
-  tables the grid cannot be rebuilt from. A conversion that would lose one of
-  these fails with a code that names it; what it does drop is named in the
-  warning attached to every successful run.
-- `word-to-pdf` and `excel-to-pdf` will paginate through `pdf-lib`, so the
-  output is a real PDF the same way the PDF engine's own outputs are — verified
-  by reopening, not by trusting the write. Not built yet.
+  tables the grid cannot be rebuilt from on the way out of PDF; pictures, tables,
+  embedded objects, merged cells and formulas on the way in. A conversion that
+  would lose one of these fails with a code that names it (and the paragraph or
+  sheet); what it does drop is named in the warning attached to every successful
+  run.
+- `word-to-pdf` and `excel-to-pdf` paginate through `pdf-lib`, so the output is a
+  real PDF the same way the PDF engine's own outputs are — verified by reopening
+  with pdf.js, not by trusting the write.
 - `pdf-to-word` and `pdf-to-excel` build on the text layer; the known
   text-layer defects live in `docs/TECH_DEBT.md` and bound what they can claim.
 - Local processing only: no AI model, no network call, same as the PDF engine.

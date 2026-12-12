@@ -11,10 +11,12 @@ import {
   ConvertLibError,
   convertFailed,
   isConvertOp,
+  readDocx,
+  readXlsx,
   verifyDocx,
   verifyXlsx,
 } from "./convertLib.ts";
-import type { Paragraph, Run } from "./convertLib.ts";
+import type { DocxBlock, Paragraph, Run, XlsxSheet } from "./convertLib.ts";
 
 // The convert engine owns the four document-format operations the contract binds to
 // engine "convert". Step 2 implements the PDF-out direction only: pdf-to-word and
@@ -512,9 +514,274 @@ const pdfToExcel = async (order: Order): Promise<EngineResult> => {
   };
 };
 
+// ---------------------------------------------------------------------------
+// The into-PDF direction. The contract inputs are Office files; the readers live
+// in convertLib.ts (the only place an archive or an Office part is touched), the
+// layout below is pdf-lib's, the same library the PDF engine draws with.
+
+const PAGE_WIDTH = 595;
+const PAGE_HEIGHT = 842;
+const MARGIN = 64;
+const BODY_SIZE = 11;
+const LINE_HEIGHT = 16;
+
+type PdfRun = { text: string; bold?: boolean; italic?: boolean };
+
+const layoutRuns = (
+  runs: PdfRun[],
+  fonts: Record<
+    "regular" | "bold" | "italic" | "boldItalic",
+    { widthOfTextAtSize(text: string, size: number): number }
+  >,
+  size: number,
+  maxWidth: number,
+): { text: string; width: number; font: keyof typeof fonts }[][] => {
+  const lines: { text: string; width: number; font: keyof typeof fonts }[][] =
+    [];
+  let line: { text: string; width: number; font: keyof typeof fonts }[] = [];
+  let width = 0;
+  const pushLine = () => {
+    lines.push(line);
+    line = [];
+    width = 0;
+  };
+  for (const run of runs) {
+    const key =
+      run.bold && run.italic
+        ? "boldItalic"
+        : run.bold
+          ? "bold"
+          : run.italic
+            ? "italic"
+            : "regular";
+    const words = run.text.split(/(\s+)/).filter((word) => word !== "");
+    for (const word of words) {
+      const wordWidth = fonts[key].widthOfTextAtSize(word, size);
+      if (width + wordWidth > maxWidth && line.length > 0) pushLine();
+      if (/^\s+$/.test(word) && line.length === 0) continue;
+      line.push({ text: word, width: wordWidth, font: key });
+      width += wordWidth;
+    }
+  }
+  if (line.length > 0) pushLine();
+  return lines.length > 0 ? lines : [[]];
+};
+
+const wordToPdf = async (order: Order): Promise<EngineResult> => {
+  const bytes = singleInput(order, "word-to-pdf");
+  if (!(bytes instanceof Uint8Array)) return bytes;
+
+  let blocks: DocxBlock[];
+  try {
+    blocks = readDocx(bytes);
+  } catch (cause) {
+    if (cause instanceof ConvertLibError)
+      return convertFailed(cause.code, cause.message);
+    return convertFailed("invalid_docx", messageOf(cause));
+  }
+
+  try {
+    const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+    const doc = await PDFDocument.create();
+    const fonts = {
+      regular: await doc.embedFont(StandardFonts.Helvetica),
+      bold: await doc.embedFont(StandardFonts.HelveticaBold),
+      italic: await doc.embedFont(StandardFonts.HelveticaOblique),
+      boldItalic: await doc.embedFont(StandardFonts.HelveticaBoldOblique),
+    };
+    let page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+    let y = PAGE_HEIGHT - MARGIN;
+    let wrote = 0;
+
+    const newPage = () => {
+      page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+      y = PAGE_HEIGHT - MARGIN;
+    };
+
+    for (const block of blocks) {
+      if (block.pageBreakBefore && wrote > 0) newPage();
+      const lines = layoutRuns(
+        block.runs,
+        fonts,
+        BODY_SIZE,
+        PAGE_WIDTH - MARGIN * 2,
+      );
+      for (const line of lines) {
+        if (y < MARGIN + LINE_HEIGHT) newPage();
+        let x = MARGIN;
+        for (const segment of line) {
+          page.drawText(segment.text, {
+            x,
+            y,
+            size: BODY_SIZE,
+            font: fonts[segment.font],
+            color: rgb(0, 0, 0),
+          });
+          x += segment.width;
+        }
+        y -= LINE_HEIGHT;
+        wrote += 1;
+      }
+      y -= 6;
+    }
+
+    if (wrote === 0) {
+      return convertFailed(
+        "no_text_layer",
+        "the Word document holds no text this conversion can lay out; nothing was written",
+      );
+    }
+
+    const output = new Uint8Array(await doc.save());
+    const check = await verifyPdfOutput(output, { pages: doc.getPageCount() });
+    if (check) return check;
+    return {
+      ok: true,
+      verified: true,
+      outputs: [output],
+      warnings: [
+        "layout is A4 with one text column: page size, fonts, images and tables from the Word file are not carried over",
+      ],
+    };
+  } catch (cause) {
+    return convertFailed("render_failed", messageOf(cause));
+  }
+};
+
+const excelToPdf = async (order: Order): Promise<EngineResult> => {
+  const bytes = singleInput(order, "excel-to-pdf");
+  if (!(bytes instanceof Uint8Array)) return bytes;
+
+  let sheets: XlsxSheet[];
+  try {
+    sheets = readXlsx(bytes);
+  } catch (cause) {
+    if (cause instanceof ConvertLibError)
+      return convertFailed(cause.code, cause.message);
+    return convertFailed("invalid_xlsx", messageOf(cause));
+  }
+
+  try {
+    const { PDFDocument, StandardFonts, rgb } = await import("pdf-lib");
+    const doc = await PDFDocument.create();
+    const font = await doc.embedFont(StandardFonts.Helvetica);
+    const bold = await doc.embedFont(StandardFonts.HelveticaBold);
+    const size = 9;
+    const rowHeight = 16;
+    const columnGap = 12;
+
+    for (const sheet of sheets) {
+      let page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+      let y = PAGE_HEIGHT - MARGIN;
+      const columns = Math.max(...sheet.rows.map((row) => row.length), 1);
+      const widths = Array.from({ length: columns }, (_, column) => {
+        const longest = Math.max(
+          ...sheet.rows.map((row) => (row[column]?.text ?? "").length),
+          1,
+        );
+        return Math.min(220, Math.max(40, longest * size * 0.55 + columnGap));
+      });
+
+      const drawHeading = (text: string) => {
+        page.drawText(text, {
+          x: MARGIN,
+          y,
+          size: 13,
+          font: bold,
+          color: rgb(0, 0, 0),
+        });
+        y -= 24;
+      };
+      drawHeading(sheet.name);
+
+      sheet.rows.forEach((row, rowIndex) => {
+        if (y < MARGIN + rowHeight) {
+          page = doc.addPage([PAGE_WIDTH, PAGE_HEIGHT]);
+          y = PAGE_HEIGHT - MARGIN;
+          drawHeading(`${sheet.name} (continued)`);
+        }
+        let x = MARGIN;
+        row.forEach((cell, column) => {
+          const width = widths[column] ?? 40;
+          // A number sits against its column's right edge, the way a spreadsheet
+          // shows it; text sits against the left edge. Empty cells draw nothing.
+          const isNumber = cell.kind === "number" && cell.text !== "";
+          const textWidth = font.widthOfTextAtSize(cell.text, size);
+          page.drawText(cell.text, {
+            x: isNumber ? x + Math.max(0, width - columnGap - textWidth) : x,
+            y,
+            size,
+            font: rowIndex === 0 ? bold : font,
+            color: rgb(0, 0, 0),
+          });
+          x += width;
+        });
+        y -= rowHeight;
+      });
+    }
+
+    const output = new Uint8Array(await doc.save());
+    const check = await verifyPdfOutput(output, { pages: doc.getPageCount() });
+    if (check) return check;
+    return {
+      ok: true,
+      verified: true,
+      outputs: [output],
+      warnings: [
+        "each sheet becomes text rows on A4 pages; borders, colours, column widths and number formats are not carried over",
+      ],
+    };
+  } catch (cause) {
+    return convertFailed("render_failed", messageOf(cause));
+  }
+};
+
+// The output is reported as written only after it is reopened: a PDF that saves but
+// cannot be read back, or comes back with the wrong page count or an empty text
+// layer, is a failure with no file.
+const verifyPdfOutput = async (
+  bytes: Uint8Array,
+  expected: { pages: number },
+): Promise<EngineResult | null> => {
+  assertPdfBytes(bytes);
+  const pdfjs = await loadPdfjs();
+  let doc: PdfjsDocument | null = null;
+  try {
+    doc = await pdfjs.getDocument({
+      data: bytes.slice(),
+      isEvalSupported: false,
+    }).promise;
+    if (doc.numPages !== expected.pages) {
+      return convertFailed(
+        "output_invalid",
+        `the PDF reopens with ${doc.numPages} pages, expected ${expected.pages}`,
+      );
+    }
+    const page = await doc.getPage(1);
+    const content = await page.getTextContent();
+    const text = content.items.map((item) => item.str ?? "").join("");
+    if (text.trim() === "") {
+      return convertFailed(
+        "output_invalid",
+        "the PDF reopens with an empty text layer",
+      );
+    }
+    return null;
+  } catch (cause) {
+    return convertFailed(
+      "output_invalid",
+      `the PDF could not be reopened: ${messageOf(cause)}`,
+    );
+  } finally {
+    await doc?.destroy().catch(() => undefined);
+  }
+};
+
 const RUN: Partial<Record<string, (order: Order) => Promise<EngineResult>>> = {
   [OP_WORD]: pdfToWord,
   [OP_EXCEL]: pdfToExcel,
+  wordToPdf,
+  excelToPdf,
 };
 
 const convertEngine: Engine = {

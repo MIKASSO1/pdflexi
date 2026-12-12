@@ -304,3 +304,273 @@ export const verifyXlsx = (bytes: Uint8Array): void => {
     );
   }
 };
+
+// ---------------------------------------------------------------------------
+// The into-PDF direction: reading Office files. The readers are deliberately
+// narrow — they understand the parts a text conversion can honestly carry and
+// refuse the rest by name, with the paragraph or sheet that holds it. An Office
+// file is a zip; the archive guard above runs before a single part is parsed.
+
+export type DocxRun = { text: string; bold?: boolean; italic?: boolean };
+export type DocxBlock = { runs: DocxRun[]; pageBreakBefore?: boolean };
+
+const decodeXml = (value: string): string =>
+  value
+    .replace(/&#(\d+);/g, (_, code: string) =>
+      String.fromCodePoint(Number(code)),
+    )
+    .replace(/&#x([0-9a-fA-F]+);/g, (_, code: string) =>
+      String.fromCodePoint(parseInt(code, 16)),
+    )
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&quot;/g, '"')
+    .replace(/&apos;/g, "'")
+    .replace(/&amp;/g, "&");
+
+const XML_TEXT = /<w:t(?:\s[^>]*)?>([\s\S]*?)<\/w:t>/g;
+const RUN_BLOCK = /<w:r(?:\s[^>]*)?>([\s\S]*?)<\/w:r>/g;
+const PARAGRAPH_BLOCK = /<w:p(?:\s[^>]*)?>([\s\S]*?)<\/w:p>/g;
+const BOLD_ON = /<w:b(?:\s+w:val="(?:1|true|on)")?\s*\/>/;
+const BOLD_OFF = /<w:b\s+w:val="(?:0|false|off)"\s*\/>/;
+const ITALIC_ON = /<w:i(?:\s+w:val="(?:1|true|on)")?\s*\/>/;
+const ITALIC_OFF = /<w:i\s+w:val="(?:0|false|off)"\s*\/>/;
+
+const runsOf = (paragraphXml: string): DocxRun[] => {
+  const runs: DocxRun[] = [];
+  for (const runMatch of paragraphXml.matchAll(RUN_BLOCK)) {
+    const body = runMatch[1] ?? "";
+    const parts: string[] = [];
+    for (const textMatch of body.matchAll(XML_TEXT))
+      parts.push(decodeXml(textMatch[1] ?? ""));
+    if (parts.length === 0) continue;
+    runs.push({
+      text: parts.join(""),
+      bold: BOLD_ON.test(body) && !BOLD_OFF.test(body),
+      italic: ITALIC_ON.test(body) && !ITALIC_OFF.test(body),
+    });
+  }
+  return runs;
+};
+
+// What a Word document can hold that a text-only PDF cannot: pictures, tables and
+// embedded objects. Each is refused with the paragraph it sits in, so the user can
+// go and look at that paragraph instead of guessing.
+const docxRefusal = (
+  body: string,
+  paragraph: number,
+): ConvertLibError | null => {
+  if (/<w:drawing\b|<w:pict\b/.test(body)) {
+    return new ConvertLibError(
+      "images_present",
+      `paragraph ${paragraph} carries a picture, which this conversion cannot put into a PDF. Nothing was written.`,
+    );
+  }
+  if (/<w:tbl\b/.test(body)) {
+    return new ConvertLibError(
+      "table_present",
+      `paragraph ${paragraph} holds a table, and tables are not carried across in this step. Nothing was written.`,
+    );
+  }
+  if (/<w:object\b|<w:altChunk\b/.test(body)) {
+    return new ConvertLibError(
+      "unsupported_object",
+      `paragraph ${paragraph} holds an embedded object, which this conversion cannot render. Nothing was written.`,
+    );
+  }
+  return null;
+};
+
+export const readDocx = (bytes: Uint8Array): DocxBlock[] => {
+  if (bytes.byteLength === 0) {
+    throw new ConvertLibError("invalid_docx", "the file is empty");
+  }
+  const archive = unzipArchive(bytes);
+  const document = textOfEntry(archive, "word/document.xml");
+  if (document === null) {
+    throw new ConvertLibError(
+      "invalid_docx",
+      "the file has no word/document.xml, so it is not a Word document this conversion can read",
+    );
+  }
+  const blocks: DocxBlock[] = [];
+  let paragraphNumber = 0;
+  let pendingPageBreak = false;
+  for (const match of document.matchAll(PARAGRAPH_BLOCK)) {
+    paragraphNumber += 1;
+    const body = match[1] ?? "";
+    const refusal = docxRefusal(body, paragraphNumber);
+    if (refusal) throw refusal;
+    const forcedBreak = /<w:pageBreakBefore\b/.test(body);
+    const runs = runsOf(body);
+    const pieces = /<w:br\s+w:type="page"\s*\/>/.test(body);
+    if (runs.length > 0) {
+      blocks.push({
+        runs,
+        pageBreakBefore: forcedBreak || pendingPageBreak,
+      });
+      pendingPageBreak = false;
+    }
+    if (pieces) pendingPageBreak = true;
+  }
+  if (blocks.length === 0) {
+    throw new ConvertLibError(
+      "no_text_layer",
+      "the Word document holds no text this conversion can read; nothing was written",
+    );
+  }
+  return blocks;
+};
+
+export type XlsxCell = { text: string; kind: "text" | "number" };
+export type XlsxSheet = { name: string; rows: XlsxCell[][] };
+
+const CELL = /<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g;
+
+const columnIndex = (ref: string | null): number => {
+  const letters = (ref ?? "").match(/^[A-Z]+/)?.[0] ?? "";
+  let index = 0;
+  for (const letter of letters)
+    index = index * 26 + (letter.charCodeAt(0) - 64);
+  return letters ? index - 1 : -1;
+};
+
+// Cells are placed by their own reference, not by the order they arrive in: a row
+// with a gap (A, C) keeps that gap as an empty cell instead of shifting C left.
+const cellsOfRow = (rowXml: string, shared: string[]): XlsxCell[] => {
+  const cells: XlsxCell[] = [];
+  let next = 0;
+  for (const match of rowXml.matchAll(CELL)) {
+    const attrs = match[1] ?? "";
+    const body = match[2] ?? "";
+    const declared = columnIndex(ATTR(attrs, "r"));
+    const column = declared >= 0 ? declared : next;
+    while (cells.length < column) cells.push({ text: "", kind: "text" });
+    cells.push(cellOf(attrs, body, shared));
+    next = column + 1;
+  }
+  return cells;
+};
+
+const cellOf = (attrs: string, body: string, shared: string[]): XlsxCell => {
+  const type = ATTR(attrs, "t");
+  const inline = body.match(/<is>([\s\S]*?)<\/is>/);
+  if (inline) {
+    const text = [
+      ...(inline[1] ?? "").matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g),
+    ]
+      .map((match) => decodeXml(match[1] ?? ""))
+      .join("");
+    return { text, kind: "text" };
+  }
+  const raw = body.match(/<v>([\s\S]*?)<\/v>/);
+  const value = decodeXml(raw ? (raw[1] ?? "") : "");
+  if (type === "s") return { text: shared[Number(value)] ?? "", kind: "text" };
+  if (type === "str" || type === "b" || type === "e" || type === "d")
+    return { text: value, kind: "text" };
+  return { text: value, kind: "number" };
+};
+const ATTR = (attrs: string, name: string): string | null => {
+  const match = attrs.match(new RegExp(`${name}="([^"]*)"`));
+  return match ? decodeXml(match[1] ?? "") : null;
+};
+
+const sharedStringsOf = (archive: Record<string, Uint8Array>): string[] => {
+  const xml = textOfEntry(archive, "xl/sharedStrings.xml");
+  if (!xml) return [];
+  return [...xml.matchAll(/<si>([\s\S]*?)<\/si>/g)].map((match) =>
+    [...(match[1] ?? "").matchAll(/<t(?:\s[^>]*)?>([\s\S]*?)<\/t>/g)]
+      .map((text) => decodeXml(text[1] ?? ""))
+      .join(""),
+  );
+};
+
+const sheetPathsOf = (
+  archive: Record<string, Uint8Array>,
+): { name: string; path: string }[] => {
+  const workbook = textOfEntry(archive, "xl/workbook.xml");
+  if (!workbook) {
+    throw new ConvertLibError(
+      "invalid_xlsx",
+      "the file has no xl/workbook.xml, so it is not a workbook this conversion can read",
+    );
+  }
+  const rels = textOfEntry(archive, "xl/_rels/workbook.xml.rels") ?? "";
+  const targets = new Map<string, string>();
+  for (const match of rels.matchAll(/<Relationship\b([^>]*)\/?>/g)) {
+    const id = ATTR(match[1] ?? "", "Id");
+    const target = ATTR(match[1] ?? "", "Target");
+    if (id && target)
+      targets.set(id, target.replace(/^\/?xl\//, "").replace(/^\.\//, ""));
+  }
+  const sheets: { name: string; path: string }[] = [];
+  for (const match of workbook.matchAll(/<sheet\b([^>]*)\/?>/g)) {
+    const attrs = match[1] ?? "";
+    const name = ATTR(attrs, "name") ?? `Sheet${sheets.length + 1}`;
+    const id = ATTR(attrs, "r:id");
+    const target = id ? targets.get(id) : undefined;
+    if (target) sheets.push({ name, path: `xl/${target}` });
+  }
+  if (sheets.length === 0) {
+    throw new ConvertLibError(
+      "invalid_xlsx",
+      "the workbook lists no readable sheets",
+    );
+  }
+  return sheets;
+};
+
+// A workbook is refused rather than flattened when it holds something a
+// text-to-PDF page cannot honestly show: a merged range, a picture, or a formula
+// whose value would have to be recomputed to be true.
+const xlsxRefusal = (
+  sheetXml: string,
+  sheet: string,
+): ConvertLibError | null => {
+  if (/<mergeCells\b/.test(sheetXml)) {
+    return new ConvertLibError(
+      "merged_cells",
+      `sheet "${sheet}" has merged cells, which this conversion cannot lay out honestly. Nothing was written.`,
+    );
+  }
+  if (/<drawing\b|<picture\b/.test(sheetXml)) {
+    return new ConvertLibError(
+      "images_present",
+      `sheet "${sheet}" carries a picture, which a PDF made of table cells cannot hold. Nothing was written.`,
+    );
+  }
+  if (/<f(?:\s[^>]*)?>/.test(sheetXml)) {
+    return new ConvertLibError(
+      "formula_present",
+      `sheet "${sheet}" holds formulas, and this conversion will not recompute them. Paste the values and try again.`,
+    );
+  }
+  return null;
+};
+
+export const readXlsx = (bytes: Uint8Array): XlsxSheet[] => {
+  if (bytes.byteLength === 0) {
+    throw new ConvertLibError("invalid_xlsx", "the file is empty");
+  }
+  const archive = unzipArchive(bytes);
+  const shared = sharedStringsOf(archive);
+  const sheets: XlsxSheet[] = [];
+  for (const sheet of sheetPathsOf(archive)) {
+    const xml = textOfEntry(archive, sheet.path);
+    if (xml === null) continue;
+    const refusal = xlsxRefusal(xml, sheet.name);
+    if (refusal) throw refusal;
+    const rows: XlsxCell[][] = [];
+    for (const rowMatch of xml.matchAll(/<row\b[^>]*>([\s\S]*?)<\/row>/g)) {
+      rows.push(cellsOfRow(rowMatch[1] ?? "", shared));
+    }
+    if (rows.length > 0) sheets.push({ name: sheet.name, rows });
+  }
+  if (sheets.length === 0) {
+    throw new ConvertLibError(
+      "no_text_layer",
+      "the workbook holds no cells this conversion can read; nothing was written",
+    );
+  }
+  return sheets;
+};
