@@ -401,19 +401,22 @@ test("imageFailure refuses a count that does not match the pages asked for", () 
   assert.equal(imageFailure([one, one, NOT_A_JPEG], 3), "jpeg_encode_failed");
 });
 
-test("compress is still unsupported by the pdf engine", async () => {
+test("compress rewrites the file and keeps every page", async () => {
   const capability = menu.get("compress");
   assert.ok(capability, "compress is in the menu");
+  const bytes = await threePages();
   const outcome = await pdfEngine.execute({
     capability,
     order: {
       capabilityId: "compress",
-      params: {},
-      provenance: "unsupported op check",
+      params: { level: "medium", files: [{ name: "a.pdf", bytes }] },
+      provenance: "compress check",
     },
   });
-  assert.equal(outcome.ok, false);
-  assert.equal(outcome.error.code, "unsupported_op");
+  assert.equal(outcome.ok, true, JSON.stringify(outcome.error ?? {}));
+  assert.equal(outcome.verified, true);
+  assert.equal((await PDFDocument.load(outcome.outputs[0])).getPageCount(), 3);
+  assert.ok(outcome.warnings.length >= 1, "the run says what compression did");
 });
 
 test("without a canvas and without a document, rendering reports canvas_unavailable", async () => {
