@@ -22,6 +22,15 @@ export type RenderCanvas = {
   toDataURL?(type?: string, quality?: number): string;
 };
 
+export type RenderBox = {
+  // 1-based page, and the box in PDF points with the origin at the page bottom-left.
+  page: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
 export type RenderRequest = {
   bytes: Uint8Array;
   // 1-based page numbers in the order they should come back; undefined means every page.
@@ -29,6 +38,8 @@ export type RenderRequest = {
   dpi?: number;
   quality?: number;
   signal?: AbortSignal;
+  // Filled black after the page is drawn: how redaction is actually baked in.
+  overlays?: RenderBox[];
   // Tests and non-DOM hosts pass their own canvas; the browser uses document.createElement.
   createCanvas?: () => RenderCanvas;
 };
@@ -52,6 +63,30 @@ export type RenderResult =
     };
 
 type PdfjsModule = typeof import("pdfjs-dist");
+
+export type TextItem = {
+  text: string;
+  // Top-left origin, in points (pdf.js viewport space): y grows downward.
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+
+export type TextPage = {
+  page: number;
+  width: number;
+  height: number;
+  items: TextItem[];
+};
+
+export type TextResult =
+  | { ok: true; pages: TextPage[]; truncated: boolean }
+  | { ok: false; code: RenderFailureCode; message: string };
+
+// A text layer bigger than this is cut: the readers of it (tables, JSON, a rename)
+// would choke on more, and the caller is told the run was truncated.
+export const MAX_TEXT_ITEMS = 20000;
 
 let pdfjsPromise: Promise<PdfjsModule> | null = null;
 
@@ -225,6 +260,26 @@ export async function renderPdfPagesToJpeg(
           viewport,
         }).promise;
 
+        // Redaction: boxes in PDF points, drawn after the page so nothing of the original
+        // drawing can sit on top of them.
+        const boxes = request.overlays?.filter(
+          (box) => box.page === pageNumber,
+        );
+        if (boxes && boxes.length > 0) {
+          const scale = dpi / 72;
+          context.fillStyle = "#000000";
+          for (const box of boxes) {
+            context.fillRect(
+              Math.floor(box.x * scale),
+              Math.floor(
+                (viewport.height - (box.y + box.height) * scale) as number,
+              ),
+              Math.ceil(box.width * scale),
+              Math.ceil(box.height * scale),
+            );
+          }
+        }
+
         const encoded = await encodeJpeg(canvas, quality);
         if (!encoded) {
           return {
@@ -252,6 +307,109 @@ export async function renderPdfPagesToJpeg(
     }
 
     return { ok: true, images, pages };
+  } finally {
+    await pdfDocument.destroy();
+  }
+}
+
+// The text layer, read page by page with pdf.js. Coordinates are PDF user space (points,
+// origin bottom-left), which is what pdf-lib draws in and what a text-layer consumer wants.
+export async function extractPdfText(request: {
+  bytes: Uint8Array;
+  pages?: number[];
+  signal?: AbortSignal;
+}): Promise<TextResult> {
+  let pdfjs: PdfjsModule;
+  try {
+    pdfjs = await loadPdfjs();
+  } catch (cause) {
+    return { ok: false, code: "unreadable_pdf", message: messageOf(cause) };
+  }
+
+  let pdfDocument;
+  try {
+    pdfDocument = await pdfjs.getDocument({ data: request.bytes.slice() })
+      .promise;
+  } catch (cause) {
+    return isPasswordError(cause)
+      ? {
+          ok: false,
+          code: "password_protected",
+          message: "this PDF is protected by a password",
+        }
+      : { ok: false, code: "unreadable_pdf", message: messageOf(cause) };
+  }
+
+  try {
+    const total = pdfDocument.numPages;
+    const pages =
+      request.pages ?? Array.from({ length: total }, (_, index) => index + 1);
+    const outside = pages.find(
+      (page) => !Number.isInteger(page) || page < 1 || page > total,
+    );
+    if (outside !== undefined) {
+      return {
+        ok: false,
+        code: "page_out_of_range",
+        message: `page ${outside} is not in this ${total}-page PDF`,
+      };
+    }
+
+    const collected: TextPage[] = [];
+    let count = 0;
+    let truncated = false;
+    for (const pageNumber of pages) {
+      if (request.signal?.aborted) {
+        return { ok: false, code: "aborted", message: "the run was cancelled" };
+      }
+      const page = await pdfDocument.getPage(pageNumber);
+      try {
+        const viewport = page.getViewport({ scale: 1 });
+        const content = await page.getTextContent();
+        const items: TextItem[] = [];
+        for (const raw of content.items) {
+          const item = raw as {
+            str?: unknown;
+            transform?: unknown;
+            width?: unknown;
+            height?: unknown;
+          };
+          if (typeof item.str !== "string" || !Array.isArray(item.transform))
+            continue;
+          if (item.str.length === 0) continue;
+          if (count >= MAX_TEXT_ITEMS) {
+            truncated = true;
+            break;
+          }
+          const transform = item.transform as number[];
+          const x = transform[4] ?? 0;
+          const baseline = transform[5] ?? 0;
+          const height = Math.abs(
+            typeof item.height === "number" ? item.height : (transform[3] ?? 0),
+          );
+          items.push({
+            text: item.str,
+            x,
+            y: viewport.height - baseline,
+            width: typeof item.width === "number" ? item.width : 0,
+            height,
+          });
+          count += 1;
+        }
+        collected.push({
+          page: pageNumber,
+          width: viewport.width,
+          height: viewport.height,
+          items,
+        });
+        if (truncated) break;
+      } finally {
+        page.cleanup();
+      }
+    }
+    return { ok: true, pages: collected, truncated };
+  } catch (cause) {
+    return { ok: false, code: "unreadable_pdf", message: messageOf(cause) };
   } finally {
     await pdfDocument.destroy();
   }

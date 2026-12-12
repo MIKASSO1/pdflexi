@@ -62,9 +62,9 @@ test("the engine reports unreadable input instead of producing a broken file", a
 });
 
 test("pdf capabilities the engine does not implement resolve as unavailable", async () => {
-  const compress = menu.get("compress");
-  assert.equal(compress.engine, "pdf");
-  assert.equal(resolveEngine(compress), undefined);
+  const protect = menu.get("protect");
+  assert.equal(protect.engine, "pdf");
+  assert.equal(resolveEngine(protect), undefined);
 });
 
 test("the page tools are bound to the same engine", () => {
