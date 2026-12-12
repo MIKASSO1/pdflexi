@@ -102,6 +102,8 @@ export function buildSidebarElements(input: ShellElementsInput) {
 
   // DESKTOP SHELL: the horizontal bar is phone-only now, so the desktop sidebar keeps one
   // fixed door under the scrolling list — Get Started for a visitor, the account menu otherwise.
+  // Office grey keeps the account row distinct from the white sidebar list.
+  const accountCard = isSun ? "#E5E7EB" : "#2B2D34";
   const sidebarFooter = !authReady ? null : isLoggedIn ? (
     <button
       onClick={handleUserClick}
@@ -111,7 +113,7 @@ export function buildSidebarElements(input: ShellElementsInput) {
         alignItems: "center",
         gap: "8px",
         width: "100%",
-        background: sideCard,
+        background: accountCard,
         border: `1px solid ${sideCardBorder}`,
         borderRadius: "10px",
         padding: "7px 10px",
