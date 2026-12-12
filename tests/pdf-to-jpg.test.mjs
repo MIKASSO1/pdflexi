@@ -404,6 +404,11 @@ test("imageFailure refuses a count that does not match the pages asked for", () 
 test("compress is implemented now and asks for a file", async () => {
   const capability = menu.get("compress");
   assert.ok(capability, "compress is in the menu");
+  assert.equal(
+    pdfEngine.supports(capability),
+    true,
+    "compress is supported now",
+  );
   const outcome = await pdfEngine.execute({
     capability,
     order: {
