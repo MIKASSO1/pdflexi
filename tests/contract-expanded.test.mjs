@@ -76,7 +76,7 @@ const LEGACY_IDS = {
 
 const sample = (overrides) => ({
   capabilityId: "extract-images",
-  params: { pages: [1, 2] },
+  params: { files: ["report.pdf"], pages: [1, 2] },
   provenance: "extract the images from this PDF",
   ...overrides,
 });
@@ -118,7 +118,7 @@ test("every capability has a unique numeric legacyId matching the showcase ids",
 
 test("an unknown parameter on a new capability is rejected", () => {
   const issues = validateOrder(
-    sample({ params: { pages: [1], flavour: "x" } }),
+    sample({ params: { files: ["report.pdf"], pages: [1], flavour: "x" } }),
     menu,
   );
   assert.deepEqual(

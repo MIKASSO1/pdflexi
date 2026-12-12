@@ -501,3 +501,88 @@ test("a successful ticket reports every step and its events in order", async () 
   );
   assert.deepEqual(events, ["a:running", "a:done", "b:running", "b:done"]);
 });
+
+const SINGLE_FILE_PDF_TOOLS = {
+  "pdf-to-json": {},
+  "auto-rename": {},
+  "extract-images": {},
+  "extract-tables-basic": {},
+  "redact-basic": { patterns: { email: true } },
+  "edit-text": { instructions: "replace ACME with Beta" },
+};
+
+test("the six single-file PDF tools declare one file and accept it, exactly like compress", () => {
+  const expected = menu.get("compress").params.files;
+  for (const [id, extra] of Object.entries(SINGLE_FILE_PDF_TOOLS)) {
+    const capability = menu.get(id);
+    assert.ok(capability, `${id} exists`);
+    assert.deepEqual(capability.params.files, expected, `${id} files`);
+    const accepted = validateOrder(
+      order({ capabilityId: id, params: { files: ["a.pdf"], ...extra } }),
+      menu,
+    );
+    assert.deepEqual(accepted, [], `${id} accepts one file`);
+    const missing = validateOrder(
+      order({ capabilityId: id, params: { ...extra } }),
+      menu,
+    );
+    assert.equal(codes(missing)[0], "missing_param", `${id} requires the file`);
+    assert.equal(missing[0].param, "files", `${id} names the missing file`);
+  }
+});
+
+test("batch-stamp keeps its batch range and is not narrowed to one file", () => {
+  const files = menu.get("batch-stamp").params.files;
+  assert.equal(files.min, 1);
+  assert.equal(files.max, 100);
+  const one = validateOrder(
+    order({
+      capabilityId: "batch-stamp",
+      params: { files: ["a.pdf"], text: "PAID" },
+    }),
+    menu,
+  );
+  assert.deepEqual(codes(one), []);
+  const many = Array.from(
+    { length: 100 },
+    (_, index) => `doc-${index + 1}.pdf`,
+  );
+  assert.deepEqual(
+    codes(
+      validateOrder(
+        order({
+          capabilityId: "batch-stamp",
+          params: { files: many, text: "PAID" },
+        }),
+        menu,
+      ),
+    ),
+    [],
+    "100 files are accepted",
+  );
+  assert.deepEqual(
+    codes(
+      validateOrder(
+        order({
+          capabilityId: "batch-stamp",
+          params: { files: [...many, "doc-101.pdf"], text: "PAID" },
+        }),
+        menu,
+      ),
+    ),
+    ["invalid_param"],
+    "101 files are refused",
+  );
+});
+
+test("an unrecognised param on a PDF tool is still refused as unknown_param", () => {
+  const issues = validateOrder(
+    order({
+      capabilityId: "pdf-to-json",
+      params: { files: ["a.pdf"], colour: "red" },
+    }),
+    menu,
+  );
+  assert.deepEqual(codes(issues), ["unknown_param"]);
+  assert.equal(issues[0].param, "colour");
+});
