@@ -1059,13 +1059,28 @@ const readBackText = async (
   bytes: Uint8Array,
   pageIndexes: number[],
 ): Promise<Array<{ tight: string; loose: string }> | null> => {
+  let doc: PdfjsTextDocument | null = null;
   try {
     const pdfjs = await loadTextPdfjs();
-    const doc = await pdfjs.getDocument({
+    // pdf.js fetches standard-font data lazily while reading text. Left to itself that
+    // fetch is a race against the reader: reads usually finish first and only warn, but
+    // under load they reject and the verification step then reports a failure that has
+    // nothing to do with the edit. Point pdf.js at the same assets the renderer uses so
+    // there is nothing to fetch.
+    doc = await pdfjs.getDocument({
       data: bytes.slice(),
       isEvalSupported: false,
       useSystemFonts: false,
       disableFontFace: true,
+      standardFontDataUrl:
+        typeof window === "undefined"
+          ? "node_modules/pdfjs-dist/standard_fonts/"
+          : "/pdfjs/standard_fonts/",
+      cMapUrl:
+        typeof window === "undefined"
+          ? "node_modules/pdfjs-dist/cmaps/"
+          : "/pdfjs/cmaps/",
+      cMapPacked: true,
     }).promise;
     const texts: Array<{ tight: string; loose: string }> = [];
     for (const index of pageIndexes) {
@@ -1074,10 +1089,13 @@ const readBackText = async (
       const items = content.items.map((item) => item.str ?? "");
       texts.push({ tight: items.join(""), loose: items.join(" ") });
     }
-    await doc.destroy();
     return texts;
   } catch {
     return null;
+  } finally {
+    // A document left open keeps a worker and its font cache alive, so the next read in
+    // the same process inherits whatever state the failed one left behind.
+    await doc?.destroy().catch(() => undefined);
   }
 };
 
@@ -1090,8 +1108,11 @@ const editText = async (order: Order): Promise<EngineResult> => {
   if (find.trim().length === 0) {
     return failed("invalid_param", "edit-text needs the exact text to find");
   }
-  if (replace === undefined) {
-    return failed("invalid_param", "edit-text needs a replacement, which may be empty to delete the text");
+  if (replace === undefined || replace.length === 0) {
+    return failed(
+      "invalid_param",
+      "edit-text needs a replacement of at least one character; removing text is its own operation, not an empty replacement",
+    );
   }
 
   let doc: PDFDocument;

@@ -65,9 +65,11 @@ engine under its own id, following the `redact-basic` / `redact-ai` and
 
 1. `edit-text` — engine `pdf`, op `editText`, `requiresAi: false`,
    `tier: "free"`, params: `files` (1..1) + `find` (text 1..200, required) +
-   `replace` (text 0..200, required). It replaces exact strings it can locate in
+   `replace` (text 1..200, required). It replaces exact strings it can locate in
    the text layer and reports every page where the string was not found; it never
-   invents a match, never touches the input file, and writes a new PDF.
+   invents a match, never touches the input file, and writes a new PDF. An empty
+   `replace` is refused as `invalid_param`: deleting text is its own explicit
+   operation, never what an empty field means.
 2. `edit-text-ai` — engine `ai`, op `editTextAi`, `requiresAi: true`,
    `tier: "pro"`, params: `files` (1..1) + `instructions` (text 3..500). It keeps
    today's copy ("Describe your text changes") and today's parameter, which is

@@ -37,20 +37,27 @@ const textPdf = async (lines) => {
 const pdfjsLegacy = ["pdfjs-dist", "legacy", "build", "pdf.mjs"].join("/");
 const pageTexts = async (bytes) => {
   const pdfjs = await import(pdfjsLegacy);
+  // Same reason as the engine: without font data pdf.js fetches it on demand, and how it
+  // maps a non-embedded standard font depends on whether that fetch has landed. Point it
+  // at the installed copy so the answer is the same on every run.
   const doc = await pdfjs.getDocument({
     data: bytes.slice(),
     isEvalSupported: false,
     useSystemFonts: false,
     disableFontFace: true,
+    standardFontDataUrl: "node_modules/pdfjs-dist/standard_fonts/",
   }).promise;
-  const texts = [];
-  for (let index = 1; index <= doc.numPages; index += 1) {
-    const page = await doc.getPage(index);
-    const content = await page.getTextContent();
-    texts.push(content.items.map((item) => item.str ?? "").join(" "));
+  try {
+    const texts = [];
+    for (let index = 1; index <= doc.numPages; index += 1) {
+      const page = await doc.getPage(index);
+      const content = await page.getTextContent();
+      texts.push(content.items.map((item) => item.str ?? "").join(" "));
+    }
+    return texts;
+  } finally {
+    await doc.destroy();
   }
-  await doc.destroy();
-  return texts;
 };
 
 test("edit-text declares one file and a free, deterministic find/replace order", () => {
@@ -66,6 +73,21 @@ test("edit-text declares one file and a free, deterministic find/replace order",
   assert.deepEqual(capability.params.files, menu.get("compress").params.files);
   assert.ok(capability.params.find, "find is declared");
   assert.ok(capability.params.replace, "replace is declared");
+  assert.deepEqual(
+    { min: capability.params.find.min, max: capability.params.find.max },
+    { min: 1, max: 200 },
+    "find takes 1-200 characters",
+  );
+  assert.deepEqual(
+    { min: capability.params.replace.min, max: capability.params.replace.max },
+    { min: 1, max: 200 },
+    "replace takes 1-200 characters: an empty replacement is not a deletion",
+  );
+  assert.equal(
+    capability.params.pages.required,
+    undefined,
+    "pages stay optional so a whole document can be replaced",
+  );
 
   const check = (params) =>
     validateOrder(
@@ -82,10 +104,11 @@ test("edit-text declares one file and a free, deterministic find/replace order",
     [],
     "a real order passes the contract",
   );
+  const empty = check({ files: ["a.pdf"], find: "ACME", replace: "" });
   assert.deepEqual(
-    check({ files: ["a.pdf"], find: "ACME", replace: "" }),
-    [],
-    "an empty replacement is allowed",
+    empty.map((entry) => [entry.code, entry.param]),
+    [["invalid_param", "replace"]],
+    "an empty replacement is refused as an invalid parameter, never applied as a deletion",
   );
   assert.ok(
     check({ files: ["a.pdf"], replace: "Beta" }).some(
@@ -93,6 +116,20 @@ test("edit-text declares one file and a free, deterministic find/replace order",
     ),
     "find is required",
   );
+});
+
+test("edit-text refuses an empty replacement even when called straight at the engine", async () => {
+  const bytes = await textPdf(["ACME Corp"]);
+  const result = await runEngine("edit-text", {
+    files: [{ name: "a.pdf", bytes }],
+    find: "ACME",
+    replace: "",
+  });
+
+  assert.equal(result.ok, false);
+  assert.equal(result.error.code, "invalid_param");
+  assert.match(result.error.message, /at least one character/);
+  assert.deepEqual(result.outputs, [], "nothing is written");
 });
 
 test("edit-text replaces the text, keeps the page readable and leaves the original alone", async () => {
