@@ -1,7 +1,7 @@
-import registryJson from "../../data/capabilities.json";
+import registryJson from "../../data/capabilities.json" with { type: "json" };
 import { CONTRACT_VERSION, buildMenu, runTicket } from "../capabilities/contract.mjs";
 import type { RunStatus } from "../capabilities/contract.mjs";
-import { listEngines, registerEngine, resolveEngine } from "./registry";
+import { listEngines, registerEngine, resolveEngine } from "./registry.ts";
 
 export const capabilityMenu = buildMenu(registryJson).menu;
 
@@ -9,10 +9,15 @@ export const capabilityMenu = buildMenu(registryJson).menu;
 // engine is loaded on first use instead of at page load (keeps pdf-lib out of
 // the initial bundle).
 let engineReady: Promise<void> | null = null;
-const ensureEngine = (): Promise<void> =>
-  engineReady ??= import("./pdfEngine").then(({ pdfEngine }) => {
-    if (!listEngines().includes(pdfEngine.id)) registerEngine(pdfEngine);
-  });
+export const ensureEngine = (): Promise<void> =>
+  engineReady ??= Promise.all([
+    import("./pdfEngine.ts").then(({ pdfEngine }) => {
+      if (!listEngines().includes(pdfEngine.id)) registerEngine(pdfEngine);
+    }),
+    import("./convertEngine.ts").then(({ default: convertEngine }) => {
+      if (!listEngines().includes(convertEngine.id)) registerEngine(convertEngine);
+    }),
+  ]).then(() => undefined);
 
 export type CapabilityOutcome = {
   status: RunStatus;
