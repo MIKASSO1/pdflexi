@@ -168,8 +168,9 @@ test("the convert engine is registered and an unimplemented convert op answers n
   const { listEngines, resolveEngine } = await import("../src/core/engines/registry.ts");
   await ensureEngine();
   assert.ok(listEngines().includes("convert"), "convert engine is registered");
-  // pdf-to-word and pdf-to-excel are implemented now; word-to-pdf is not, and must
-  // say so with its own code rather than the dispatcher's "unavailable".
+  // All four convert ops are implemented now, so word-to-pdf reaches its own reader
+  // instead of answering not_implemented; an order with a name but no bytes fails
+  // the input guard rather than the dispatcher's "unavailable".
   const outcome = await runTicket(
     {
       schemaVersion: CONTRACT_VERSION,
@@ -181,5 +182,5 @@ test("the convert engine is registered and an unimplemented convert op answers n
   assert.equal(outcome.status, "failed");
   assert.equal(outcome.failedStep, "s1");
   const step = outcome.results?.[0]?.result;
-  assert.equal(step?.error?.code, "not_implemented");
+  assert.equal(step?.error?.code, "invalid_files");
 });
