@@ -17,6 +17,7 @@
     "predev": "node scripts/copy-pdf-assets.mjs"
   },
   "dependencies": {
+    "@cantoo/pdf-lib": "^2.11.1",
     "@supabase/supabase-js": "^2.120.0",
     "fflate": "^0.8.4",
     "lucide-react": "^0.468.0",

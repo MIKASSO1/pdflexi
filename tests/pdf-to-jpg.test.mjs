@@ -401,7 +401,7 @@ test("imageFailure refuses a count that does not match the pages asked for", () 
   assert.equal(imageFailure([one, one, NOT_A_JPEG], 3), "jpeg_encode_failed");
 });
 
-test("compress is still unsupported by the pdf engine", async () => {
+test("compress is implemented now and asks for a file", async () => {
   const capability = menu.get("compress");
   assert.ok(capability, "compress is in the menu");
   const outcome = await pdfEngine.execute({
@@ -409,11 +409,11 @@ test("compress is still unsupported by the pdf engine", async () => {
     order: {
       capabilityId: "compress",
       params: {},
-      provenance: "unsupported op check",
+      provenance: "compress op check",
     },
   });
   assert.equal(outcome.ok, false);
-  assert.equal(outcome.error.code, "unsupported_op");
+  assert.equal(outcome.error.code, "invalid_files");
 });
 
 test("without a canvas and without a document, rendering reports canvas_unavailable", async () => {

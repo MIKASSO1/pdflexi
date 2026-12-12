@@ -53,15 +53,24 @@ const rotationOf = async (bytes) => {
 };
 
 test("split and rotate resolve to the pdf engine", () => {
-  for (const id of ["split", "rotate"]) {
+  for (const id of [
+    "split",
+    "rotate",
+    "compress",
+    "delete-pages",
+    "reorder",
+    "sign",
+    "protect",
+    "unlock",
+  ]) {
     const capability = menu.get(id);
     assert.equal(resolveEngine(capability)?.id, "pdf", `${id} resolves`);
     assert.equal(pdfEngine.supports(capability), true, `${id} is supported`);
   }
   assert.equal(
-    pdfEngine.supports(menu.get("compress")),
+    pdfEngine.supports(menu.get("batch-stamp")),
     false,
-    "compress is still unimplemented",
+    "batch-stamp is still unimplemented",
   );
 });
 
@@ -321,9 +330,9 @@ test("an angle the engine does not accept is rejected", async () => {
 
 test("an op the pdf engine does not implement returns unsupported_op", async () => {
   const result = await pdfEngine.execute({
-    capability: { id: "compress", engine: "pdf", op: "compress" },
+    capability: { id: "batch-stamp", engine: "pdf", op: "batchStamp" },
     order: {
-      capabilityId: "compress",
+      capabilityId: "batch-stamp",
       params: { files: [] },
       provenance: "direct",
     },

@@ -14,6 +14,12 @@ const OPS = [
   "repair",
   "imagesToPdf",
   "pdfToImages",
+  "deletePages",
+  "reorder",
+  "sign",
+  "compress",
+  "protect",
+  "unlock",
 ] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
@@ -379,6 +385,321 @@ const pdfToImages = async (order: Order, signal?: AbortSignal): Promise<EngineRe
   return { ok: true, verified: true, outputs: rendered.images, warnings: [] };
 };
 
+const SIGN_LIMIT = 64;
+const PASSWORD_MAX = 128;
+
+const clamp01 = (value: unknown, fallback: number): number =>
+  typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
+
+const freshCopy = (original: Uint8Array, current: Uint8Array): boolean =>
+  original.length === current.length && original.every((byte, index) => byte === current[index]);
+
+const messageOfCause = (cause: unknown, fallback: string): string =>
+  cause instanceof Error ? cause.message : fallback;
+
+const loadOrFail = async (bytes: Uint8Array): Promise<PDFDocument | EngineResult> => {
+  try {
+    return await PDFDocument.load(bytes);
+  } catch (cause) {
+    return unreadable(cause);
+  }
+};
+
+// Read from order.params.pages, one page list or a {from,to} range.
+const deletePages = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "delete pages");
+  if ("ok" in file) return file;
+
+  const selection = selectionOf(order.params?.pages);
+  if (!selection) return failed("invalid_pages", "delete pages needs a page list or a {from,to} range");
+
+  const doc = await loadOrFail(file.bytes);
+  if ("ok" in doc) return doc;
+
+  const total = doc.getPageCount();
+  const indexes = indexesOf(selection, total);
+  if (indexes.length === 0) return failed("invalid_pages", `no page of ${total} matches the selection`);
+  if (indexes.length === total) {
+    return failed("empty_document", `all ${total} pages were selected, so deleting them leaves nothing`);
+  }
+
+  for (const index of [...indexes].sort((a, b) => b - a)) doc.removePage(index);
+  return verifyPages(doc, total - indexes.length);
+};
+
+// The order list must be every page exactly once, so a wrong list is refused instead of
+// quietly dropping or repeating a page.
+const reorder = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "reorder");
+  if ("ok" in file) return file;
+
+  const raw = order.params?.order;
+  const wanted = Array.isArray(raw) ? raw.filter((page): page is number => Number.isInteger(page)) : [];
+
+  const doc = await loadOrFail(file.bytes);
+  if ("ok" in doc) return doc;
+
+  const total = doc.getPageCount();
+  const unique = new Set(wanted);
+  if (wanted.length !== total || unique.size !== total || wanted.some((page) => page < 1 || page > total)) {
+    return failed(
+      "invalid_order",
+      `the order must list every page number 1-${total} exactly once, got ${wanted.length} entries`,
+    );
+  }
+
+  let rebuilt: PDFDocument;
+  try {
+    rebuilt = await PDFDocument.create();
+    const pages = await rebuilt.copyPages(doc, wanted.map((page) => page - 1));
+    for (const page of pages) rebuilt.addPage(page);
+  } catch (cause) {
+    return unreadable(cause);
+  }
+
+  const check = await verifyPages(rebuilt, total);
+  if (!check.ok) return check;
+  const widths = (await PDFDocument.load(check.outputs[0] as Uint8Array)).getPages().map((page) => page.getWidth());
+  const expected = wanted.map((page) => doc.getPage(page - 1).getWidth());
+  if (widths.some((width, index) => Math.abs(width - expected[index]) > 0.01)) {
+    return failed("order_mismatch", "the rebuilt document did not keep the requested page order");
+  }
+  return check;
+};
+
+// A visible text signature on one page (the last by default), drawn with a built-in font
+// so signing never needs a network font or an AI call.
+const sign = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "sign");
+  if ("ok" in file) return file;
+
+  const raw = order.params?.signature;
+  const text = typeof raw === "string" ? raw.trim() : "";
+  if (text.length === 0 || text.length > SIGN_LIMIT) {
+    return failed("invalid_text", `a signature needs 1 to ${SIGN_LIMIT} characters`);
+  }
+
+  const before = file.bytes.slice();
+  const doc = await loadOrFail(file.bytes);
+  if ("ok" in doc) return doc;
+
+  const total = doc.getPageCount();
+  const pageNumber = typeof order.params?.page === "number" ? order.params.page : total;
+  if (!Number.isInteger(pageNumber) || pageNumber < 1 || pageNumber > total) {
+    return failed("invalid_pages", `page ${pageNumber} is not in this ${total}-page PDF`);
+  }
+
+  const page = doc.getPage(pageNumber - 1);
+  let font;
+  try {
+    font = await doc.embedFont(StandardFonts.HelveticaOblique);
+  } catch (cause) {
+    return failed("unencodable_text", messageOfCause(cause, "the signature font could not be embedded"));
+  }
+
+  const size = Math.max(14, Math.round(page.getHeight() * 0.03));
+  const x = clamp01(order.params?.x, 0.55) * page.getWidth();
+  const y = clamp01(order.params?.y, 0.12) * page.getHeight();
+  try {
+    page.drawText(text, {
+      x: Math.min(x, Math.max(0, page.getWidth() - font.widthOfTextAtSize(text, size) - 4)),
+      y: Math.min(y, Math.max(0, page.getHeight() - size - 4)),
+      size,
+      font,
+      color: rgb(0.05, 0.05, 0.45),
+    });
+  } catch (cause) {
+    return failed(
+      "unencodable_text",
+      messageOfCause(cause, "the signature text cannot be drawn with the built-in font"),
+    );
+  }
+
+  const result = await verifyPages(doc, total);
+  if (!result.ok) return result;
+  if (!freshCopy(before, file.bytes)) {
+    return failed("input_mutated", "the input file changed while signing, so the run was stopped");
+  }
+  if ((result.outputs[0] as Uint8Array).length <= before.length) {
+    return failed("unsigned_output", "the signed document is not larger than the input, so no signature was drawn");
+  }
+  return result;
+};
+
+// pdf-lib rewrites the structure (object streams, compacted xref) but keeps embedded
+// images byte for byte, so this never claims an image-quality win it did not make.
+const compress = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "compress");
+  if ("ok" in file) return file;
+
+  const level = order.params?.level;
+  const mode = level === "low" || level === "high" ? level : "medium";
+
+  const doc = await loadOrFail(file.bytes);
+  if ("ok" in doc) return doc;
+
+  const total = doc.getPageCount();
+  if (total === 0) return failed("empty_document", "this PDF has no pages to compress");
+  if (mode === "high") {
+    doc.setTitle("");
+    doc.setAuthor("");
+    doc.setSubject("");
+    doc.setKeywords([]);
+    doc.setProducer("PDFlexi");
+    doc.setCreator("PDFlexi");
+  }
+
+  const bytes = await doc.save({ useObjectStreams: true });
+  if (bytes.length === 0) return failed("empty_output", "the compressed document came back empty");
+
+  const check = await PDFDocument.load(bytes);
+  if (check.getPageCount() !== total) {
+    return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${total}`);
+  }
+
+  const warnings = [
+    "pdf-lib rewrites the structure only and keeps embedded images as they are, so a file that is already compact may not shrink",
+  ];
+  if (bytes.length >= file.bytes.length) {
+    warnings.push("this file was already compact: the rewrite did not make it smaller");
+  } else {
+    const saved = Math.round((1 - bytes.length / file.bytes.length) * 100);
+    warnings.push(`${saved}% smaller than the input`);
+  }
+  return { ok: true, verified: true, outputs: [bytes], warnings };
+};
+
+// AES-256 needs a writer that pdf-lib does not have, so protect and unlock load the
+// encryption-capable fork lazily: it is a separate chunk, not part of the main bundle.
+const loadSecureModule = (): Promise<typeof import("@cantoo/pdf-lib")> => import("@cantoo/pdf-lib");
+
+const passwordOf = (order: Order): string | EngineResult => {
+  const raw = order.params?.password;
+  const password = typeof raw === "string" ? raw : "";
+  if (password.length < 1 || password.length > PASSWORD_MAX) {
+    return failed("invalid_password", `a password needs 1 to ${PASSWORD_MAX} characters`);
+  }
+  return password;
+};
+
+const protect = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "protect");
+  if ("ok" in file) return file;
+  const password = passwordOf(order);
+  if (typeof password !== "string") return password;
+
+  const { PDFDocument: SecureDocument } = await loadSecureModule();
+  let doc;
+  try {
+    doc = await SecureDocument.load(file.bytes, { ignoreEncryption: true });
+  } catch (cause) {
+    return unreadable(cause);
+  }
+  if (doc.isEncrypted) {
+    return failed("already_encrypted", "this PDF is already password protected, so nothing was changed");
+  }
+
+  const total = doc.getPageCount();
+  if (total === 0) return failed("empty_document", "this PDF has no pages to protect");
+  try {
+    doc.encrypt({ userPassword: password, ownerPassword: password });
+  } catch (cause) {
+    return failed("encryption_failed", messageOfCause(cause, "the document could not be encrypted"));
+  }
+
+  const bytes = await doc.save();
+  if (bytes.length === 0) return failed("empty_output", "the protected document came back empty");
+
+  let opened;
+  try {
+    opened = await SecureDocument.load(bytes, { password });
+  } catch {
+    return failed("encryption_failed", "the protected file did not open with the password it was saved with");
+  }
+  if (opened.getPageCount() !== total) {
+    return failed("page_count_mismatch", `the output has ${opened.getPageCount()} pages, expected ${total}`);
+  }
+  try {
+    await SecureDocument.load(bytes, { ignoreEncryption: true, password: "wrong-password-check" });
+    return failed("encryption_failed", "the protected file opened with a password that is not the one it was saved with");
+  } catch {
+    // expected: the file must refuse a password it was not saved with
+  }
+
+  return {
+    ok: true,
+    verified: true,
+    outputs: [bytes],
+    warnings: [
+      "the owner password is the same as the opening password, so this file does not separate owner and user rights",
+      "AES-256 needs a recent viewer; keep an unprotected copy before locking a file you may need to edit",
+    ],
+  };
+};
+
+// The decrypted pages are copied into a fresh document: saving the decrypted context
+// directly keeps the source encryption dictionary and the file stays locked.
+const unlock = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "unlock");
+  if ("ok" in file) return file;
+  const password = passwordOf(order);
+  if (typeof password !== "string") return password;
+
+  const { PDFDocument: SecureDocument } = await loadSecureModule();
+  let raw;
+  try {
+    raw = await SecureDocument.load(file.bytes, { ignoreEncryption: true });
+  } catch (cause) {
+    return unreadable(cause);
+  }
+  if (!raw.isEncrypted) {
+    return failed("not_encrypted", "this PDF is not password protected, so there is nothing to remove");
+  }
+
+  let source;
+  try {
+    source = await SecureDocument.load(file.bytes, { password });
+  } catch (cause) {
+    const message = messageOfCause(cause, "");
+    if (/password/i.test(message)) return failed("wrong_password", "the password did not open this PDF");
+    return unreadable(cause);
+  }
+
+  const total = source.getPageCount();
+  if (total === 0) return failed("empty_document", "this PDF has no pages to unlock");
+
+  let bytes: Uint8Array;
+  try {
+    const out = await SecureDocument.create();
+    const pages = await out.copyPages(source, source.getPageIndices());
+    for (const page of pages) out.addPage(page);
+    bytes = await out.save();
+  } catch (cause) {
+    return unreadable(cause);
+  }
+  if (bytes.length === 0) return failed("empty_output", "the unlocked document came back empty");
+
+  let check;
+  try {
+    check = await SecureDocument.load(bytes);
+  } catch {
+    return failed("unlock_failed", "the output still asks for a password, so it was not saved");
+  }
+  if (check.getPageCount() !== total) {
+    return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${total}`);
+  }
+
+  return {
+    ok: true,
+    verified: true,
+    outputs: [bytes],
+    warnings: [
+      "only use this on a file you are allowed to open: it removes the password, it does not guess it",
+      "text and annotations are copied page by page; document-level bookmarks, attachments and form fields are not kept",
+    ],
+  };
+};
+
 const RUN = {
   merge,
   split,
@@ -388,6 +709,12 @@ const RUN = {
   repair,
   imagesToPdf,
   pdfToImages,
+  deletePages,
+  reorder,
+  sign,
+  compress,
+  protect,
+  unlock,
 } as const;
 
 export const pdfEngine: Engine = {
