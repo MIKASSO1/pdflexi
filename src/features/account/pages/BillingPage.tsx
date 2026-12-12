@@ -17,57 +17,14 @@ import { Shell } from "../components/AccountShell";
 import { ProgressBar } from "../components/AccountProgressBar";
 import { Row, UsageChart, csvDownload } from "../components/AccountStats";
 import {
-  ACCENT,
   BORDER,
   buttonStyle,
-  CARD,
   MUTED,
   tableCellStyle,
   tableHeadStyle,
   TEXT,
 } from "../components/accountStyles";
-
-/** The same four plans as the pricing page, trimmed to the cards. */
-const PLANS: {
-  id: "free" | "core" | "professional" | "enterprise";
-  name: string;
-  price: string;
-  note: string;
-  features: string[];
-}[] = [
-  {
-    id: "free",
-    name: "Free",
-    price: "$0",
-    note: "Everything you need to start.",
-    features: ["PDF editing", "3 files a day", "Standard processing"],
-  },
-  {
-    id: "core",
-    name: "Core",
-    price: "$12",
-    note: "For regular document work.",
-    features: ["Unlimited editing", "Priority queue", "100 GB storage"],
-  },
-  {
-    id: "professional",
-    name: "Professional",
-    price: "$45",
-    note: "For daily professional use.",
-    features: ["Everything in Core", "Priority Support", "Advanced tools"],
-  },
-  {
-    id: "enterprise",
-    name: "Enterprise",
-    price: "Custom",
-    note: "For teams and compliance.",
-    features: [
-      "Everything in Professional",
-      "Priority Support",
-      "Company Settings",
-    ],
-  },
-];
+import { PlansComparison } from "./sections/PlansComparison";
 
 export function BillingPage({ onBack, onNavigate }: PageProps) {
   const { session, profile } = useAuth();
@@ -299,88 +256,7 @@ export function BillingPage({ onBack, onNavigate }: PageProps) {
           </div>
         )}
       </Card>
-      <div
-        style={{
-          display: "grid",
-          gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))",
-          gap: "12px",
-        }}
-      >
-        {PLANS.map((card) => {
-          const current = card.id === plan;
-          return (
-            <section
-              key={card.id}
-              style={{
-                background: CARD,
-                border: `1px solid ${current ? ACCENT : BORDER}`,
-                borderRadius: "14px",
-                padding: "16px",
-                display: "grid",
-                gap: "10px",
-                alignContent: "start",
-              }}
-            >
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  alignItems: "baseline",
-                  gap: "8px",
-                }}
-              >
-                <strong style={{ fontSize: "14.5px" }}>{card.name}</strong>
-                <span style={{ fontSize: "18px", fontWeight: 700 }}>
-                  {card.price}
-                  {card.price.startsWith("$") && card.price !== "$0" ? (
-                    <span
-                      style={{
-                        fontSize: "11px",
-                        color: MUTED,
-                        fontWeight: 500,
-                      }}
-                    >
-                      /mo
-                    </span>
-                  ) : null}
-                </span>
-              </div>
-              <p style={{ margin: 0, fontSize: "12.5px", color: MUTED }}>
-                {card.note}
-              </p>
-              <ul
-                style={{
-                  margin: 0,
-                  paddingLeft: "16px",
-                  fontSize: "12.5px",
-                  color: TEXT,
-                  display: "grid",
-                  gap: "4px",
-                }}
-              >
-                {card.features.map((f) => (
-                  <li key={f}>{f}</li>
-                ))}
-              </ul>
-              <button
-                type="button"
-                onClick={() => onNavigate("plans")}
-                disabled={current}
-                style={{
-                  ...buttonStyle,
-                  width: "100%",
-                  background: current ? "transparent" : ACCENT,
-                  border: current ? `1px solid ${BORDER}` : "none",
-                  color: current ? MUTED : "#FFFFFF",
-                  cursor: current ? "default" : "pointer",
-                }}
-              >
-                {current ? "Current plan" : "Choose plan"}
-              </button>
-            </section>
-          );
-        })}
-      </div>
+      <PlansComparison currentPlan={plan} onNavigate={onNavigate} />
     </Shell>
   );
 }
