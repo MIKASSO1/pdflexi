@@ -47,9 +47,27 @@ test("parameters are checked against the capability contract", () => {
   assert.ok(validateOrder(order("rotate", { files: ["a"], pages: [1], angle: 45 }), menu).some((i) => i.code === "invalid_param"));
   assert.deepEqual(validateOrder(order("rotate", { files: ["a"], pages: [1], angle: 90 }), menu), []);
   assert.ok(validateOrder(order("delete-pages", {}), menu).some((i) => i.code === "missing_param"));
-  assert.ok(validateOrder(order("compress", { level: "medium", files: ["a"] }), menu).some((i) => i.code === "unknown_param"));
+  // compress used to reject files as an unknown parameter; it takes one input file now.
+  assert.deepEqual(validateOrder(order("compress", { files: ["a"], level: "medium" }), menu), []);
+  assert.ok(validateOrder(order("compress", { level: "medium" }), menu).some((i) => i.code === "missing_param"));
   assert.ok(validateOrder(order("rotate", { files: ["a"], pages: { from: 5, to: 2 }, angle: 90 }), menu).some((i) => i.code === "invalid_param"));
   assert.deepEqual(validateOrder(order("rotate", { files: ["a"], pages: { from: 2, to: 5 }, angle: 90 }), menu), []);
+});
+
+test("the six single-input pdf ops accept the file they act on", () => {
+  const orders = {
+    compress: { level: "medium" },
+    "delete-pages": { pages: [1] },
+    reorder: { order: [1] },
+    sign: { signature: "K" },
+    protect: { password: "s3cret" },
+    unlock: { password: "s3cret" },
+  };
+  for (const [id, rest] of Object.entries(orders)) {
+    const issues = validateOrder(order(id, { files: ["a"], ...rest }), menu);
+    assert.equal(issues.some((i) => i.code === "unknown_param"), false, `${id} takes files`);
+    assert.deepEqual(issues, [], `${id} is valid with a file`);
+  }
 });
 
 test("a ticket refuses steps that depend on steps which have not run", () => {

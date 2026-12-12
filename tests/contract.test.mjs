@@ -148,7 +148,7 @@ test("a blank secret is rejected", () => {
       validateOrder(
         {
           capabilityId: "protect",
-          params: { password: "   " },
+          params: { files: ["in.pdf"], password: "   " },
           provenance: "lock it",
         },
         menu,
@@ -164,7 +164,7 @@ test("a page selection accepts a list or a range and rejects the rest", () => {
       validateOrder(
         {
           capabilityId: "delete-pages",
-          params: { pages: value },
+          params: { files: ["in.pdf"], pages: value },
           provenance: "drop the cover",
         },
         menu,
@@ -206,7 +206,7 @@ test("a valid ticket of ordered steps passes", () => {
       {
         id: "two",
         capabilityId: "compress",
-        params: { level: "high" },
+        params: { files: ["in.pdf"], level: "high" },
         provenance: "then shrink it",
         dependsOn: ["one"],
       },
@@ -410,7 +410,7 @@ test("an engine error stops the ticket at the failing step", async () => {
       {
         id: "b",
         capabilityId: "compress",
-        params: { level: "low" },
+        params: { files: ["in.pdf"], level: "low" },
         provenance: "then shrink it",
         dependsOn: ["a"],
       },
@@ -482,7 +482,7 @@ test("a successful ticket reports every step and its events in order", async () 
       {
         id: "b",
         capabilityId: "compress",
-        params: { level: "low" },
+        params: { files: ["in.pdf"], level: "low" },
         provenance: "then shrink it",
         dependsOn: ["a"],
       },
