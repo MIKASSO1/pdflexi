@@ -163,16 +163,18 @@ test("the four convert capabilities take exactly one file", () => {
   }
 });
 
-test("the convert engine is registered and answers not_implemented, not unavailable", async () => {
+test("the convert engine is registered and an unimplemented convert op answers not_implemented", async () => {
   const { ensureEngine } = await import("../src/core/engines/setup.ts");
   const { listEngines, resolveEngine } = await import("../src/core/engines/registry.ts");
   await ensureEngine();
   assert.ok(listEngines().includes("convert"), "convert engine is registered");
+  // pdf-to-word and pdf-to-excel are implemented now; word-to-pdf is not, and must
+  // say so with its own code rather than the dispatcher's "unavailable".
   const outcome = await runTicket(
     {
       schemaVersion: CONTRACT_VERSION,
-      goal: "convert my pdf to word",
-      steps: [{ id: "s1", capabilityId: "pdf-to-word", params: { files: ["a.pdf"] }, provenance: "convert my pdf to word" }],
+      goal: "convert my word document to pdf",
+      steps: [{ id: "s1", capabilityId: "word-to-pdf", params: { files: ["a.docx"] }, provenance: "convert my word document to pdf" }],
     },
     { menu, resolveEngine },
   );
