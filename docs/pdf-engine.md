@@ -1,0 +1,132 @@
+# The PDF engine
+
+Everything a Lexi user can do to a PDF runs here. The engine is a single
+dispatcher: the contract (`src/core/capabilities/contract.mjs`) says what a
+capability takes and returns, and the engine performs one of fourteen operations.
+
+- `src/core/engines/pdfEngine.ts` — the fourteen ops, plain `pdf-lib` only.
+- `src/core/engines/pdfCrypto.ts` — protect and unlock, plus the encryption-capable
+  fork they need. Every `@cantoo/pdf-lib` import in `src/` lives in this one file.
+- `src/core/engines/pdfPageRenderer.ts` — pdf.js rendering for PDF to images.
+- `src/core/engines/zipOutputs.ts` — the ZIP a split or an image pass comes back in.
+- `src/core/engines/setup.ts` — loads the engine on first use and runs a ticket.
+
+A call goes: picker or workspace → `runCapability()` → `runTicket()` → `resolveEngine()`
+→ `pdfEngine.execute(order, capability)`. The engine never trusts its own output: each
+operation opens what it produced and returns `verified: true` only after the check passes.
+A check that fails returns `ok: false` with a code, never a half-written file.
+
+## The operations
+
+| Contract id    | Op            | Takes                          | Refuses                                                         |
+| -------------- | ------------- | ------------------------------ | --------------------------------------------------------------- |
+| `merge`        | `merge`       | 2+ PDFs                        | fewer than two                                                  |
+| `split`        | `split`       | one PDF, pages or `each`       | a range outside the document                                    |
+| `rotate`       | `rotate`      | one PDF, pages, 90/180/270     | any other angle                                                 |
+| `watermark`    | `watermark`   | one PDF, text (100 chars)      | empty or over-long text                                         |
+| `page-numbers` | `pageNumbers` | one PDF                        | a zero-page document                                            |
+| `repair`       | `repair`      | one PDF                        | a file pdf-lib cannot parse                                     |
+| `jpg-to-pdf`   | `imagesToPdf` | images in reading order        | bytes that are not PNG or JPEG                                  |
+| `pdf-to-jpg`   | `pdfToImages` | one PDF                        | a page pdf.js cannot render                                     |
+| `delete-pages` | `deletePages` | one PDF, pages                 | deleting every page                                             |
+| `reorder`      | `reorder`     | one PDF, full 1..n order       | a partial or duplicated order                                   |
+| `sign`         | `sign`        | one PDF, signature text        | empty text, a page out of range                                 |
+| `compress`     | `compress`    | one PDF, level low/medium/high | a zero-page document                                            |
+| `protect`      | `protect`     | one PDF, password              | an already-encrypted file, a password outside 1..128 characters |
+| `unlock`       | `unlock`      | one PDF, its password          | an unencrypted file, the wrong password                         |
+
+The six single-input operations that act on an existing document — `compress`,
+`delete-pages`, `reorder`, `sign`, `protect`, `unlock` — declare `files` (1..1, required)
+in the contract, so a validated order carries the document it acts on.
+
+## Compress
+
+Rewrites every embedded `FlateDecode` stream at zlib level 6 (`low`) or 9 (`medium`,
+`high`) and unregisters the old stream so both copies are not kept. `high` also clears
+title, author, subject and keywords and sets producer and creator to `PDFlexi`.
+
+It does not touch `DCTDecode` (JPEG) bytes, does not downscale images, and cannot help a
+file whose streams are already packed at 9 — the warning reports how many streams were
+recompressed so a no-op is visible. Verified by re-opening the output and comparing page
+counts; the size saving is reported, not asserted.
+
+## Sign
+
+Draws the signature text and the signing date on the chosen page (`page`, default last)
+at `x`/`y` as fractions of the page box (default 0.55 / 0.12, near the foot of the page),
+in Helvetica Oblique. Verified by re-opening the output, checking the page count, and
+requiring the file to be larger than the input — a signature that drew nothing is refused
+as `unsigned_output`.
+
+This is a visible signature, not a cryptographic one: it proves nothing about who signed
+and any editor can remove it. A certificate signature is a separate capability.
+
+## Protect
+
+Encrypts with AES-256 through `@cantoo/pdf-lib`. The order carries `password`; an optional
+`ownerPassword` controls permissions and defaults to `password`, and the run warns when the
+two are the same. The output is opened with the password before it is handed over, and it
+must refuse a password it was not saved with; either failure is `encryption_failed`.
+
+There are no fine-grained permissions (no print/copy toggles) and the password is not
+stored anywhere. AES-256 needs a recent viewer, so the run always warns to keep an
+unprotected copy of a file that may need editing.
+
+## Unlock
+
+Removes a password the user already knows. It does not guess one: a wrong password is
+`wrong_password` after a single attempt.
+
+The decrypted pages are copied into a fresh document instead of re-saving the decrypted
+context, because saving that context keeps the source `/Encrypt` dictionary and the file
+stays locked. A page copy takes the pages only, so the four document-level trees are
+carried across explicitly, one function each, and each checks that what it expected to
+arrive did:
+
+| Function         | Tree             | Checked                                 |
+| ---------------- | ---------------- | --------------------------------------- |
+| `copyOutlines`   | `Outlines`       | first and last outline links present    |
+| `copyNames`      | `Names`          | every name tree present                 |
+| `copyAcroForm`   | `AcroForm`       | field count matches the source          |
+| `copyStructTree` | `StructTreeRoot` | structure kids count matches the source |
+
+A tree that loses entries raises `tree_copy_failed` rather than shipping a file that looks
+complete. Trees the source did not have are reported as left behind, not as copied.
+
+Still lost: page annotations, which the page copy drops. Recorded in `docs/TECH_DEBT.md`.
+
+## Two libraries, one boundary
+
+`pdf-lib` 1.17 does not write AES-256; `@cantoo/pdf-lib` 2.11 does. They are separate
+packages with separate class hierarchies, and `PDFDict.get` compares keys by identity, so a
+`PDFName` built by one never matches a dictionary built by the other.
+
+The rule that keeps them apart: every `@cantoo` import lives in `pdfCrypto.ts`, which loads
+it lazily (its own chunk) and exposes `protectPdf`, `unlockPdf` and `PdfCryptoError`.
+`pdfEngine.ts` imports `pdf-lib` only. Inside `pdfCrypto.ts` the copy code takes its
+classes from the same module object that produced the values, so both dictionaries and
+arrays are handled by classes from one package and the earlier `PDFArray` gap — a pdf-lib
+array inside a copied tree coming back by reference into a document that did not contain it
+— cannot recur.
+
+The engine tests still import the fork to build real encrypted fixtures; that is test
+input, not engine code.
+
+## Expanding to convert, ocr and ai
+
+The contract already lists three more engines (`convert`, `ocr`, `ai`) and thirty-odd
+capabilities that resolve to them. The PDF engine holds fourteen of them. Adding a new
+operation means:
+
+1. Declare or reuse the capability in `contract.mjs` (`engine`, `op`, `output`, `params`).
+2. Add the op name to `OPS` in `pdfEngine.ts`, which is the set `supports()` answers for.
+3. Write the operation as `(order: Order) => Promise<EngineResult>`: read the input with
+   `singleInput` or `inputsOf`, refuse what cannot work with a code, do the work, then
+   re-open the output and return `verified: true` only if it matches.
+4. Add it to `RUN` and cover it in `tests/pdf-engine-*.test.mjs` with a real file.
+
+The same shape covers the remaining PDF capabilities (`batch-stamp`, `auto-rename`,
+`pdf-to-json`, `extract-tables-basic`, `extract-images`, `redact-basic`). `edit-text`
+needs a model call and therefore belongs to `ai`. `ocr` and `ai` are separate engines
+behind the same dispatcher: they take the same order and return the same `EngineResult`,
+so nothing above the engine changes when they are added.
