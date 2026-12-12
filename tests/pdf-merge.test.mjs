@@ -64,7 +64,10 @@ test("the engine reports unreadable input instead of producing a broken file", a
 test("pdf capabilities the engine does not implement resolve as unavailable", async () => {
   const compress = menu.get("compress");
   assert.equal(compress.engine, "pdf");
-  assert.equal(resolveEngine(compress), undefined);
+  assert.equal(resolveEngine(compress)?.id, "pdf");
+  const stamp = menu.get("batch-stamp");
+  assert.equal(stamp.engine, "pdf");
+  assert.equal(resolveEngine(stamp), undefined);
 });
 
 test("the page tools are bound to the same engine", () => {
