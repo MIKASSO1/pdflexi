@@ -312,15 +312,13 @@ test("unlock carries the outlines tree into the unlocked file", async () => {
   );
 
   const plain = await PDFDocument.load(result.outputs[0]);
-  const tree = plain.catalog.lookup(CantooPdfName.of("Outlines"));
+  const { PDFName: LibName } = await import("pdf-lib");
+  const tree = plain.catalog.lookup(LibName.of("Outlines"));
   assert.ok(tree, "outlines tree present after unlock");
-  const firstEntry = plain.context.lookup(tree.get(CantooPdfName.of("First")));
-  assert.equal(
-    String(firstEntry.get(CantooPdfName.of("Title"))),
-    "/Chapter#201",
-  );
+  const firstEntry = plain.context.lookup(tree.get(LibName.of("First")));
+  assert.equal(String(firstEntry.get(LibName.of("Title"))), "/Chapter#201");
   assert.ok(
-    plain.context.lookup(firstEntry.get(CantooPdfName.of("Parent"))),
+    plain.context.lookup(firstEntry.get(LibName.of("Parent"))),
     "parent link survives",
   );
 });
