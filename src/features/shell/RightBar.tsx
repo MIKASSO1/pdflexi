@@ -80,6 +80,12 @@ export function RightBar(props: RightBarProps) {
             </button>
             <span style={rightLabelStyle('workspace', "#2563EB", view === 'homepage')}>Workspace</span>
           </div>
+          <div style={rightItemWrap} onMouseEnter={() => setRightHover('language')} onMouseLeave={() => setRightHover(null)}>
+            <button onClick={() => { setRightActive('settings'); setShowSettingsPopup(true); setShowHelpPopup(false); }} title="Language" aria-label="Language" style={rightIconStyle('language', "#059669", rightActive === 'settings' && showSettingsPopup)}>
+              <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10" /><path d="M2 12h20" /><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" /></svg>
+            </button>
+            <span style={rightLabelStyle('language', "#059669", rightActive === 'settings' && showSettingsPopup)}>Language</span>
+          </div>
           <div style={rightItemWrap} onMouseEnter={() => setRightHover('how')} onMouseLeave={() => setRightHover(null)}>
             <button onClick={() => navTo('how')} title="How it works" aria-current={view === 'how' ? 'page' : undefined} style={rightIconStyle('how', "#2563EB", view === 'how')}>
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9" /><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3" /><path d="M12 17h.01" /></svg>
