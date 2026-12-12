@@ -42,6 +42,9 @@ const sizesOf = async (bytes) => {
 
 const PROTECTED = "correct horse battery staple";
 
+// Name objects must come from the package whose context they are used with.
+const { PDFName: CantooPdfName } = await import("@cantoo/pdf-lib");
+
 test("the six pdf ops resolve to the pdf engine", () => {
   for (const id of [
     "compress",
@@ -231,4 +234,107 @@ test("unlock refuses a wrong password and a file that is not protected", async (
   });
   assert.equal(plain.ok, false);
   assert.equal(plain.error.code, "not_encrypted");
+});
+
+// compress: a real product streams images and content as FlateDecode, so build one
+// that way (context.stream, not flateStream — the latter would compress twice).
+test("compress shrinks a file with embedded FlateDecode streams", async () => {
+  const { PDFName, PDFRawStream } = await import("pdf-lib");
+  const doc = await PDFDocument.create();
+  const page = doc.addPage([120, 120]);
+  const payload = new Uint8Array(4096);
+  for (let i = 0; i < payload.length; i += 1) payload[i] = i % 7;
+  const streamRef = doc.context.stream(payload, {
+    Filter: "FlateDecode",
+    Type: "XObject",
+    Subtype: "Image",
+    Width: 64,
+    Height: 64,
+    BitsPerComponent: 8,
+    ColorSpace: "DeviceGray",
+  });
+  page.node
+    .Resources?.()
+    .set(PDFName.of("XObject"), doc.context.obj({ Im0: streamRef }));
+  const fat = new Uint8Array(await doc.save());
+  const docAgain = await PDFDocument.load(fat);
+  assert.ok(docAgain.context.lookup(streamRef, PDFRawStream));
+
+  const result = await runEngine("compress", {
+    files: [{ name: "a.pdf", bytes: fat }],
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.verified, true);
+  assert.ok(
+    result.outputs[0].length < fat.length,
+    `expected ${result.outputs[0].length} < ${fat.length}`,
+  );
+  const round = await PDFDocument.load(result.outputs[0]);
+  assert.equal(round.getPageCount(), 1);
+});
+
+// unlock: outlines (bookmarks) point at pages by ref, so a shallow copy loses
+// their titles; the deep copy must carry them over.
+test("unlock carries the outlines tree into the unlocked file", async () => {
+  const source = await SecureDocument.load(await threePages());
+  const outlines = source.context.obj({ Type: "Outlines" });
+  const first = source.context.obj({ Title: "Chapter 1" });
+  outlines.set(CantooPdfName.of("First"), source.context.register(first));
+  first.set(CantooPdfName.of("Parent"), source.context.register(outlines));
+  source.catalog.set(
+    CantooPdfName.of("Outlines"),
+    source.context.register(outlines),
+  );
+  const locked = await runEngine("protect", {
+    files: [{ name: "a.pdf", bytes: new Uint8Array(await source.save()) }],
+    password: PROTECTED,
+  });
+  assert.equal(locked.ok, true);
+
+  const result = await runEngine("unlock", {
+    files: [{ name: "a.pdf", bytes: locked.outputs[0] }],
+    password: PROTECTED,
+  });
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.warnings.some((w) => w.includes("Outlines")),
+    true,
+  );
+
+  const plain = await PDFDocument.load(result.outputs[0]);
+  const tree = plain.catalog.lookup(CantooPdfName.of("Outlines"));
+  assert.ok(tree, "outlines tree present after unlock");
+  const firstEntry = plain.context.lookup(tree.get(CantooPdfName.of("First")));
+  assert.equal(
+    String(firstEntry.get(CantooPdfName.of("Title"))),
+    "/Chapter#201",
+  );
+  assert.ok(
+    plain.context.lookup(firstEntry.get(CantooPdfName.of("Parent"))),
+    "parent link survives",
+  );
+});
+
+// protect: an owner password may differ from the opening password.
+test("protect keeps the owner password apart from the opening one", async () => {
+  const result = await runEngine("protect", {
+    files: [{ name: "a.pdf", bytes: await threePages() }],
+    password: PROTECTED,
+    ownerPassword: "owner-only-secret",
+  });
+  assert.equal(result.ok, true);
+  assert.equal(
+    result.warnings.some((w) => w.includes("separate owner password")),
+    true,
+  );
+
+  const reopened = await SecureDocument.load(result.outputs[0], {
+    password: PROTECTED,
+  });
+  assert.equal(reopened.getPageCount(), 3);
+  const owner = await SecureDocument.load(result.outputs[0], {
+    password: "owner-only-secret",
+  });
+  assert.equal(owner.getPageCount(), 3);
 });

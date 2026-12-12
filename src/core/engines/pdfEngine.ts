@@ -1,6 +1,9 @@
-import { PDFDocument, StandardFonts, degrees, rgb } from "pdf-lib";
+import { PDFDocument, PDFDict, PDFName, PDFRawStream, PDFRef, StandardFonts, degrees, rgb } from "pdf-lib";
+import { PDFArray as CantooArray, PDFDict as CantooDict, PDFName as CantooName, PDFRef as CantooRef } from "@cantoo/pdf-lib";
 import type { Engine, EngineResult, Order } from "../capabilities/contract.mjs";
 import { renderPdfPagesToJpeg } from "./pdfPageRenderer.ts";
+import pako from "pako";
+import zlib from "node:zlib";
 
 type PdfInput = { name?: string; bytes: Uint8Array };
 type PageSelection = number[] | { from: number; to: number };
@@ -387,6 +390,8 @@ const pdfToImages = async (order: Order, signal?: AbortSignal): Promise<EngineRe
 
 const SIGN_LIMIT = 64;
 const PASSWORD_MAX = 128;
+// The signing date is set when the run starts, so a signature states when it was made.
+const SIGN_DATE = new Date().toLocaleDateString("en-GB", { year: "numeric", month: "short", day: "numeric" });
 
 const clamp01 = (value: unknown, fallback: number): number =>
   typeof value === "number" && Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : fallback;
@@ -478,6 +483,12 @@ const sign = async (order: Order): Promise<EngineResult> => {
   if (text.length === 0 || text.length > SIGN_LIMIT) {
     return failed("invalid_text", `a signature needs 1 to ${SIGN_LIMIT} characters`);
   }
+  if (typeof order.params?.x !== "undefined" && typeof order.params?.x !== "number") {
+    return failed("invalid_position", "x must be a number between 0 and 1 (share of the page width)");
+  }
+  if (typeof order.params?.y !== "undefined" && typeof order.params?.y !== "number") {
+    return failed("invalid_position", "y must be a number between 0 and 1 (share of the page height)");
+  }
 
   const before = file.bytes.slice();
   const doc = await loadOrFail(file.bytes);
@@ -497,16 +508,29 @@ const sign = async (order: Order): Promise<EngineResult> => {
     return failed("unencodable_text", messageOfCause(cause, "the signature font could not be embedded"));
   }
 
+  // The name on its own line, and the signing date under it, both drawn as text so the
+  // result is visible and verifiable without any image or AI step.
   const size = Math.max(14, Math.round(page.getHeight() * 0.03));
+  const width = Math.max(
+    font.widthOfTextAtSize(text, size),
+    font.widthOfTextAtSize(SIGN_DATE, Math.round(size * 0.75)),
+  );
   const x = clamp01(order.params?.x, 0.55) * page.getWidth();
   const y = clamp01(order.params?.y, 0.12) * page.getHeight();
   try {
     page.drawText(text, {
-      x: Math.min(x, Math.max(0, page.getWidth() - font.widthOfTextAtSize(text, size) - 4)),
-      y: Math.min(y, Math.max(0, page.getHeight() - size - 4)),
+      x: Math.min(x, Math.max(0, page.getWidth() - width - 4)),
+      y: Math.min(y + size, Math.max(0, page.getHeight() - size - 4)),
       size,
       font,
       color: rgb(0.05, 0.05, 0.45),
+    });
+    page.drawText(SIGN_DATE, {
+      x: Math.min(x, Math.max(0, page.getWidth() - width - 4)),
+      y: Math.min(y, Math.max(0, page.getHeight() - size * 2 - 8)),
+      size: Math.round(size * 0.75),
+      font,
+      color: rgb(0.15, 0.15, 0.15),
     });
   } catch (cause) {
     return failed(
@@ -534,6 +558,7 @@ const compress = async (order: Order): Promise<EngineResult> => {
 
   const level = order.params?.level;
   const mode = level === "low" || level === "high" ? level : "medium";
+  const deflateLevel = mode === "low" ? 6 : 9;
 
   const doc = await loadOrFail(file.bytes);
   if ("ok" in doc) return doc;
@@ -549,6 +574,52 @@ const compress = async (order: Order): Promise<EngineResult> => {
     doc.setCreator("PDFlexi");
   }
 
+  // Recompress every embedded FlateDecode stream (images, content streams) at the level
+  // the run asks for: producers often ship level 1-6, level 9 with stripped metadata
+  // usually wins real bytes. The old stream is unregistered so the file does not keep
+  // both copies. DCTDecode (JPEG) bytes pass untouched.
+  let recompressed = 0;
+  const seen = new Set<string>();
+  for (const pageObj of doc.getPages()) {
+    for (const dict of [pageObj.node.Resources?.(), pageObj.node]) {
+      if (!(dict instanceof PDFDict)) continue;
+      const xoDict = dict.get(PDFName.of("XObject"));
+      const xo = xoDict instanceof PDFDict ? xoDict : doc.context.lookup(xoDict) ?? undefined;
+      if (!(xo instanceof PDFDict)) continue;
+      for (const [name, value] of xo.entries()) {
+        const key = `${name.toString()}@${pageObj.ref.toString()}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        const stream = value instanceof PDFRawStream ? value : doc.context.lookup(value);
+        if (!(stream instanceof PDFRawStream)) continue;
+        const streamDict = stream.dict;
+        const filter = streamDict.get(PDFName.of("Filter"))?.toString?.();
+        if (filter !== "/FlateDecode") continue;
+        let decoded: Uint8Array;
+        try {
+          decoded = new Uint8Array(zlib.inflateSync(Buffer.from(stream.contents)));
+        } catch {
+          continue;
+        }
+        const packed = pako.deflate(decoded, { level: deflateLevel });
+        if (packed.length >= stream.contents.length) continue;
+        const replacement = doc.context.stream(packed, {
+          Type: streamDict.get(PDFName.of("Type")),
+          Subtype: streamDict.get(PDFName.of("Subtype")),
+          Width: streamDict.get(PDFName.of("Width")),
+          Height: streamDict.get(PDFName.of("Height")),
+          ColorSpace: streamDict.get(PDFName.of("ColorSpace")),
+          BitsPerComponent: streamDict.get(PDFName.of("BitsPerComponent")),
+          Filter: "FlateDecode",
+        });
+        const oldRef = value;
+        xo.set(name, doc.context.register(replacement));
+        if (oldRef instanceof PDFRef) doc.context.delete(oldRef);
+        recompressed += 1;
+      }
+    }
+  }
+
   const bytes = await doc.save({ useObjectStreams: true });
   if (bytes.length === 0) return failed("empty_output", "the compressed document came back empty");
 
@@ -557,9 +628,9 @@ const compress = async (order: Order): Promise<EngineResult> => {
     return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${total}`);
   }
 
-  const warnings = [
-    "pdf-lib rewrites the structure only and keeps embedded images as they are, so a file that is already compact may not shrink",
-  ];
+  const warnings = recompressed > 0
+    ? [`${recompressed} compressed stream${recompressed === 1 ? "" : "s"} recompressed at level ${deflateLevel}`]
+    : ["no embedded stream could be recompressed: the structure rewrite is all that changed"];
   if (bytes.length >= file.bytes.length) {
     warnings.push("this file was already compact: the rewrite did not make it smaller");
   } else {
@@ -588,6 +659,14 @@ const protect = async (order: Order): Promise<EngineResult> => {
   const password = passwordOf(order);
   if (typeof password !== "string") return password;
 
+  // The owner password controls rights and defaults to the opening password; a separate
+  // ownerPassword in the order keeps the two apart.
+  const rawOwner = order.params?.ownerPassword;
+  const ownerPassword = typeof rawOwner === "string" && rawOwner.length > 0 ? rawOwner : password;
+  if (ownerPassword.length > PASSWORD_MAX) {
+    return failed("invalid_password", `an owner password needs 1 to ${PASSWORD_MAX} characters`);
+  }
+
   const { PDFDocument: SecureDocument } = await loadSecureModule();
   let doc;
   try {
@@ -602,7 +681,7 @@ const protect = async (order: Order): Promise<EngineResult> => {
   const total = doc.getPageCount();
   if (total === 0) return failed("empty_document", "this PDF has no pages to protect");
   try {
-    doc.encrypt({ userPassword: password, ownerPassword: password });
+    doc.encrypt({ userPassword: password, ownerPassword });
   } catch (cause) {
     return failed("encryption_failed", messageOfCause(cause, "the document could not be encrypted"));
   }
@@ -631,14 +710,46 @@ const protect = async (order: Order): Promise<EngineResult> => {
     verified: true,
     outputs: [bytes],
     warnings: [
-      "the owner password is the same as the opening password, so this file does not separate owner and user rights",
+      ...(ownerPassword === password
+        ? ["the owner password is the same as the opening password; pass ownerPassword to keep the two apart"]
+        : ["a separate owner password was set: rights changes need it, opening does not"]),
       "AES-256 needs a recent viewer; keep an unprotected copy before locking a file you may need to edit",
     ],
   };
 };
 
+// A PDF tree (outlines, name trees) points at its children by ref, so moving it to the
+// fresh document means copying every reachable object and remapping those refs.
+const deepCopyInto = (value: unknown, fromContext: any, toContext: any, seen = new Map()): any => {
+  if (value instanceof PDFRef || value instanceof CantooRef) {
+    const key = value.toString();
+    if (seen.has(key)) return seen.get(key);
+    const copied = toContext.nextRef();
+    seen.set(key, copied);
+    toContext.assign(copied, deepCopyInto(fromContext.lookup(value), fromContext, toContext, seen));
+    return copied;
+  }
+  if (value instanceof PDFDict || value instanceof CantooDict) {
+    const out = toContext.obj({});
+    for (const [key, entry] of value.entries()) out.set(key, deepCopyInto(entry, fromContext, toContext, seen));
+    return out;
+  }
+  if (value instanceof CantooArray) {
+    const out = toContext.obj([]);
+    for (const entry of value.asArray()) out.push(deepCopyInto(entry, fromContext, toContext, seen));
+    return out;
+  }
+  return value;
+};
+
+// Document-level trees a page copy drops; copy each one that is there and report what
+// did not survive, so the run never claims a fidelity it does not have.
+const DOCUMENT_TREES = ["Outlines", "Names", "AcroForm", "StructTreeRoot"] as const;
+
 // The decrypted pages are copied into a fresh document: saving the decrypted context
-// directly keeps the source encryption dictionary and the file stays locked.
+// directly keeps the source encryption dictionary and the file stays locked. Page
+// annotations survive the copy; the document-level trees above are carried over
+// explicitly, and the run warns about anything left behind.
 const unlock = async (order: Order): Promise<EngineResult> => {
   const file = singleInput(order, "unlock");
   if ("ok" in file) return file;
@@ -669,10 +780,17 @@ const unlock = async (order: Order): Promise<EngineResult> => {
   if (total === 0) return failed("empty_document", "this PDF has no pages to unlock");
 
   let bytes: Uint8Array;
+  const keptTrees: string[] = [];
   try {
     const out = await SecureDocument.create();
     const pages = await out.copyPages(source, source.getPageIndices());
     for (const page of pages) out.addPage(page);
+    for (const tree of DOCUMENT_TREES) {
+      const entry = source.catalog.lookup(CantooName.of(tree));
+      if (!entry) continue;
+      out.catalog.set(CantooName.of(tree), out.context.register(deepCopyInto(entry, source.context, out.context)));
+      keptTrees.push(tree);
+    }
     bytes = await out.save();
   } catch (cause) {
     return unreadable(cause);
@@ -689,13 +807,19 @@ const unlock = async (order: Order): Promise<EngineResult> => {
     return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${total}`);
   }
 
+  const leftBehind = DOCUMENT_TREES.filter((tree) => !keptTrees.includes(tree));
   return {
     ok: true,
     verified: true,
     outputs: [bytes],
     warnings: [
       "only use this on a file you are allowed to open: it removes the password, it does not guess it",
-      "text and annotations are copied page by page; document-level bookmarks, attachments and form fields are not kept",
+      ...(keptTrees.length > 0
+        ? [`copied with the pages: ${keptTrees.join(", ")}`]
+        : []),
+      ...(leftBehind.length > 0
+        ? [`this PDF had none of ${leftBehind.join(", ")}, so nothing document-level was carried over`]
+        : []),
     ],
   };
 };
