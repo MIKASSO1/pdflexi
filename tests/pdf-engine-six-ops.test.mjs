@@ -240,21 +240,30 @@ test("unlock refuses a wrong password and a file that is not protected", async (
 // that way (context.stream, not flateStream — the latter would compress twice).
 test("compress shrinks a file with embedded FlateDecode streams", async () => {
   const { PDFName, PDFRawStream } = await import("pdf-lib");
+  const { default: pako } = await import("pako");
   const doc = await PDFDocument.create();
-  const page = doc.addPage([120, 120]);
-  const payload = new Uint8Array(4096);
-  for (let i = 0; i < payload.length; i += 1) payload[i] = i % 7;
-  const streamRef = doc.context.stream(payload, {
+  const page = doc.addPage([300, 300]);
+  // 256x256 DeviceGray image, built the way producers ship it: an image under
+  // Resources/XObject whose FlateDecode stream was compressed cheaply (level 1).
+  const width = 256;
+  const height = 256;
+  const pixels = new Uint8Array(width * height);
+  for (let y = 0; y < height; y += 1) {
+    for (let x = 0; x < width; x += 1) {
+      pixels[y * width + x] = (((x >> 3) + (y >> 3)) % 16) * 16;
+    }
+  }
+  const streamRef = doc.context.stream(pako.deflate(pixels, { level: 1 }), {
     Filter: "FlateDecode",
     Type: "XObject",
     Subtype: "Image",
-    Width: 64,
-    Height: 64,
+    Width: width,
+    Height: height,
     BitsPerComponent: 8,
     ColorSpace: "DeviceGray",
   });
   page.node
-    .Resources?.()
+    .Resources()
     .set(PDFName.of("XObject"), doc.context.obj({ Im0: streamRef }));
   const fat = new Uint8Array(await doc.save());
   const docAgain = await PDFDocument.load(fat);
