@@ -153,3 +153,31 @@ test("secrets are redacted before an order is shown", () => {
   assert.equal(shown.params.password, "••••••");
   assert.equal(order("protect", { password: "my-secret" }).params.password, "my-secret");
 });
+
+test("the four convert capabilities take exactly one file", () => {
+  for (const id of ["pdf-to-word", "word-to-pdf", "pdf-to-excel", "excel-to-pdf"]) {
+    // these used to declare no params at all: a validated order was refused with unknown_param
+    assert.deepEqual(validateOrder(order(id, { files: ["a.docx"] }), menu), [], id);
+    assert.ok(validateOrder(order(id, {}), menu).some((i) => i.code === "missing_param"), id);
+    assert.ok(validateOrder(order(id, { files: ["a", "b"] }), menu).some((i) => i.code === "invalid_param"), id);
+  }
+});
+
+test("the convert engine is registered and answers not_implemented, not unavailable", async () => {
+  const { ensureEngine } = await import("../src/core/engines/setup.ts");
+  const { listEngines, resolveEngine } = await import("../src/core/engines/registry.ts");
+  await ensureEngine();
+  assert.ok(listEngines().includes("convert"), "convert engine is registered");
+  const outcome = await runTicket(
+    {
+      schemaVersion: CONTRACT_VERSION,
+      goal: "convert my pdf to word",
+      steps: [{ id: "s1", capabilityId: "pdf-to-word", params: { files: ["a.pdf"] }, provenance: "convert my pdf to word" }],
+    },
+    { menu, resolveEngine },
+  );
+  assert.equal(outcome.status, "failed");
+  assert.equal(outcome.failedStep, "s1");
+  const step = outcome.results?.[0]?.result;
+  assert.equal(step?.error?.code, "not_implemented");
+});
