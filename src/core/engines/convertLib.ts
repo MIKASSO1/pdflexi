@@ -1,9 +1,10 @@
 // The single library boundary for the convert engine. Every import that reads or
 // writes an archive or a document format goes here and nowhere else, the same rule
-// pdfCrypto.ts applies to @cantoo/pdf-lib. Step 2 fills in the readers; for now the
-// surface exists so the engine, its tests and its docs can lean on one place.
+// pdfCrypto.ts applies to @cantoo/pdf-lib. The engine decides what a document says;
+// this file decides how bytes become an archive and back, and refuses bytes that
+// are unsafe to open.
 
-export { unzipSync, zipSync, strFromU8, strToU8 } from "fflate";
+import { strFromU8, strToU8, unzipSync, zipSync } from "fflate";
 
 export type ConvertInput = { name?: string; bytes: Uint8Array };
 
@@ -30,3 +31,276 @@ export type ConvertOp = (typeof CONVERT_OPS)[number];
 
 export const isConvertOp = (op: string | null | undefined): op is ConvertOp =>
   !!op && (CONVERT_OPS as readonly string[]).includes(op);
+
+// A PDF that is one submission, not a bulk job: 25 MB in, 64 MB of archive out.
+// The same numbers guard both directions, so a file accepted for one op is the
+// same file the other op would accept.
+export const MAX_INPUT_BYTES = 25 * 1024 * 1024;
+export const MAX_ARCHIVE_ENTRIES = 512;
+export const MAX_ARCHIVE_BYTES = 64 * 1024 * 1024;
+
+export class ConvertLibError extends Error {
+  readonly code: string;
+  constructor(code: string, message: string) {
+    super(message);
+    this.name = "ConvertLibError";
+    this.code = code;
+  }
+}
+
+const isUnsafeEntryName = (name: string): boolean => {
+  if (!name || name.includes("\0")) return true;
+  if (name.startsWith("/") || name.startsWith("\\")) return true;
+  if (/^[A-Za-z]:/.test(name)) return true;
+  if (name.includes("\\")) return true;
+  return name.split("/").some((segment) => segment === "..");
+};
+
+// Rejects the archive shapes a document library must never unpack: absolute paths,
+// parent traversal, backslash separators, too many entries, and a total that would
+// expand past the budget (the zip-bomb shape). fflate's filter sees each entry's
+// original (uncompressed) size before it inflates it, so the budget is enforced
+// before the memory is spent, not after.
+export const unzipArchive = (bytes: Uint8Array): Record<string, Uint8Array> => {
+  if (bytes.byteLength === 0) {
+    throw new ConvertLibError("empty_archive", "the archive is empty");
+  }
+  let entries = 0;
+  let total = 0;
+  let archive: Record<string, Uint8Array>;
+  try {
+    archive = unzipSync(bytes, {
+      filter: (file) => {
+        entries += 1;
+        if (entries > MAX_ARCHIVE_ENTRIES) {
+          throw new ConvertLibError(
+            "archive_too_large",
+            `the archive has more than ${MAX_ARCHIVE_ENTRIES} entries`,
+          );
+        }
+        if (isUnsafeEntryName(file.name)) {
+          throw new ConvertLibError(
+            "unsafe_archive_entry",
+            `the archive contains an unsafe path: ${file.name.slice(0, 80)}`,
+          );
+        }
+        total += file.originalSize;
+        if (total > MAX_ARCHIVE_BYTES) {
+          throw new ConvertLibError(
+            "archive_too_large",
+            `the archive expands past ${Math.round(MAX_ARCHIVE_BYTES / (1024 * 1024))} MB`,
+          );
+        }
+        return true;
+      },
+    });
+  } catch (cause) {
+    if (cause instanceof ConvertLibError) throw cause;
+    throw new ConvertLibError(
+      "invalid_archive",
+      cause instanceof Error ? cause.message : "the archive could not be read",
+    );
+  }
+  return archive;
+};
+
+export const zipArchive = (files: Record<string, Uint8Array>): Uint8Array =>
+  zipSync(files, { level: 6 });
+
+export const textOfEntry = (
+  archive: Record<string, Uint8Array>,
+  path: string,
+): string | null => {
+  const entry = archive[path];
+  return entry ? strFromU8(entry) : null;
+};
+
+export const assertPdfBytes = (bytes: Uint8Array): void => {
+  if (bytes.byteLength < 8) {
+    throw new ConvertLibError(
+      "unreadable_pdf",
+      "the file is too small to be a PDF",
+    );
+  }
+  if (bytes.byteLength > MAX_INPUT_BYTES) {
+    throw new ConvertLibError(
+      "file_too_large",
+      `the file is larger than ${Math.round(MAX_INPUT_BYTES / (1024 * 1024))} MB`,
+    );
+  }
+  const head = strFromU8(
+    bytes.subarray(0, Math.min(bytes.byteLength, 1024)),
+    true,
+  );
+  if (!head.includes("%PDF-")) {
+    throw new ConvertLibError(
+      "unreadable_pdf",
+      "the file does not start with %PDF-",
+    );
+  }
+};
+
+const XML_ESCAPES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&apos;",
+};
+
+// Control characters are illegal in XML 1.0 even escaped; a text layer can carry
+// them, so they are dropped rather than written into a document that will not open.
+export const xmlText = (value: string): string =>
+  value
+    .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "")
+    .replace(/[&<>"']/g, (char) => XML_ESCAPES[char] ?? char);
+
+export type Run = { text: string; bold?: boolean; italic?: boolean };
+
+export type Paragraph = {
+  runs: Run[];
+  heading?: boolean;
+  pageBreakBefore?: boolean;
+};
+
+const DOCX_CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`;
+
+const DOCX_ROOT_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`;
+
+const runXml = (run: Run): string => {
+  const props =
+    run.bold || run.italic
+      ? `<w:rPr>${run.bold ? "<w:b/>" : ""}${run.italic ? "<w:i/>" : ""}</w:rPr>`
+      : "";
+  return `<w:r>${props}<w:t xml:space="preserve">${xmlText(run.text)}</w:t></w:r>`;
+};
+
+const paragraphXml = (paragraph: Paragraph): string => {
+  const props: string[] = [];
+  if (paragraph.heading) props.push('<w:pStyle w:val="Heading1"/>');
+  if (paragraph.pageBreakBefore) props.push("<w:pageBreakBefore/>");
+  const pPr = props.length > 0 ? `<w:pPr>${props.join("")}</w:pPr>` : "";
+  const runs = paragraph.runs.map(runXml).join("");
+  return `<w:p>${pPr}${runs}</w:p>`;
+};
+
+// A Word document we can stand behind: one body, one paragraph per line the PDF
+// showed, bold/italic only where the PDF's font name said so. The archive is the
+// only thing this function knows about; what goes in it is the engine's call.
+export const buildDocx = (paragraphs: Paragraph[]): Uint8Array => {
+  const body = paragraphs.map(paragraphXml).join("");
+  const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body}<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="1134" w:right="1134" w:bottom="1134" w:left="1134"/></w:sectPr></w:body></w:document>`;
+  return zipArchive({
+    "[Content_Types].xml": strToU8(DOCX_CONTENT_TYPES),
+    "_rels/.rels": strToU8(DOCX_ROOT_RELS),
+    "word/document.xml": strToU8(document),
+  });
+};
+
+const XLSX_CONTENT_TYPES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>`;
+
+const XLSX_ROOT_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>`;
+
+const XLSX_WORKBOOK = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Sheet1" sheetId="1" r:id="rId1"/></sheets></workbook>`;
+
+const XLSX_WORKBOOK_RELS = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>`;
+
+const XLSX_STYLES = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="1"><font><sz val="11"/><name val="Calibri"/></font></fonts><fills count="2"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill></fills><borders count="1"><border/></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs><cellXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/></cellXfs></styleSheet>`;
+
+const columnName = (index: number): string => {
+  let name = "";
+  let rest = index;
+  do {
+    name = String.fromCharCode(65 + (rest % 26)) + name;
+    rest = Math.floor(rest / 26) - 1;
+  } while (rest >= 0);
+  return name;
+};
+
+// A number stays a number only when the text layer wrote a plain decimal; anything
+// else (leading zeros, currency, thousands separators) stays text, because guessing
+// would change what the cell says.
+const NUMERIC = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/;
+
+const cellXml = (value: string, row: number, column: number): string => {
+  const ref = `${columnName(column)}${row}`;
+  if (NUMERIC.test(value)) return `<c r="${ref}"><v>${value}</v></c>`;
+  if (value === "") return `<c r="${ref}"/>`;
+  return `<c r="${ref}" t="inlineStr"><is><t xml:space="preserve">${xmlText(value)}</t></is></c>`;
+};
+
+// One sheet, one cell per reconstructed table cell. Every cell is written as text or
+// as a plain decimal and nothing else: no formulas, no merged ranges, no styling,
+// because the PDF never carried them.
+export const buildXlsx = (rows: string[][]): Uint8Array => {
+  const sheetRows = rows
+    .map((cells, rowIndex) => {
+      const row = rowIndex + 1;
+      return `<row r="${row}">${cells.map((value, column) => cellXml(value, row, column)).join("")}</row>`;
+    })
+    .join("");
+  const sheet = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${sheetRows}</sheetData></worksheet>`;
+  return zipArchive({
+    "[Content_Types].xml": strToU8(XLSX_CONTENT_TYPES),
+    "_rels/.rels": strToU8(XLSX_ROOT_RELS),
+    "xl/workbook.xml": strToU8(XLSX_WORKBOOK),
+    "xl/_rels/workbook.xml.rels": strToU8(XLSX_WORKBOOK_RELS),
+    "xl/styles.xml": strToU8(XLSX_STYLES),
+    "xl/worksheets/sheet1.xml": strToU8(sheet),
+  });
+};
+
+// The output is only reported as written after it is reopened and its mandatory
+// parts are found: a zip that saved but cannot be read back is a broken file.
+export const verifyDocx = (bytes: Uint8Array): void => {
+  const archive = unzipArchive(bytes);
+  for (const part of [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "word/document.xml",
+  ]) {
+    if (!archive[part]) {
+      throw new ConvertLibError(
+        "output_invalid",
+        `the docx is missing ${part}`,
+      );
+    }
+  }
+  const document = textOfEntry(archive, "word/document.xml") ?? "";
+  if (!document.includes("<w:body>")) {
+    throw new ConvertLibError("output_invalid", "the docx body is missing");
+  }
+};
+
+export const verifyXlsx = (bytes: Uint8Array): void => {
+  const archive = unzipArchive(bytes);
+  for (const part of [
+    "[Content_Types].xml",
+    "_rels/.rels",
+    "xl/workbook.xml",
+    "xl/worksheets/sheet1.xml",
+  ]) {
+    if (!archive[part]) {
+      throw new ConvertLibError(
+        "output_invalid",
+        `the xlsx is missing ${part}`,
+      );
+    }
+  }
+  const sheet = textOfEntry(archive, "xl/worksheets/sheet1.xml") ?? "";
+  if (!sheet.includes("<sheetData>")) {
+    throw new ConvertLibError(
+      "output_invalid",
+      "the xlsx sheet data is missing",
+    );
+  }
+};
