@@ -508,7 +508,7 @@ const SINGLE_FILE_PDF_TOOLS = {
   "extract-images": {},
   "extract-tables-basic": {},
   "redact-basic": { patterns: { email: true } },
-  "edit-text": { instructions: "replace ACME with Beta" },
+  "edit-text": { find: "ACME", replace: "Beta" },
 };
 
 test("the six single-file PDF tools declare one file and accept it, exactly like compress", () => {

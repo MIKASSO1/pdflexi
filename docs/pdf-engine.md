@@ -95,6 +95,28 @@ complete. Trees the source did not have are reported as left behind, not as copi
 
 Still lost: page annotations, which the page copy drops. Recorded in `docs/TECH_DEBT.md`.
 
+## Edit text
+
+`edit-text` replaces exact text: `find` (1..200 chars) with `replace` (0..200, empty deletes),
+optionally limited to `pages`. It is free and local, `requiresAi: false` — a plain string
+substitution needs no model. The deciding document is `docs/edit-text-decision.md`; the AI
+twin, `edit-text-ai`, is designed there and not built yet.
+
+What it does: for each chosen page it decodes the content stream (Flate or uncompressed),
+tokenizes it just far enough to find the strings that are operands of `Tj`, `TJ`, `'` and
+`"`, decodes each as UTF-16BE when it carries that BOM and as Latin-1 otherwise, and
+replaces the target inside those strings with the same string type it found (literal or
+hex). Pages it changed are written back as one Flate stream; pages it did not change are
+left exactly as they were. The input file is never modified; the output is a new PDF.
+
+What it does not do: it does not re-flow, re-wrap or resize text, does not change fonts,
+and does not guess — a phrase split across two text-showing operators, or one stored in an
+encoding that cannot express the replacement, is refused (`text_not_found`,
+`unsupported_encoding`) rather than half-edited. A content stream it cannot decode raises
+`unsupported_content`. After saving, the new file is re-opened and its text layer read with
+pdf.js: if the old text is still there or the replacement is not, the result is
+`edit_failed` and no file is returned.
+
 ## Two libraries, one boundary
 
 `pdf-lib` 1.17 does not write AES-256; `@cantoo/pdf-lib` 2.11 does. They are separate
@@ -126,7 +148,9 @@ operation means:
 4. Add it to `RUN` and cover it in `tests/pdf-engine-*.test.mjs` with a real file.
 
 The same shape covers the remaining PDF capabilities (`batch-stamp`, `auto-rename`,
-`pdf-to-json`, `extract-tables-basic`, `extract-images`, `redact-basic`). `edit-text`
-needs a model call and therefore belongs to `ai`. `ocr` and `ai` are separate engines
+`pdf-to-json`, `extract-tables-basic`, `extract-images`, `redact-basic`). `edit-text` is
+done this way and stays in the pdf engine, because deterministic find-and-replace needs no
+model; the understood-in-words version, `edit-text-ai`, belongs to `ai` and is not built.
+`ocr` and `ai` are separate engines
 behind the same dispatcher: they take the same order and return the same `EngineResult`,
 so nothing above the engine changes when they are added.

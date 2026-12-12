@@ -367,14 +367,14 @@
       "fr": "Modifier le texte PDF"
     },
     "description": {
-      "en": "Describe your text changes",
-      "ar": "صف النص الذي تريد تغييره.",
-      "fr": "Décrivez le texte à modifier."
+      "en": "Find exact text and replace it",
+      "ar": "ابحث عن نص مطابق واستبدله.",
+      "fr": "Recherchez un texte exact et remplacez-le."
     },
     "prompt": {
-      "en": "Help me replace text in my PDF while preserving its layout where possible.",
-      "ar": "ساعدني على تغيير نص في PDF مع الحفاظ على التصميم قدر الإمكان.",
-      "fr": "Aide-moi à remplacer du texte en préservant la mise en page si possible."
+      "en": "Replace this exact text in my PDF with something else, keeping everything else as it is.",
+      "ar": "استبدل هذا النص المطابق في ملف PDF بنص آخر، مع إبقاء كل شيء آخر كما هو.",
+      "fr": "Remplace ce texte exact dans mon PDF par un autre, en gardant tout le reste intact."
     }
   },
   {

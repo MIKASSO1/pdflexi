@@ -1,7 +1,11 @@
 # Decision: where `edit-text` belongs
 
-Status: proposed, not implemented. Nothing in this step changes the capability
-beyond declaring its `files` param.
+Status: decided and half implemented. `edit-text` is now the deterministic
+find-and-replace tool described below and runs in the pdf engine.
+`edit-text-ai` is designed here but **not implemented and not in
+`capabilities.json`**: the capability count stays 41, there is no `aiEngine.ts`,
+and `setup.ts` registers only `pdf` and `convert`. It is built when the AI engine
+is built.
 
 ## What each place says today
 

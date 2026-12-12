@@ -1,4 +1,16 @@
-import { PDFDocument, PDFDict, PDFName, PDFRawStream, PDFRef, StandardFonts, degrees, rgb } from "pdf-lib";
+import {
+  PDFArray,
+  PDFDocument,
+  PDFDict,
+  PDFName,
+  PDFPage,
+  PDFRawStream,
+  PDFRef,
+  StandardFonts,
+  decodePDFRawStream,
+  degrees,
+  rgb,
+} from "pdf-lib";
 import { PdfCryptoError, protectPdf, unlockPdf } from "./pdfCrypto.ts";
 import type { Engine, EngineResult, Order } from "../capabilities/contract.mjs";
 import { renderPdfPagesToJpeg } from "./pdfPageRenderer.ts";
@@ -23,6 +35,7 @@ const OPS = [
   "compress",
   "protect",
   "unlock",
+  "editText",
 ] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
@@ -709,6 +722,464 @@ const unlock = async (order: Order): Promise<EngineResult> => {
   }
 };
 
+// ---------------------------------------------------------------------------
+// edit-text — deterministic find and replace inside text-showing strings.
+//
+// It rewrites the literal and hex strings that feed Tj, TJ, ' and " in the
+// page's content streams, so the old text leaves the text layer instead of being
+// covered by a patch. It does not reflow, restyle or re-encode a font: the glyphs
+// keep their font and position, and a string that is not there in one piece is
+// reported, never approximated.
+// ---------------------------------------------------------------------------
+
+type ContentToken = {
+  type: "string" | "word" | "other";
+  start: number;
+  end: number;
+  hex?: boolean;
+  bytes?: Uint8Array;
+  word?: string;
+};
+
+type TextString = { start: number; end: number; hex: boolean; bytes: Uint8Array };
+
+const PDF_WHITESPACE = new Set([0x00, 0x09, 0x0a, 0x0c, 0x0d, 0x20]);
+const PDF_DELIMITERS = new Set([0x28, 0x29, 0x3c, 0x3e, 0x5b, 0x5d, 0x7b, 0x7d, 0x2f, 0x25]);
+const TEXT_OPERATORS = new Set(["Tj", "TJ", "'", "\""]);
+const LITERAL_ESCAPES: Record<number, number> = {
+  0x6e: 0x0a,
+  0x72: 0x0d,
+  0x74: 0x09,
+  0x62: 0x08,
+  0x66: 0x0c,
+};
+
+const latin1Of = (bytes: Uint8Array): string => {
+  let text = "";
+  for (const byte of bytes) text += String.fromCharCode(byte);
+  return text;
+};
+
+const concatBytes = (parts: Uint8Array[]): Uint8Array => {
+  const total = parts.reduce((sum, part) => sum + part.length, 0);
+  const out = new Uint8Array(total);
+  let offset = 0;
+  for (const part of parts) {
+    out.set(part, offset);
+    offset += part.length;
+  }
+  return out;
+};
+
+const tokenizeContent = (stream: Uint8Array): ContentToken[] => {
+  const tokens: ContentToken[] = [];
+  let index = 0;
+  while (index < stream.length) {
+    const byte = stream[index];
+    if (PDF_WHITESPACE.has(byte)) {
+      index += 1;
+      continue;
+    }
+    if (byte === 0x25) {
+      while (index < stream.length && stream[index] !== 0x0a && stream[index] !== 0x0d) index += 1;
+      continue;
+    }
+    if (byte === 0x28) {
+      const start = index;
+      const bytes: number[] = [];
+      let depth = 0;
+      index += 1;
+      while (index < stream.length) {
+        const current = stream[index];
+        if (current === 0x5c) {
+          const next = stream[index + 1];
+          if (next in LITERAL_ESCAPES) {
+            bytes.push(LITERAL_ESCAPES[next]);
+            index += 2;
+            continue;
+          }
+          if (next === 0x0d && stream[index + 2] === 0x0a) {
+            index += 3;
+            continue;
+          }
+          if (next === 0x0a || next === 0x0d) {
+            index += 2;
+            continue;
+          }
+          if (next >= 0x30 && next <= 0x37) {
+            let octal = 0;
+            let digits = 0;
+            index += 1;
+            while (digits < 3 && index < stream.length && stream[index] >= 0x30 && stream[index] <= 0x37) {
+              octal = octal * 8 + (stream[index] - 0x30);
+              index += 1;
+              digits += 1;
+            }
+            bytes.push(octal & 0xff);
+            continue;
+          }
+          bytes.push(next);
+          index += 2;
+          continue;
+        }
+        if (current === 0x28) {
+          depth += 1;
+          bytes.push(current);
+          index += 1;
+          continue;
+        }
+        if (current === 0x29) {
+          if (depth === 0) {
+            index += 1;
+            break;
+          }
+          depth -= 1;
+          bytes.push(current);
+          index += 1;
+          continue;
+        }
+        if (current === 0x0d) {
+          bytes.push(0x0a);
+          index += 1;
+          if (stream[index] === 0x0a) index += 1;
+          continue;
+        }
+        bytes.push(current);
+        index += 1;
+      }
+      tokens.push({ type: "string", start, end: index, hex: false, bytes: Uint8Array.from(bytes) });
+      continue;
+    }
+    if (byte === 0x3c && stream[index + 1] !== 0x3c) {
+      const start = index;
+      const bytes: number[] = [];
+      let high = -1;
+      index += 1;
+      while (index < stream.length && stream[index] !== 0x3e) {
+        const current = stream[index];
+        const value =
+          current >= 0x30 && current <= 0x39
+            ? current - 0x30
+            : current >= 0x41 && current <= 0x46
+              ? current - 0x37
+              : current >= 0x61 && current <= 0x66
+                ? current - 0x57
+                : -1;
+        index += 1;
+        if (value < 0) continue;
+        if (high < 0) high = value;
+        else {
+          bytes.push(high * 16 + value);
+          high = -1;
+        }
+      }
+      if (high >= 0) bytes.push(high * 16);
+      if (index < stream.length) index += 1;
+      tokens.push({ type: "string", start, end: index, hex: true, bytes: Uint8Array.from(bytes) });
+      continue;
+    }
+    if ((byte === 0x3c || byte === 0x3e) && stream[index + 1] === byte) {
+      tokens.push({ type: "other", start: index, end: index + 2 });
+      index += 2;
+      continue;
+    }
+    if (PDF_DELIMITERS.has(byte)) {
+      tokens.push({ type: "other", start: index, end: index + 1 });
+      index += 1;
+      continue;
+    }
+    const start = index;
+    while (index < stream.length && !PDF_WHITESPACE.has(stream[index]) && !PDF_DELIMITERS.has(stream[index])) {
+      index += 1;
+    }
+    tokens.push({ type: "word", start, end: index, hex: false });
+  }
+  for (const token of tokens) {
+    if (token.type === "word") token.word = latin1Of(stream.subarray(token.start, token.end));
+  }
+  return tokens;
+};
+
+// Only the strings that are operands of a text-showing operator are text; the
+// same bytes elsewhere in the stream are graphics data and are left alone.
+const textStringsOf = (stream: Uint8Array): TextString[] => {
+  const marked: TextString[] = [];
+  let operands: ContentToken[] = [];
+  for (const token of tokenizeContent(stream)) {
+    if (token.type !== "word") {
+      operands.push(token);
+      continue;
+    }
+    if (token.word && TEXT_OPERATORS.has(token.word)) {
+      const strings = operands.filter(
+        (operand): operand is ContentToken & { bytes: Uint8Array } =>
+          operand.type === "string" && operand.bytes !== undefined,
+      );
+      if (token.word === "TJ") {
+        for (const entry of strings) {
+          marked.push({ start: entry.start, end: entry.end, hex: entry.hex === true, bytes: entry.bytes });
+        }
+      } else if (strings.length > 0) {
+        const entry = strings[strings.length - 1];
+        marked.push({ start: entry.start, end: entry.end, hex: entry.hex === true, bytes: entry.bytes });
+      }
+    }
+    operands = [];
+  }
+  return marked;
+};
+
+const decodeTextBytes = (bytes: Uint8Array): { text: string; wide: boolean } => {
+  if (bytes.length >= 2 && bytes[0] === 0xfe && bytes[1] === 0xff) {
+    let text = "";
+    for (let index = 2; index + 1 < bytes.length; index += 2) {
+      text += String.fromCharCode((bytes[index] << 8) | bytes[index + 1]);
+    }
+    return { text, wide: true };
+  }
+  return { text: latin1Of(bytes), wide: false };
+};
+
+const fitsEncoding = (text: string, wide: boolean): boolean => {
+  if (wide) return true;
+  for (const character of text) if (character.charCodeAt(0) > 0xff) return false;
+  return true;
+};
+
+const encodeTextBytes = (text: string, wide: boolean): Uint8Array => {
+  if (!wide) {
+    const out = new Uint8Array(text.length);
+    for (let index = 0; index < text.length; index += 1) out[index] = text.charCodeAt(index);
+    return out;
+  }
+  const out = new Uint8Array(2 + text.length * 2);
+  out[0] = 0xfe;
+  out[1] = 0xff;
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    out[2 + index * 2] = code >> 8;
+    out[3 + index * 2] = code & 0xff;
+  }
+  return out;
+};
+
+const literalToken = (bytes: Uint8Array): Uint8Array => {
+  const parts: number[] = [0x28];
+  for (const byte of bytes) {
+    if (byte === 0x5c || byte === 0x28 || byte === 0x29) {
+      parts.push(0x5c, byte);
+    } else if (byte < 0x20 || byte > 0x7e) {
+      parts.push(0x5c, 0x30 + ((byte >> 6) & 0x07), 0x30 + ((byte >> 3) & 0x07), 0x30 + (byte & 0x07));
+    } else {
+      parts.push(byte);
+    }
+  }
+  parts.push(0x29);
+  return Uint8Array.from(parts);
+};
+
+const hexToken = (bytes: Uint8Array): Uint8Array => {
+  const digits = "0123456789abcdef";
+  const parts: number[] = [0x3c];
+  for (const byte of bytes) parts.push(digits.charCodeAt(byte >> 4), digits.charCodeAt(byte & 0x0f));
+  parts.push(0x3e);
+  return Uint8Array.from(parts);
+};
+
+const replaceInContent = (
+  stream: Uint8Array,
+  find: string,
+  replace: string,
+): { bytes: Uint8Array; count: number; refused: boolean } => {
+  const strings = textStringsOf(stream);
+  const hits: { entry: TextString; next: Uint8Array }[] = [];
+  let refused = false;
+  for (const entry of strings) {
+    const { text, wide } = decodeTextBytes(entry.bytes);
+    if (!text.includes(find)) continue;
+    if (!fitsEncoding(replace, wide)) {
+      refused = true;
+      continue;
+    }
+    hits.push({ entry, next: encodeTextBytes(text.split(find).join(replace), wide) });
+  }
+  if (refused || hits.length === 0) return { bytes: stream, count: 0, refused };
+  const parts: Uint8Array[] = [];
+  let cursor = 0;
+  for (const hit of hits) {
+    parts.push(stream.subarray(cursor, hit.entry.start));
+    parts.push(hit.entry.hex ? hexToken(hit.next) : literalToken(hit.next));
+    cursor = hit.entry.end;
+  }
+  parts.push(stream.subarray(cursor));
+  return { bytes: concatBytes(parts), count: hits.length, refused: false };
+};
+
+const decodedContents = (doc: PDFDocument, page: PDFPage): Uint8Array | null | "unsupported" => {
+  const contents = page.node.Contents();
+  if (!contents) return null;
+  const entries = contents instanceof PDFArray ? contents.asArray() : [contents];
+  const parts: Uint8Array[] = [];
+  for (const entry of entries) {
+    const object = entry instanceof PDFRef ? doc.context.lookup(entry) : entry;
+    if (!(object instanceof PDFRawStream)) return "unsupported";
+    try {
+      parts.push(decodePDFRawStream(object).decode());
+    } catch {
+      return "unsupported";
+    }
+  }
+  if (parts.length === 0) return null;
+  return concatBytes(parts.flatMap((part, index) => (index === 0 ? [part] : [new Uint8Array([0x0a]), part])));
+};
+
+type PdfjsTextPage = { getTextContent(): Promise<{ items: Array<{ str?: string }> }> };
+type PdfjsTextDocument = {
+  numPages: number;
+  getPage(page: number): Promise<PdfjsTextPage>;
+  destroy(): Promise<void>;
+};
+type PdfjsTextModule = { getDocument(options: unknown): { promise: Promise<PdfjsTextDocument> } };
+
+let textPdfjs: Promise<PdfjsTextModule> | null = null;
+
+const loadTextPdfjs = (): Promise<PdfjsTextModule> => {
+  textPdfjs ??= (async () => {
+    if (typeof window === "undefined") {
+      const legacy = ["pdfjs-dist", "legacy", "build", "pdf.mjs"].join("/");
+      return (await import(/* @vite-ignore */ legacy)) as PdfjsTextModule;
+    }
+    return (await import("pdfjs-dist")) as PdfjsTextModule;
+  })();
+  return textPdfjs;
+};
+
+// Read the edited pages back the way a reader sees them, not the way we wrote them.
+const readBackText = async (
+  bytes: Uint8Array,
+  pageIndexes: number[],
+): Promise<Array<{ tight: string; loose: string }> | null> => {
+  try {
+    const pdfjs = await loadTextPdfjs();
+    const doc = await pdfjs.getDocument({
+      data: bytes.slice(),
+      isEvalSupported: false,
+      useSystemFonts: false,
+      disableFontFace: true,
+    }).promise;
+    const texts: Array<{ tight: string; loose: string }> = [];
+    for (const index of pageIndexes) {
+      const page = await doc.getPage(index + 1);
+      const content = await page.getTextContent();
+      const items = content.items.map((item) => item.str ?? "");
+      texts.push({ tight: items.join(""), loose: items.join(" ") });
+    }
+    await doc.destroy();
+    return texts;
+  } catch {
+    return null;
+  }
+};
+
+const editText = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "edit-text");
+  if ("ok" in file) return file;
+
+  const find = typeof order.params?.find === "string" ? order.params.find : "";
+  const replace = typeof order.params?.replace === "string" ? order.params.replace : undefined;
+  if (find.trim().length === 0) {
+    return failed("invalid_param", "edit-text needs the exact text to find");
+  }
+  if (replace === undefined) {
+    return failed("invalid_param", "edit-text needs a replacement, which may be empty to delete the text");
+  }
+
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(file.bytes.slice());
+  } catch (cause) {
+    return unreadable(cause);
+  }
+
+  const total = doc.getPageCount();
+  const selection = selectionOf(order.params?.pages);
+  const indexes = selection ? indexesOf(selection, total) : Array.from({ length: total }, (_, index) => index);
+  if (indexes.length === 0) {
+    return failed("invalid_pages", `none of the chosen pages exist in a ${total}-page PDF`);
+  }
+
+  const edited: number[] = [];
+  let replacements = 0;
+
+  for (const index of indexes) {
+    const decoded = decodedContents(doc, doc.getPage(index));
+    if (decoded === "unsupported") {
+      return failed(
+        "unsupported_content",
+        `page ${index + 1} has a content stream this build cannot rewrite, so nothing was written`,
+      );
+    }
+    if (decoded === null) continue;
+    const result = replaceInContent(decoded, find, replace);
+    if (result.refused) {
+      return failed(
+        "unsupported_encoding",
+        `page ${index + 1} stores its text in an encoding that cannot hold the replacement, so nothing was written`,
+      );
+    }
+    if (result.count === 0) continue;
+    const stream = doc.context.flateStream(result.bytes);
+    doc.getPage(index).node.set(PDFName.of("Contents"), doc.context.register(stream));
+    edited.push(index + 1);
+    replacements += result.count;
+  }
+
+  if (replacements === 0) {
+    return failed(
+      "text_not_found",
+      `"${find}" was not found as one piece of text on any chosen page; this build does not guess across split text runs`,
+    );
+  }
+
+  const bytes = await doc.save();
+  const readBack = await readBackText(
+    bytes,
+    edited.map((page) => page - 1),
+  );
+  if (!readBack) {
+    return failed("edit_failed", "the edited PDF could not be reopened to check the change");
+  }
+  const stillThere = edited.filter((_page, position) => {
+    const text = readBack[position];
+    return text.tight.includes(find) || text.loose.includes(find);
+  });
+  if (stillThere.length > 0) {
+    return failed("edit_failed", `the old text is still readable on page ${stillThere.join(", ")}, so no file was written`);
+  }
+  if (replace.length > 0) {
+    const missing = edited.filter((_page, position) => {
+      const text = readBack[position];
+      return !text.tight.includes(replace) && !text.loose.includes(replace);
+    });
+    if (missing.length > 0) {
+      return failed("edit_failed", `the replacement is not readable on page ${missing.join(", ")}, so no file was written`);
+    }
+  }
+
+  const untouched = indexes.length - edited.length;
+  return {
+    ok: true,
+    verified: true,
+    outputs: [bytes],
+    warnings: [
+      `${replacements} piece${replacements === 1 ? "" : "s"} of text replaced on page ${edited.join(", ")}; each was rewritten in place, so its font and position stay as they were`,
+      ...(untouched > 0
+        ? [`"${find}" was not on ${untouched} chosen page${untouched === 1 ? "" : "s"}; ${untouched === 1 ? "it was" : "they were"} left untouched`]
+        : []),
+    ],
+  };
+};
+
 const RUN = {
   merge,
   split,
@@ -724,6 +1195,7 @@ const RUN = {
   compress,
   protect,
   unlock,
+  editText,
 } as const;
 
 export const pdfEngine: Engine = {
