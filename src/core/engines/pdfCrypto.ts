@@ -179,6 +179,113 @@ const deepCopyInto = (
   return value;
 };
 
+// ---- carrying document-level trees across the page copy -------------------------------
+//
+// A page copy takes the pages and nothing that hangs off the catalog. Each tree below is
+// copied into the new document on its own, and each checks that what it expected to arrive
+// is still there afterwards: a tree that arrives half-copied is worse than one reported
+// as left behind, because the file then looks complete and is not.
+
+const dictOf = (
+  value: SecureObject | undefined,
+  module: SecureModule,
+): SecureDict | undefined =>
+  value instanceof module.PDFDict ? (value as SecureDict) : undefined;
+
+const countUnder = (
+  dict: SecureDict | undefined,
+  key: string,
+  module: SecureModule,
+): number => {
+  const value = dict?.lookup(module.PDFName.of(key));
+  if (value instanceof module.PDFArray) return (value as SecureArray).size();
+  return value === undefined ? 0 : 1;
+};
+
+type TreeShape = { what: string; count: number };
+
+const copyTree = (
+  tree: DocumentTree,
+  source: SecureDocument,
+  out: SecureDocument,
+  module: SecureModule,
+  shapeOf: (dict: SecureDict) => TreeShape,
+): SecureRef | undefined => {
+  const entry = dictOf(source.catalog.lookup(module.PDFName.of(tree)), module);
+  if (!entry) return undefined;
+
+  const ref = out.context.register(
+    deepCopyInto(entry, source.context, out.context, module),
+  );
+  const copied = dictOf(out.context.lookup(ref), module);
+  const before = shapeOf(entry);
+  const after = copied ? shapeOf(copied) : { what: before.what, count: 0 };
+  if (after.count !== before.count) {
+    throw new PdfCryptoError(
+      "tree_copy_failed",
+      `${tree} lost ${before.what}: ${after.count} of ${before.count} arrived in the unlocked file`,
+    );
+  }
+  out.catalog.set(module.PDFName.of(tree), ref);
+  return ref;
+};
+
+const copyOutlines = (
+  source: SecureDocument,
+  out: SecureDocument,
+  module: SecureModule,
+) =>
+  copyTree("Outlines", source, out, module, (dict) => ({
+    what: "outline links",
+    count: countUnder(dict, "First", module) + countUnder(dict, "Last", module),
+  }));
+
+// Name trees (destinations, embedded files, javascript) are a dict of trees, so the check
+// counts the trees themselves rather than their contents.
+const copyNames = (
+  source: SecureDocument,
+  out: SecureDocument,
+  module: SecureModule,
+) =>
+  copyTree("Names", source, out, module, (dict) => ({
+    what: "name trees",
+    count: dict.entries().filter(([, value]) => value !== undefined).length,
+  }));
+
+const copyAcroForm = (
+  source: SecureDocument,
+  out: SecureDocument,
+  module: SecureModule,
+) =>
+  copyTree("AcroForm", source, out, module, (dict) => ({
+    what: "form fields",
+    count: countUnder(dict, "Fields", module),
+  }));
+
+const copyStructTree = (
+  source: SecureDocument,
+  out: SecureDocument,
+  module: SecureModule,
+) =>
+  copyTree("StructTreeRoot", source, out, module, (dict) => ({
+    what: "structure kids",
+    count: countUnder(dict, "K", module),
+  }));
+
+const TREE_COPIERS: Record<
+  DocumentTree,
+  (
+    source: SecureDocument,
+    out: SecureDocument,
+    module: SecureModule,
+  ) => SecureRef | undefined
+> = {
+  Outlines: copyOutlines,
+  Names: copyNames,
+  AcroForm: copyAcroForm,
+  StructTreeRoot: copyStructTree,
+};
+
 export type UnlockOutcome = {
   bytes: Uint8Array;
   keptTrees: DocumentTree[];
@@ -232,18 +339,12 @@ export const unlockPdf = async (
     const pages = await out.copyPages(source, source.getPageIndices());
     for (const page of pages) out.addPage(page);
     for (const tree of DOCUMENT_TREES) {
-      const entry = source.catalog.lookup(module.PDFName.of(tree));
-      if (!entry) continue;
-      out.catalog.set(
-        module.PDFName.of(tree),
-        out.context.register(
-          deepCopyInto(entry, source.context, out.context, module),
-        ),
-      );
+      if (!TREE_COPIERS[tree](source, out, module)) continue;
       keptTrees.push(tree);
     }
     sealed = await out.save();
   } catch (cause) {
+    if (cause instanceof PdfCryptoError) throw cause;
     throw new PdfCryptoError(
       "unreadable_pdf",
       messageOf(cause, "a file could not be read as a PDF"),
