@@ -1,5 +1,5 @@
 import { PDFDocument, PDFDict, PDFName, PDFRawStream, PDFRef, StandardFonts, degrees, rgb } from "pdf-lib";
-import { PDFArray as CantooArray, PDFDict as CantooDict, PDFName as CantooName, PDFRef as CantooRef } from "@cantoo/pdf-lib";
+import { PdfCryptoError, protectPdf, unlockPdf } from "./pdfCrypto.ts";
 import type { Engine, EngineResult, Order } from "../capabilities/contract.mjs";
 import { renderPdfPagesToJpeg } from "./pdfPageRenderer.ts";
 import pako from "pako";
@@ -640,9 +640,8 @@ const compress = async (order: Order): Promise<EngineResult> => {
   return { ok: true, verified: true, outputs: [bytes], warnings };
 };
 
-// AES-256 needs a writer that pdf-lib does not have, so protect and unlock load the
-// encryption-capable fork lazily: it is a separate chunk, not part of the main bundle.
-const loadSecureModule = (): Promise<typeof import("@cantoo/pdf-lib")> => import("@cantoo/pdf-lib");
+const cryptoFailed = (cause: unknown): EngineResult =>
+  cause instanceof PdfCryptoError ? failed(cause.code, cause.message) : unreadable(cause);
 
 const passwordOf = (order: Order): string | EngineResult => {
   const raw = order.params?.password;
@@ -667,161 +666,47 @@ const protect = async (order: Order): Promise<EngineResult> => {
     return failed("invalid_password", `an owner password needs 1 to ${PASSWORD_MAX} characters`);
   }
 
-  const { PDFDocument: SecureDocument } = await loadSecureModule();
-  let doc;
   try {
-    doc = await SecureDocument.load(file.bytes, { ignoreEncryption: true });
+    const { bytes, warnings } = await protectPdf(file.bytes, { password, ownerPassword });
+    return {
+      ok: true,
+      verified: true,
+      outputs: [bytes],
+      warnings: [
+        ...warnings,
+        "AES-256 needs a recent viewer; keep an unprotected copy before locking a file you may need to edit",
+      ],
+    };
   } catch (cause) {
-    return unreadable(cause);
+    return cryptoFailed(cause);
   }
-  if (doc.isEncrypted) {
-    return failed("already_encrypted", "this PDF is already password protected, so nothing was changed");
-  }
-
-  const total = doc.getPageCount();
-  if (total === 0) return failed("empty_document", "this PDF has no pages to protect");
-  try {
-    doc.encrypt({ userPassword: password, ownerPassword });
-  } catch (cause) {
-    return failed("encryption_failed", messageOfCause(cause, "the document could not be encrypted"));
-  }
-
-  const bytes = await doc.save();
-  if (bytes.length === 0) return failed("empty_output", "the protected document came back empty");
-
-  let opened;
-  try {
-    opened = await SecureDocument.load(bytes, { password });
-  } catch {
-    return failed("encryption_failed", "the protected file did not open with the password it was saved with");
-  }
-  if (opened.getPageCount() !== total) {
-    return failed("page_count_mismatch", `the output has ${opened.getPageCount()} pages, expected ${total}`);
-  }
-  try {
-    await SecureDocument.load(bytes, { ignoreEncryption: true, password: "wrong-password-check" });
-    return failed("encryption_failed", "the protected file opened with a password that is not the one it was saved with");
-  } catch {
-    // expected: the file must refuse a password it was not saved with
-  }
-
-  return {
-    ok: true,
-    verified: true,
-    outputs: [bytes],
-    warnings: [
-      ...(ownerPassword === password
-        ? ["the owner password is the same as the opening password; pass ownerPassword to keep the two apart"]
-        : ["a separate owner password was set: rights changes need it, opening does not"]),
-      "AES-256 needs a recent viewer; keep an unprotected copy before locking a file you may need to edit",
-    ],
-  };
 };
 
-// A PDF tree (outlines, name trees) points at its children by ref, so moving it to the
-// fresh document means copying every reachable object and remapping those refs.
-const deepCopyInto = (value: unknown, fromContext: any, toContext: any, seen = new Map()): any => {
-  if (value instanceof PDFRef || value instanceof CantooRef) {
-    const key = value.toString();
-    if (seen.has(key)) return seen.get(key);
-    const copied = toContext.nextRef();
-    seen.set(key, copied);
-    toContext.assign(copied, deepCopyInto(fromContext.lookup(value), fromContext, toContext, seen));
-    return copied;
-  }
-  if (value instanceof PDFDict || value instanceof CantooDict) {
-    const out = toContext.obj({});
-    for (const [key, entry] of value.entries()) out.set(key, deepCopyInto(entry, fromContext, toContext, seen));
-    return out;
-  }
-  if (value instanceof CantooArray) {
-    const out = toContext.obj([]);
-    for (const entry of value.asArray()) out.push(deepCopyInto(entry, fromContext, toContext, seen));
-    return out;
-  }
-  return value;
-};
-
-// Document-level trees a page copy drops; copy each one that is there and report what
-// did not survive, so the run never claims a fidelity it does not have.
-const DOCUMENT_TREES = ["Outlines", "Names", "AcroForm", "StructTreeRoot"] as const;
-
-// The decrypted pages are copied into a fresh document: saving the decrypted context
-// directly keeps the source encryption dictionary and the file stays locked. Page
-// annotations survive the copy; the document-level trees above are carried over
-// explicitly, and the run warns about anything left behind.
+// The password work itself lives in pdfCrypto.ts, next to the encryption-capable library
+// it needs; this side only validates the order and reports what came back.
 const unlock = async (order: Order): Promise<EngineResult> => {
   const file = singleInput(order, "unlock");
   if ("ok" in file) return file;
   const password = passwordOf(order);
   if (typeof password !== "string") return password;
 
-  const { PDFDocument: SecureDocument } = await loadSecureModule();
-  let raw;
   try {
-    raw = await SecureDocument.load(file.bytes, { ignoreEncryption: true });
+    const { bytes, keptTrees, leftBehind } = await unlockPdf(file.bytes, password);
+    return {
+      ok: true,
+      verified: true,
+      outputs: [bytes],
+      warnings: [
+        "only use this on a file you are allowed to open: it removes the password, it does not guess it",
+        ...(keptTrees.length > 0 ? [`copied with the pages: ${keptTrees.join(", ")}`] : []),
+        ...(leftBehind.length > 0
+          ? [`this PDF had none of ${leftBehind.join(", ")}, so nothing document-level was carried over`]
+          : []),
+      ],
+    };
   } catch (cause) {
-    return unreadable(cause);
+    return cryptoFailed(cause);
   }
-  if (!raw.isEncrypted) {
-    return failed("not_encrypted", "this PDF is not password protected, so there is nothing to remove");
-  }
-
-  let source;
-  try {
-    source = await SecureDocument.load(file.bytes, { password });
-  } catch (cause) {
-    const message = messageOfCause(cause, "");
-    if (/password/i.test(message)) return failed("wrong_password", "the password did not open this PDF");
-    return unreadable(cause);
-  }
-
-  const total = source.getPageCount();
-  if (total === 0) return failed("empty_document", "this PDF has no pages to unlock");
-
-  let bytes: Uint8Array;
-  const keptTrees: string[] = [];
-  try {
-    const out = await SecureDocument.create();
-    const pages = await out.copyPages(source, source.getPageIndices());
-    for (const page of pages) out.addPage(page);
-    for (const tree of DOCUMENT_TREES) {
-      const entry = source.catalog.lookup(CantooName.of(tree));
-      if (!entry) continue;
-      out.catalog.set(CantooName.of(tree), out.context.register(deepCopyInto(entry, source.context, out.context)));
-      keptTrees.push(tree);
-    }
-    bytes = await out.save();
-  } catch (cause) {
-    return unreadable(cause);
-  }
-  if (bytes.length === 0) return failed("empty_output", "the unlocked document came back empty");
-
-  let check;
-  try {
-    check = await SecureDocument.load(bytes);
-  } catch {
-    return failed("unlock_failed", "the output still asks for a password, so it was not saved");
-  }
-  if (check.getPageCount() !== total) {
-    return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${total}`);
-  }
-
-  const leftBehind = DOCUMENT_TREES.filter((tree) => !keptTrees.includes(tree));
-  return {
-    ok: true,
-    verified: true,
-    outputs: [bytes],
-    warnings: [
-      "only use this on a file you are allowed to open: it removes the password, it does not guess it",
-      ...(keptTrees.length > 0
-        ? [`copied with the pages: ${keptTrees.join(", ")}`]
-        : []),
-      ...(leftBehind.length > 0
-        ? [`this PDF had none of ${leftBehind.join(", ")}, so nothing document-level was carried over`]
-        : []),
-    ],
-  };
 };
 
 const RUN = {
