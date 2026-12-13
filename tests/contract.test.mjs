@@ -531,48 +531,70 @@ test("the six single-file PDF tools declare one file and accept it, exactly like
   }
 });
 
-test("batch-stamp keeps its batch range and is not narrowed to one file", () => {
+const STAMP_STYLE = {
+  position: "center",
+  size: 24,
+  opacity: 1,
+  color: "#000000",
+  rotation: 0,
+};
+
+test("batch-stamp takes one to ten files and every style value from the order", () => {
   const files = menu.get("batch-stamp").params.files;
   assert.equal(files.min, 1);
-  assert.equal(files.max, 100);
+  assert.equal(files.max, 10);
   const one = validateOrder(
     order({
       capabilityId: "batch-stamp",
-      params: { files: ["a.pdf"], text: "PAID" },
+      params: { files: ["a.pdf"], text: "PAID", ...STAMP_STYLE },
     }),
     menu,
   );
   assert.deepEqual(codes(one), []);
-  const many = Array.from(
-    { length: 100 },
-    (_, index) => `doc-${index + 1}.pdf`,
-  );
+  const many = Array.from({ length: 10 }, (_, index) => `doc-${index + 1}.pdf`);
   assert.deepEqual(
     codes(
       validateOrder(
         order({
           capabilityId: "batch-stamp",
-          params: { files: many, text: "PAID" },
+          params: { files: many, text: "PAID", ...STAMP_STYLE },
         }),
         menu,
       ),
     ),
     [],
-    "100 files are accepted",
+    "10 files are accepted",
   );
   assert.deepEqual(
     codes(
       validateOrder(
         order({
           capabilityId: "batch-stamp",
-          params: { files: [...many, "doc-101.pdf"], text: "PAID" },
+          params: {
+            files: [...many, "doc-11.pdf"],
+            text: "PAID",
+            ...STAMP_STYLE,
+          },
         }),
         menu,
       ),
     ),
     ["invalid_param"],
-    "101 files are refused",
+    "11 files are refused",
   );
+  for (const key of Object.keys(STAMP_STYLE)) {
+    const rest = { ...STAMP_STYLE };
+    delete rest[key];
+    const issues = validateOrder(
+      order({
+        capabilityId: "batch-stamp",
+        params: { files: ["a.pdf"], text: "PAID", ...rest },
+      }),
+      menu,
+    );
+    assert.equal(codes(issues)[0], "missing_param", `${key} is required`);
+    assert.equal(issues[0].param, key);
+  }
 });
 
 test("an unrecognised param on a PDF tool is still refused as unknown_param", () => {
