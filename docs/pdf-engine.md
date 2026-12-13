@@ -298,8 +298,11 @@ What counts as a table, exactly:
 
 Anything less is not a table and is not reported: two lines that line up, one row of three
 cells, text that only shares a single left margin. The rule is positional by construction,
-which is also its limit: a right-aligned numeric column is only recognised if its left edges
-happen to line up, since the column is the left edge.
+which is also its limit, stated plainly: **columns are left edges only in this version**. A
+right-aligned numeric column is recognised only when its left edges happen to line up, and a
+centred column has no shared left edge to detect at all. Right-aligned and centred columns are
+deferred to an independent batch: they are not handled here, and this operation is not widened
+to them.
 
 The JSON says `{ schema, source: { name, bytes, pages }, pagesRead, tables }`. Each table
 carries `page`, `box` (the extent of the cell boxes it holds) and `rows`; each row carries
