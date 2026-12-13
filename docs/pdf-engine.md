@@ -19,30 +19,31 @@ A check that fails returns `ok: false` with a code, never a half-written file.
 
 ## The operations
 
-| Contract id    | Op            | Takes                          | Refuses                                                                    |
-| -------------- | ------------- | ------------------------------ | -------------------------------------------------------------------------- |
-| `merge`        | `merge`       | 2+ PDFs                        | fewer than two                                                             |
-| `split`        | `split`       | one PDF, pages or `each`       | a range outside the document                                               |
-| `rotate`       | `rotate`      | one PDF, pages, 90/180/270     | any other angle                                                            |
-| `watermark`    | `watermark`   | one PDF, text (100 chars)      | empty or over-long text                                                    |
-| `page-numbers` | `pageNumbers` | one PDF                        | a zero-page document                                                       |
-| `repair`       | `repair`      | one PDF                        | a file pdf-lib cannot parse                                                |
-| `jpg-to-pdf`   | `imagesToPdf` | images in reading order        | bytes that are not PNG or JPEG                                             |
-| `pdf-to-jpg`   | `pdfToImages` | one PDF                        | a page pdf.js cannot render                                                |
-| `delete-pages` | `deletePages` | one PDF, pages                 | deleting every page                                                        |
-| `reorder`      | `reorder`     | one PDF, full 1..n order       | a partial or duplicated order                                              |
-| `sign`         | `sign`        | one PDF, signature text        | empty text, a page out of range                                            |
-| `compress`     | `compress`    | one PDF, level low/medium/high | a zero-page document                                                       |
-| `protect`      | `protect`     | one PDF, password              | an already-encrypted file, a password outside 1..128 characters            |
-| `unlock`       | `unlock`      | one PDF, its password          | an unencrypted file, the wrong password                                    |
-| `edit-text`    | `editText`    | one PDF, find and replace text | an empty replacement, text it cannot find, an encoding that cannot hold it |
-| `pdf-to-json`  | `pdfToJson`   | one PDF, pages or none         | a file that is not a PDF, a page set with no text layer                    |
-| `auto-rename`  | `autoRename`  | one PDF                        | a file that is not a PDF, a document with no title, text or usable name    |
+| Contract id      | Op              | Takes                          | Refuses                                                                    |
+| ---------------- | --------------- | ------------------------------ | -------------------------------------------------------------------------- |
+| `merge`          | `merge`         | 2+ PDFs                        | fewer than two                                                             |
+| `split`          | `split`         | one PDF, pages or `each`       | a range outside the document                                               |
+| `rotate`         | `rotate`        | one PDF, pages, 90/180/270     | any other angle                                                            |
+| `watermark`      | `watermark`     | one PDF, text (100 chars)      | empty or over-long text                                                    |
+| `page-numbers`   | `pageNumbers`   | one PDF                        | a zero-page document                                                       |
+| `repair`         | `repair`        | one PDF                        | a file pdf-lib cannot parse                                                |
+| `jpg-to-pdf`     | `imagesToPdf`   | images in reading order        | bytes that are not PNG or JPEG                                             |
+| `pdf-to-jpg`     | `pdfToImages`   | one PDF                        | a page pdf.js cannot render                                                |
+| `delete-pages`   | `deletePages`   | one PDF, pages                 | deleting every page                                                        |
+| `reorder`        | `reorder`       | one PDF, full 1..n order       | a partial or duplicated order                                              |
+| `sign`           | `sign`          | one PDF, signature text        | empty text, a page out of range                                            |
+| `compress`       | `compress`      | one PDF, level low/medium/high | a zero-page document                                                       |
+| `protect`        | `protect`       | one PDF, password              | an already-encrypted file, a password outside 1..128 characters            |
+| `unlock`         | `unlock`        | one PDF, its password          | an unencrypted file, the wrong password                                    |
+| `edit-text`      | `editText`      | one PDF, find and replace text | an empty replacement, text it cannot find, an encoding that cannot hold it |
+| `pdf-to-json`    | `pdfToJson`     | one PDF, pages or none         | a file that is not a PDF, a page set with no text layer                    |
+| `auto-rename`    | `autoRename`    | one PDF                        | a file that is not a PDF, a document with no title, text or usable name    |
+| `extract-images` | `extractImages` | one PDF, pages or none         | a file that is not a PDF, a page set with no image                         |
 
-The eight single-input operations that act on an existing document — `compress`,
-`delete-pages`, `reorder`, `sign`, `protect`, `unlock`, `pdf-to-json`, `auto-rename` —
-declare `files` (1..1, required) in the contract, so a validated order carries the document
-it acts on.
+The nine single-input operations that act on an existing document — `compress`,
+`delete-pages`, `reorder`, `sign`, `protect`, `unlock`, `pdf-to-json`, `auto-rename`,
+`extract-images` — declare `files` (1..1, required) in the contract, so a validated order
+carries the document it acts on.
 
 ## Compress
 
@@ -224,6 +225,56 @@ When it refuses, it writes nothing:
 What it does not do: it does not rename the file in place (a browser cannot), does not
 touch the bytes, does not read past page 10 looking for a line, does not translate the
 title, and does not judge whether the name is a good one — `Untitled` stays `Untitled`.
+
+## extract-images
+
+`extract-images` pulls the pictures embedded in a PDF out as files. One file in
+(`files` 1..1), free, local, no model (`requiresAi: false`); `pages` selects a list or a
+`{from, to}` range, and leaving it out takes every page.
+
+What comes out is the image as the PDF stores it, not a picture of the page and not a
+re-encoded copy:
+
+- a `DCTDecode` stream is a complete JPEG file, so its bytes are written to `.jpg`
+  unchanged — same quality, same size, no second compression;
+- a `JPXDecode` stream is a complete JPEG 2000 file, written to `.jp2` unchanged;
+- a `FlateDecode` or `LZWDecode` bitmap is raw pixel samples rather than a file, so those
+  samples are wrapped in a PNG container (8-bit, grayscale or truecolour, no alpha and no
+  colour profile): the pixels are the stored pixels, byte for byte, and the container is
+  read back to prove it before the file is handed over. Nothing is resampled, no colour
+  conversion is applied, and the picture is never rendered.
+
+Names are deterministic: `page-<page>-image-<position>.<ext>`, where `<page>` is the page
+number in the document and `<position>` counts the images on that page in the order the
+page's XObject dictionary lists them (form XObjects are walked into, so a picture drawn
+through a form still counts once). Numbers are zero-padded to the width of the largest
+number in the run, so sorting the names as text gives the reading order. The output list is
+in that same order: page by page, then position. The same PDF always yields the same names
+and the same bytes.
+
+Why the original never changes: the engine reads the streams of a copy and every output is
+a fresh buffer. The snapshot of the input is compared with the caller's bytes after the
+run; a difference is `input_mutated` and nothing is written.
+
+What it does not do: it does not render pages (`pdf-to-jpg` does that), does not convert
+JPEG to PNG or the reverse, does not extract inline images written into a content stream
+(`BI … ID … EI`) — only image XObjects and the images inside form XObjects are read — does
+not apply a soft mask (`SMask` is a separate image; the run warns when one is present), and
+does not write CMYK, Indexed or 1/2/4/16-bit bitmaps without converting them.
+
+When it refuses, it writes nothing:
+
+- a file that is not a PDF, or is truncated past reading, raises `unreadable_pdf`;
+- a password-protected file raises `unreadable_pdf` with a message saying to unlock it
+  first and extract from the unlocked copy;
+- a page selection outside the document raises `invalid_pages`;
+- a document (or page selection) with no image XObject raises `no_images` — there is
+  nothing to extract, and no empty file is handed over;
+- images that are all in an encoding this build cannot write without changing them raise
+  `unsupported_image_encoding`, and the message names each skipped image and the reason.
+
+An image that is skipped while others are written is reported in `warnings`, never
+silently dropped.
 
 ## Two libraries, one boundary
 

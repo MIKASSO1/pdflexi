@@ -3,12 +3,14 @@ import {
   PDFDocument,
   PDFDict,
   PDFName,
+  PDFNumber,
   PDFPage,
   PDFRawStream,
   PDFRef,
   StandardFonts,
   decodePDFRawStream,
   degrees,
+  EncryptedPDFError,
   rgb,
 } from "pdf-lib";
 import { PdfCryptoError, protectPdf, unlockPdf } from "./pdfCrypto.ts";
@@ -38,6 +40,7 @@ const OPS = [
   "editText",
   "pdfToJson",
   "autoRename",
+  "extractImages",
 ] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
@@ -1595,6 +1598,326 @@ const autoRename = async (order: Order): Promise<EngineResult> => {
   return { ok: true, verified: true, outputs: [{ name, bytes }], warnings };
 };
 
+// ---- extract-images -------------------------------------------------------
+// The bytes written are the bytes stored in the PDF. A DCTDecode stream is a complete
+// JPEG file and a JPXDecode stream a complete JPEG 2000 file, so both are copied as they
+// are: no screenshot of the page, no second compression. A FlateDecode or LZWDecode
+// bitmap is not a file but raw pixel samples, so it is wrapped in a PNG container around
+// those same samples — the pixels are not resampled and the colours are not converted.
+
+const IMAGE_FORMAT: Record<string, string> = { DCTDecode: "jpg", JPXDecode: "jp2" };
+const IMAGE_MATCHERS: Record<string, number[]> = {
+  jpg: JPEG_SIGNATURE,
+  png: PNG_SIGNATURE,
+  jp2: [0x00, 0x00, 0x00, 0x0c, 0x6a, 0x50, 0x20, 0x20],
+};
+
+const filtersOf = (dict: PDFDict): string[] => {
+  const raw = dict.get(PDFName.of("Filter"));
+  const entries = raw instanceof PDFArray ? raw.asArray() : raw ? [raw] : [];
+  return entries
+    .map((entry) => (entry instanceof PDFName ? entry.asString().replace(/^\//, "") : ""))
+    .filter((name) => name.length > 0);
+};
+
+const numberIn = (dict: PDFDict, key: string): number | null => {
+  const raw = dict.get(PDFName.of(key));
+  return raw instanceof PDFNumber ? raw.asNumber() : null;
+};
+
+// PNG supports one or three channels; anything else (CMYK, Indexed, Lab) would have to
+// be converted, and a conversion is a change to the stored image.
+const colorChannelsOf = (doc: PDFDocument, dict: PDFDict): number | null => {
+  const raw = dict.get(PDFName.of("ColorSpace"));
+  const value = raw instanceof PDFRef ? doc.context.lookup(raw) : raw;
+  if (value instanceof PDFName) {
+    const name = value.asString().replace(/^\//, "");
+    if (name === "DeviceGray" || name === "CalGray") return 1;
+    if (name === "DeviceRGB" || name === "CalRGB") return 3;
+    return null;
+  }
+  if (value instanceof PDFArray) {
+    const [family, profileRef] = value.asArray();
+    if (!(family instanceof PDFName) || family.asString() !== "/ICCBased" || !profileRef) return null;
+    const profile = profileRef instanceof PDFRef ? doc.context.lookup(profileRef) : profileRef;
+    if (!(profile instanceof PDFRawStream)) return null;
+    const channels = numberIn(profile.dict, "N");
+    return channels === 1 || channels === 3 ? channels : null;
+  }
+  return null;
+};
+
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let index = 0; index < 256; index += 1) {
+    let value = index;
+    for (let bit = 0; bit < 8; bit += 1) {
+      value = value & 1 ? 0xedb88320 ^ (value >>> 1) : value >>> 1;
+    }
+    table[index] = value >>> 0;
+  }
+  return table;
+})();
+
+const crc32 = (bytes: Uint8Array): number => {
+  let crc = 0xffffffff;
+  for (const byte of bytes) crc = CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+  return (crc ^ 0xffffffff) >>> 0;
+};
+
+const pngChunk = (type: string, data: Uint8Array): Uint8Array => {
+  const chunk = new Uint8Array(12 + data.length);
+  const view = new DataView(chunk.buffer);
+  view.setUint32(0, data.length);
+  for (let index = 0; index < 4; index += 1) chunk[4 + index] = type.charCodeAt(index);
+  chunk.set(data, 8);
+  view.setUint32(8 + data.length, crc32(chunk.subarray(4, 8 + data.length)));
+  return chunk;
+};
+
+const pngOf = (width: number, height: number, channels: number, samples: Uint8Array): Uint8Array => {
+  const stride = width * channels;
+  const raw = new Uint8Array((stride + 1) * height);
+  for (let row = 0; row < height; row += 1) {
+    // Filter byte 0 ("none"): the samples are stored exactly as the PDF holds them.
+    raw.set(samples.subarray(row * stride, (row + 1) * stride), row * (stride + 1) + 1);
+  }
+  const header = new Uint8Array(13);
+  const view = new DataView(header.buffer);
+  view.setUint32(0, width);
+  view.setUint32(4, height);
+  header[8] = 8;
+  header[9] = channels === 1 ? 0 : 2;
+  return concatBytes([
+    new Uint8Array(PNG_SIGNATURE),
+    pngChunk("IHDR", header),
+    pngChunk("IDAT", new Uint8Array(zlib.deflateSync(raw, { level: 9 }))),
+    pngChunk("IEND", new Uint8Array(0)),
+  ]);
+};
+
+// Reads the PNG this file just wrote back to its samples: the check that the container
+// carries the same pixels the PDF holds, not a picture that merely looks similar.
+const pngSamplesOf = (bytes: Uint8Array): { width: number; height: number; channels: number; samples: Uint8Array } | null => {
+  if (!PNG_SIGNATURE.every((byte, index) => bytes[index] === byte)) return null;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let cursor = 8;
+  let width = 0;
+  let height = 0;
+  let channels = 0;
+  const parts: Uint8Array[] = [];
+  while (cursor + 8 <= bytes.length) {
+    const length = view.getUint32(cursor);
+    const type = String.fromCharCode(...bytes.subarray(cursor + 4, cursor + 8));
+    const data = bytes.subarray(cursor + 8, cursor + 8 + length);
+    if (type === "IHDR") {
+      width = view.getUint32(cursor + 8);
+      height = view.getUint32(cursor + 12);
+      const colorType = data[9];
+      if (data[8] !== 8 || (colorType !== 0 && colorType !== 2)) return null;
+      channels = colorType === 0 ? 1 : 3;
+    } else if (type === "IDAT") {
+      parts.push(data);
+    } else if (type === "IEND") {
+      break;
+    }
+    cursor += 12 + length;
+  }
+  if (!width || !height || !channels) return null;
+  let inflated: Uint8Array;
+  try {
+    inflated = new Uint8Array(zlib.inflateSync(Buffer.from(concatBytes(parts))));
+  } catch {
+    return null;
+  }
+  const stride = width * channels;
+  if (inflated.length !== (stride + 1) * height) return null;
+  const samples = new Uint8Array(stride * height);
+  for (let row = 0; row < height; row += 1) {
+    if (inflated[row * (stride + 1)] !== 0) return null;
+    samples.set(inflated.subarray(row * (stride + 1) + 1, (row + 1) * (stride + 1)), row * stride);
+  }
+  return { width, height, channels, samples };
+};
+
+type ImagePayload = { bytes: Uint8Array; format: string } | { skip: string };
+
+const imagePayload = (doc: PDFDocument, stream: PDFRawStream): ImagePayload => {
+  const filters = filtersOf(stream.dict);
+  const mask = stream.dict.lookup(PDFName.of("ImageMask"));
+  if (mask instanceof PDFName && mask.asString() === "/true") {
+    return { skip: "it is a stencil mask, not a picture" };
+  }
+
+  if (filters.length === 1 && IMAGE_FORMAT[filters[0]]) {
+    const format = IMAGE_FORMAT[filters[0]];
+    const bytes = stream.contents.slice();
+    const prefix = IMAGE_MATCHERS[format];
+    if (bytes.length < prefix.length || !prefix.every((byte, index) => bytes[index] === byte)) {
+      return { skip: `its ${filters[0]} data is not a complete ${format.toUpperCase()} file` };
+    }
+    return { bytes, format };
+  }
+  if (filters.includes("DCTDecode") || filters.includes("JPXDecode")) {
+    return { skip: `its ${filters.join(" + ")} data is wrapped in another filter, so it is not a file on its own` };
+  }
+
+  const bits = numberIn(stream.dict, "BitsPerComponent");
+  const width = numberIn(stream.dict, "Width");
+  const height = numberIn(stream.dict, "Height");
+  if (bits !== 8 || width === null || height === null || width <= 0 || height <= 0) {
+    return { skip: "it is not an 8-bit bitmap with a pixel size this build can write" };
+  }
+  const channels = colorChannelsOf(doc, stream.dict);
+  if (!channels) return { skip: "its colour space would have to be converted to be written losslessly" };
+
+  let samples: Uint8Array;
+  try {
+    samples = decodePDFRawStream(stream).decode();
+  } catch {
+    return { skip: "its pixel data could not be decoded" };
+  }
+  const expected = width * height * channels;
+  if (samples.length !== expected) {
+    return { skip: `its pixel data is ${samples.length} bytes where ${expected} were expected` };
+  }
+  return { bytes: pngOf(width, height, channels, samples), format: "png" };
+};
+
+type ImageSpot = { page: number; position: number; stream: PDFRawStream; ref: string };
+
+// Images in the order a reader meets them: page by page, then in the order the page's
+// XObject dictionary lists them. Form XObjects (a page that draws a form containing the
+// pictures) are walked into, because the picture is still embedded in the page.
+const imagesOnPage = (doc: PDFDocument, page: PDFPage): ImageSpot[] => {
+  const spots: ImageSpot[] = [];
+  const seen = new Set<string>();
+  const walk = (resources: PDFDict | undefined, depth: number) => {
+    if (!resources || depth > 4) return;
+    const dictionary = resources.lookup(PDFName.of("XObject"), PDFDict);
+    if (!(dictionary instanceof PDFDict)) return;
+    for (const [name, entry] of dictionary.entries()) {
+      const stream = entry instanceof PDFRawStream ? entry : doc.context.lookup(entry);
+      if (!(stream instanceof PDFRawStream)) continue;
+      const ref = entry instanceof PDFRef ? entry.toString() : `${name.asString()}#${spots.length}`;
+      if (seen.has(ref)) continue;
+      seen.add(ref);
+      const subtype = stream.dict.lookup(PDFName.of("Subtype"));
+      const kind = subtype instanceof PDFName ? subtype.asString() : "";
+      if (kind === "/Image") {
+        spots.push({ page: 0, position: spots.length + 1, stream, ref });
+      } else if (kind === "/Form") {
+        walk(stream.dict.lookup(PDFName.of("Resources"), PDFDict) as PDFDict | undefined, depth + 1);
+      }
+    }
+  };
+  walk(page.node.Resources(), 0);
+  return spots;
+};
+
+const extractImages = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "extract-images");
+  if ("ok" in file) return file;
+
+  // The snapshot is the proof that runs at the end: the caller's bytes are compared with
+  // it and every output is built from a copy, never from a view into the input.
+  const before = file.bytes.slice();
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(before.slice(), { updateMetadata: false });
+  } catch (cause) {
+    // The class check covers pdf-lib's own error; the name/message checks cover a second
+    // copy of the package (one imported by a test, another bundled by Vite).
+    const encrypted =
+      cause instanceof EncryptedPDFError ||
+      (cause instanceof Error &&
+        (cause.name === "EncryptedPDFError" || cause.message.includes("is encrypted")));
+    if (encrypted) {
+      return failed(
+        "unreadable_pdf",
+        "this PDF is password-protected, so its images cannot be read; unlock it first and extract from the unlocked copy",
+      );
+    }
+    return unreadable(cause);
+  }
+
+  const total = doc.getPageCount();
+  const selected = (order.params as { pages?: unknown } | undefined)?.pages;
+  if (selected !== undefined && selectionOf(selected) === null) {
+    return failed("invalid_pages", "extract-images needs a page list or a {from, to} range, and nothing else was given");
+  }
+  const indexes = selectionOf(selected) ? indexesOf(selectionOf(selected)!, total) : doc.getPageIndices();
+  if (indexes.length === 0) {
+    return failed("invalid_pages", `none of the chosen pages exist in a ${total}-page PDF; no images were extracted`);
+  }
+
+  const spots: ImageSpot[] = [];
+  const pages = doc.getPages();
+  for (const index of indexes) {
+    const page = pages[index];
+    for (const spot of imagesOnPage(doc, page)) spots.push({ ...spot, page: index + 1 });
+  }
+  // imagePayload reports a page and position, so a skipped picture can be named.
+  const kept: { spot: ImageSpot; bytes: Uint8Array; format: string; softMask: boolean }[] = [];
+  const skipped: string[] = [];
+  for (const spot of spots) {
+    const payload = imagePayload(doc, spot.stream);
+    if ("skip" in payload) {
+      skipped.push(`page ${spot.page}, image ${spot.position}: skipped because ${payload.skip}`);
+      continue;
+    }
+    kept.push({ spot, bytes: payload.bytes, format: payload.format, softMask: spot.stream.dict.has(PDFName.of("SMask")) });
+  }
+
+  if (kept.length === 0) {
+    if (skipped.length > 0) {
+      return failed(
+        "unsupported_image_encoding",
+        `the chosen pages hold ${skipped.length} image${skipped.length === 1 ? "" : "s"}, but none of them can be written without changing it (${skipped.join("; ")}); no files were written`,
+      );
+    }
+    return failed(
+      "no_images",
+      `no embedded images were found on the chosen page${indexes.length === 1 ? "" : "s"} of this PDF; there is nothing to extract and no file was written`,
+    );
+  }
+
+  // Numbers are padded to the width of the largest one in this document, so the names
+  // sort as text in reading order (page-02 before page-10, not after it).
+  const pageWidth = String(Math.max(...kept.map((item) => item.spot.page))).length;
+  const perPage = new Map<number, number>();
+  for (const item of kept) perPage.set(item.spot.page, Math.max(perPage.get(item.spot.page) ?? 0, item.spot.position));
+  const imageWidth = String(Math.max(...perPage.values())).length;
+  const pad = (value: number, width: number) => String(value).padStart(width, "0");
+
+  const outputs: { name: string; bytes: Uint8Array }[] = [];
+  for (const item of kept) {
+    const name = `page-${pad(item.spot.page, pageWidth)}-image-${pad(item.spot.position, imageWidth)}.${item.format}`;
+    const prefix = IMAGE_MATCHERS[item.format];
+    if (!prefix.every((byte, index) => item.bytes[index] === byte)) {
+      return failed("image_unreadable", `${name} did not come out as a ${item.format.toUpperCase()} file; nothing was written`);
+    }
+    if (item.format === "png") {
+      const read = pngSamplesOf(item.bytes);
+      if (!read) return failed("image_unreadable", `${name} could not be read back as a PNG; nothing was written`);
+    }
+    outputs.push({ name, bytes: item.bytes });
+  }
+
+  if (!sameBytes(file.bytes, before)) {
+    return failed("input_mutated", "the input PDF changed while its images were read, so nothing was written");
+  }
+
+  const warnings = [`${outputs.length} image${outputs.length === 1 ? "" : "s"} written as the bytes stored in the PDF, page by page`];
+  for (const item of kept) {
+    if (item.softMask) {
+      warnings.push(`page ${item.spot.page}, image ${item.spot.position}: its soft mask is a separate image and is not applied`);
+    }
+  }
+  warnings.push(...skipped);
+  return { ok: true, verified: true, outputs, warnings };
+};
+
 const RUN = {
   merge,
   split,
@@ -1613,6 +1936,7 @@ const RUN = {
   editText,
   pdfToJson,
   autoRename,
+  extractImages,
 } as const;
 
 export const pdfEngine: Engine = {
