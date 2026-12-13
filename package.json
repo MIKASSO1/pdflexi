@@ -21,7 +21,7 @@
     "@huggingface/transformers": "^4.3.2",
     "@supabase/supabase-js": "^2.120.0",
     "fflate": "^0.8.4",
-    "lucide-react": "^0.468.0",
+    "lucide-react": "^1.89.0",
     "pako": "^1.0.11",
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.4.296",
