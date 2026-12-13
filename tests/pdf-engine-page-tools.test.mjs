@@ -68,9 +68,9 @@ test("split and rotate resolve to the pdf engine", () => {
     assert.equal(pdfEngine.supports(capability), true, `${id} is supported`);
   }
   assert.equal(
-    pdfEngine.supports(menu.get("batch-stamp")),
+    pdfEngine.supports(menu.get("redact-basic")),
     false,
-    "batch-stamp is still unimplemented",
+    "redact-basic is still unimplemented",
   );
 });
 
@@ -330,9 +330,9 @@ test("an angle the engine does not accept is rejected", async () => {
 
 test("an op the pdf engine does not implement returns unsupported_op", async () => {
   const result = await pdfEngine.execute({
-    capability: { id: "batch-stamp", engine: "pdf", op: "batchStamp" },
+    capability: { id: "redact-basic", engine: "pdf", op: "redactBasic" },
     order: {
-      capabilityId: "batch-stamp",
+      capabilityId: "redact-basic",
       params: { files: [] },
       provenance: "direct",
     },

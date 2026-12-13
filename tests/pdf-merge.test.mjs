@@ -65,9 +65,9 @@ test("pdf capabilities the engine does not implement resolve as unavailable", as
   const compress = menu.get("compress");
   assert.equal(compress.engine, "pdf");
   assert.equal(resolveEngine(compress)?.id, "pdf");
-  const stamp = menu.get("batch-stamp");
-  assert.equal(stamp.engine, "pdf");
-  assert.equal(resolveEngine(stamp), undefined);
+  const redact = menu.get("redact-basic");
+  assert.equal(redact.engine, "pdf");
+  assert.equal(resolveEngine(redact), undefined);
 });
 
 test("the page tools are bound to the same engine", () => {

@@ -19,27 +19,28 @@ A check that fails returns `ok: false` with a code, never a half-written file.
 
 ## The operations
 
-| Contract id            | Op                   | Takes                          | Refuses                                                                    |
-| ---------------------- | -------------------- | ------------------------------ | -------------------------------------------------------------------------- |
-| `merge`                | `merge`              | 2+ PDFs                        | fewer than two                                                             |
-| `split`                | `split`              | one PDF, pages or `each`       | a range outside the document                                               |
-| `rotate`               | `rotate`             | one PDF, pages, 90/180/270     | any other angle                                                            |
-| `watermark`            | `watermark`          | one PDF, text (100 chars)      | empty or over-long text                                                    |
-| `page-numbers`         | `pageNumbers`        | one PDF                        | a zero-page document                                                       |
-| `repair`               | `repair`             | one PDF                        | a file pdf-lib cannot parse                                                |
-| `jpg-to-pdf`           | `imagesToPdf`        | images in reading order        | bytes that are not PNG or JPEG                                             |
-| `pdf-to-jpg`           | `pdfToImages`        | one PDF                        | a page pdf.js cannot render                                                |
-| `delete-pages`         | `deletePages`        | one PDF, pages                 | deleting every page                                                        |
-| `reorder`              | `reorder`            | one PDF, full 1..n order       | a partial or duplicated order                                              |
-| `sign`                 | `sign`               | one PDF, signature text        | empty text, a page out of range                                            |
-| `compress`             | `compress`           | one PDF, level low/medium/high | a zero-page document                                                       |
-| `protect`              | `protect`            | one PDF, password              | an already-encrypted file, a password outside 1..128 characters            |
-| `unlock`               | `unlock`             | one PDF, its password          | an unencrypted file, the wrong password                                    |
-| `edit-text`            | `editText`           | one PDF, find and replace text | an empty replacement, text it cannot find, an encoding that cannot hold it |
-| `pdf-to-json`          | `pdfToJson`          | one PDF, pages or none         | a file that is not a PDF, a page set with no text layer                    |
-| `auto-rename`          | `autoRename`         | one PDF                        | a file that is not a PDF, a document with no title, text or usable name    |
-| `extract-images`       | `extractImages`      | one PDF, pages or none         | a file that is not a PDF, a page set with no image                         |
-| `extract-tables-basic` | `extractTablesBasic` | one PDF, pages or none         | a file that is not a PDF, a page set with no table structure               |
+| Contract id            | Op                   | Takes                           | Refuses                                                                    |
+| ---------------------- | -------------------- | ------------------------------- | -------------------------------------------------------------------------- |
+| `merge`                | `merge`              | 2+ PDFs                         | fewer than two                                                             |
+| `split`                | `split`              | one PDF, pages or `each`        | a range outside the document                                               |
+| `rotate`               | `rotate`             | one PDF, pages, 90/180/270      | any other angle                                                            |
+| `watermark`            | `watermark`          | one PDF, text (100 chars)       | empty or over-long text                                                    |
+| `page-numbers`         | `pageNumbers`        | one PDF                         | a zero-page document                                                       |
+| `repair`               | `repair`             | one PDF                         | a file pdf-lib cannot parse                                                |
+| `jpg-to-pdf`           | `imagesToPdf`        | images in reading order         | bytes that are not PNG or JPEG                                             |
+| `pdf-to-jpg`           | `pdfToImages`        | one PDF                         | a page pdf.js cannot render                                                |
+| `delete-pages`         | `deletePages`        | one PDF, pages                  | deleting every page                                                        |
+| `reorder`              | `reorder`            | one PDF, full 1..n order        | a partial or duplicated order                                              |
+| `sign`                 | `sign`               | one PDF, signature text         | empty text, a page out of range                                            |
+| `compress`             | `compress`           | one PDF, level low/medium/high  | a zero-page document                                                       |
+| `protect`              | `protect`            | one PDF, password               | an already-encrypted file, a password outside 1..128 characters            |
+| `unlock`               | `unlock`             | one PDF, its password           | an unencrypted file, the wrong password                                    |
+| `edit-text`            | `editText`           | one PDF, find and replace text  | an empty replacement, text it cannot find, an encoding that cannot hold it |
+| `pdf-to-json`          | `pdfToJson`          | one PDF, pages or none          | a file that is not a PDF, a page set with no text layer                    |
+| `auto-rename`          | `autoRename`         | one PDF                         | a file that is not a PDF, a document with no title, text or usable name    |
+| `extract-images`       | `extractImages`      | one PDF, pages or none          | a file that is not a PDF, a page set with no image                         |
+| `extract-tables-basic` | `extractTablesBasic` | one PDF, pages or none          | a file that is not a PDF, a page set with no table structure               |
+| `batch-stamp`          | `batchStamp`         | 1..10 PDFs, text and full style | a file that is not a PDF, a style value the page cannot hold               |
 
 The operations that act on one existing document — `split`, `compress`, `delete-pages`,
 `rotate`, `reorder`, `watermark`, `page-numbers`, `protect`, `unlock`, `sign`, `repair`,
@@ -336,6 +337,68 @@ The written JSON is parsed back before it is handed over: the schema marker must
 every table found must still be there, and every table must still hold at least two rows of
 at least two cells with a text string each. A failure is `json_invalid` with no output.
 
+## batch-stamp
+
+One run, one to ten documents, the same text on every page of each of them. Nothing is
+chosen for the caller: the order carries the text and the whole style, and each value is
+applied as given.
+
+| parameter  | accepted values                                                                                                        | refused with       |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------- | ------------------ |
+| `text`     | 1 to 120 characters, spaces alone are not a text                                                                       | `invalid_text`     |
+| `position` | `top-left` `top-center` `top-right` `middle-left` `center` `middle-right` `bottom-left` `bottom-center` `bottom-right` | `invalid_position` |
+| `size`     | a whole number of points, 6 to 144                                                                                     | `invalid_size`     |
+| `opacity`  | 0.05 to 1, where 1 is solid                                                                                            | `invalid_opacity`  |
+| `color`    | `#RRGGBB`                                                                                                              | `invalid_color`    |
+| `rotation` | 0, 90, 180 or 270 degrees                                                                                              | `invalid_rotation` |
+
+The text box is placed inside a 24-point margin on every side: the chosen corner or edge
+touches that margin, and a turned box (90 or 270 degrees) keeps the same place after its
+width and height swap. If the page cannot hold the requested size at that place, the run is
+refused with `stamp_too_wide`; the stamp is never shrunk or clipped to fit.
+
+Limits in this version, stated so they are not discovered later:
+
+- **the colour is `#RRGGBB` only**; `#FFF`, a colour name or any other notation raises
+  `invalid_color`;
+- **the margin is a fixed 24 points** on every side, not a parameter, and a page too small
+  for the requested size is refused with `stamp_too_wide`, never shrunk or clipped;
+- **the stamp is Latin text only in this version**: the built-in font has a single-byte
+  encoding, so Arabic, Hebrew or any other script — and any character outside that
+  encoding — raises `unencodable_text` instead of writing a wrong glyph. Stamping in
+  Arabic is deferred to an independent batch and is not handled here;
+- **no image or logo stamp, and no different text or place per page** in this version:
+  those are separate capabilities, not hidden options of this one.
+
+What the output is:
+
+- the name is the input's stem plus `-stamped.pdf`; two inputs with the same stem are
+  numbered `-2`, `-3` in input order, so a batch never hands out two files with one name;
+- the stamp is a new text object drawn over each page, beside the text already there: no
+  original text is edited, nothing is flattened, and the original stays selectable;
+- every output is opened again before it is handed over: the page count must be unchanged
+  and every page's content stream must carry the stamp's encoded text, otherwise
+  (`page_count_mismatch`, `stamp_missing`, `stamp_unverified`) nothing is written;
+- the run is all or nothing: one unreadable document in the batch stops the whole run and
+  no file is handed back, not even the documents that would have been fine.
+
+The original never changes: every document is read from a copy of its bytes and the
+caller's buffers are compared with a snapshot at the end, so a difference is
+`input_mutated` with no output.
+
+When it refuses, it writes nothing:
+
+- no file, or more than ten, raises `invalid_files`;
+- a file pdf-lib cannot parse raises `unreadable_pdf`;
+- a password-protected file raises `unreadable_pdf` with a message saying to unlock it first
+  and stamp the unlocked copy;
+- a document with no pages raises `empty_document`;
+- text the built-in font cannot draw (anything outside its single-byte encoding) raises
+  `unencodable_text` rather than writing a wrong glyph.
+
+What it does not do: no image or logo stamp, no different text or place per page, no
+edit of the existing text, and no model is called, so the same order gives the same bytes.
+
 ## Two libraries, one boundary
 
 `pdf-lib` 1.17 does not write AES-256; `@cantoo/pdf-lib` 2.11 does. They are separate
@@ -356,7 +419,7 @@ input, not engine code.
 ## Expanding to convert, ocr and ai
 
 The contract already lists three more engines (`convert`, `ocr`, `ai`) and thirty-odd
-capabilities that resolve to them. The PDF engine holds nineteen of them. Adding a new
+capabilities that resolve to them. The PDF engine holds twenty of them. Adding a new
 operation means:
 
 1. Declare or reuse the capability in `contract.mjs` (`engine`, `op`, `output`, `params`).
@@ -366,8 +429,7 @@ operation means:
    re-open the output and return `verified: true` only if it matches.
 4. Add it to `RUN` and cover it in `tests/pdf-engine-*.test.mjs` with a real file.
 
-The same shape covers the remaining PDF capabilities (`batch-stamp`,
-`extract-tables-basic`, `extract-images`, `redact-basic`). `edit-text` is
+The same shape covers the remaining PDF capability (`redact-basic`). `edit-text` is
 done this way and stays in the pdf engine, because deterministic find-and-replace needs no
 model; the understood-in-words version, `edit-text-ai`, belongs to `ai` and is not built.
 `ocr` and `ai` are separate engines

@@ -7,6 +7,7 @@ import {
   PDFPage,
   PDFRawStream,
   PDFRef,
+  type PDFFont,
   StandardFonts,
   decodePDFRawStream,
   degrees,
@@ -42,6 +43,7 @@ const OPS = [
   "autoRename",
   "extractImages",
   "extractTablesBasic",
+  "batchStamp",
 ] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
@@ -2224,6 +2226,238 @@ const extractTablesBasic = async (order: Order): Promise<EngineResult> => {
   return { ok: true, verified: true, outputs: [{ name, bytes }], warnings };
 };
 
+// ---- batch-stamp ----------------------------------------------------------
+// One run, one to ten documents, the same text on every page of each of them. The stamp is
+// a new text object drawn over the pages: the existing text is not edited and nothing is
+// flattened, so the original stays selectable. Every input is read from a copy, and the
+// caller's buffers are compared with a snapshot at the end, so a run that would change an
+// input writes nothing at all. No model is called: the same input gives the same output.
+
+const BATCH_LIMIT = 10;
+const STAMP_MARGIN = 24;
+const STAMP_TEXT_LIMIT = 120;
+const STAMP_SIZE_MIN = 6;
+const STAMP_SIZE_MAX = 144;
+const STAMP_OPACITY_MIN = 0.05;
+const STAMP_POSITIONS = [
+  "top-left",
+  "top-center",
+  "top-right",
+  "middle-left",
+  "center",
+  "middle-right",
+  "bottom-left",
+  "bottom-center",
+  "bottom-right",
+] as const;
+const STAMP_ROTATIONS = [0, 90, 180, 270] as const;
+const STAMP_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+type StampStyle = {
+  text: string;
+  position: (typeof STAMP_POSITIONS)[number];
+  size: number;
+  opacity: number;
+  color: [number, number, number];
+  hex: string;
+  rotation: (typeof STAMP_ROTATIONS)[number];
+};
+
+// Every style value is read from the order and applied as given: nothing here chooses a
+// size, a colour or a place for the caller, and an unusable value is refused, not corrected.
+const stampStyleOf = (params: Record<string, unknown> | undefined): StampStyle | EngineResult => {
+  const text = typeof params?.text === "string" ? params.text.trim() : "";
+  if (text.length === 0) {
+    return failed("invalid_text", "a stamp needs a text of 1 to 120 characters; spaces alone are not a stamp, so nothing was written");
+  }
+  if (text.length > STAMP_TEXT_LIMIT) {
+    return failed("invalid_text", `the stamp text is ${text.length} characters and at most ${STAMP_TEXT_LIMIT} fit; nothing was written`);
+  }
+  const position = params?.position;
+  if (!STAMP_POSITIONS.includes(position as StampStyle["position"])) {
+    return failed("invalid_position", `the stamp position must be one of: ${STAMP_POSITIONS.join(", ")}; nothing was written`);
+  }
+  const size = params?.size;
+  if (!Number.isInteger(size) || (size as number) < STAMP_SIZE_MIN || (size as number) > STAMP_SIZE_MAX) {
+    return failed("invalid_size", `the stamp size must be a whole number of points from ${STAMP_SIZE_MIN} to ${STAMP_SIZE_MAX}; nothing was written`);
+  }
+  const opacity = params?.opacity;
+  if (typeof opacity !== "number" || !Number.isFinite(opacity) || opacity < STAMP_OPACITY_MIN || opacity > 1) {
+    return failed("invalid_opacity", `the stamp opacity must be a number from ${STAMP_OPACITY_MIN} to 1, where 1 is solid; nothing was written`);
+  }
+  const color = params?.color;
+  if (typeof color !== "string" || !STAMP_COLOR.test(color)) {
+    return failed("invalid_color", "the stamp colour must be #RRGGBB, for example #C0392B; nothing was written");
+  }
+  const rotation = params?.rotation;
+  if (!STAMP_ROTATIONS.includes(rotation as StampStyle["rotation"])) {
+    return failed("invalid_rotation", `the stamp rotation must be one of: ${STAMP_ROTATIONS.join(", ")} degrees; nothing was written`);
+  }
+  const picked = color.slice(1);
+  return {
+    text,
+    position: position as StampStyle["position"],
+    size: size as number,
+    opacity,
+    color: [
+      parseInt(picked.slice(0, 2), 16) / 255,
+      parseInt(picked.slice(2, 4), 16) / 255,
+      parseInt(picked.slice(4, 6), 16) / 255,
+    ],
+    rotation: rotation as StampStyle["rotation"],
+    hex: `#${picked.toUpperCase()}`,
+  };
+};
+
+// "<stem>-stamped.pdf" for each input, in input order. Two inputs with the same stem are
+// numbered -2, -3 in that order, so the batch never hands out two files with one name.
+const stampedNames = (files: PdfInput[]): string[] | EngineResult => {
+  const stems = files.map((file) => cleanNameStem(originalStem(file.name)).stem);
+  if (stems.some((stem) => !isNameStem(stem))) {
+    return failed("invalid_files", "every file in a batch needs a name with letters or digits in it, so its output can be named; nothing was written");
+  }
+  const seen = new Map<string, number>();
+  return stems.map((stem) => {
+    const count = (seen.get(stem) ?? 0) + 1;
+    seen.set(stem, count);
+    return `${stem}${count > 1 ? `-${count}` : ""}-stamped.pdf`;
+  });
+};
+
+// The text box is placed inside the page margins with the baseline shifted so the turned
+// box keeps the place it was asked for. It refuses rather than shrink or clip: a stamp the
+// page cannot hold is the caller's decision, not something to guess.
+const stampPage = (page: PDFPage, font: PDFFont, style: StampStyle): boolean => {
+  const width = font.widthOfTextAtSize(style.text, style.size);
+  const height = style.size;
+  const turned = style.rotation === 90 || style.rotation === 270;
+  const boxWidth = turned ? height : width;
+  const boxHeight = turned ? width : height;
+  const pageWidth = page.getWidth();
+  const pageHeight = page.getHeight();
+  if (boxWidth > pageWidth - 2 * STAMP_MARGIN || boxHeight > pageHeight - 2 * STAMP_MARGIN) return false;
+  const column = style.position.endsWith("left") ? 0 : style.position.endsWith("right") ? 2 : 1;
+  const row = style.position.startsWith("top") ? 2 : style.position.startsWith("bottom") ? 0 : 1;
+  const left =
+    column === 0 ? STAMP_MARGIN : column === 2 ? pageWidth - STAMP_MARGIN - boxWidth : (pageWidth - boxWidth) / 2;
+  const bottom =
+    row === 0 ? STAMP_MARGIN : row === 2 ? pageHeight - STAMP_MARGIN - boxHeight : (pageHeight - boxHeight) / 2;
+  const x = style.rotation === 90 ? left + height : style.rotation === 180 ? left + width : left;
+  const y = style.rotation === 180 ? bottom + height : style.rotation === 270 ? bottom + width : bottom;
+  page.drawText(style.text, {
+    x,
+    y,
+    size: style.size,
+    font,
+    color: rgb(...style.color),
+    opacity: style.opacity,
+    rotate: degrees(style.rotation),
+  });
+  return true;
+};
+
+const batchStamp = async (order: Order): Promise<EngineResult> => {
+  const files = inputsOf(order);
+  if (files.length === 0) {
+    return failed("invalid_files", "batch-stamp needs one to ten PDFs and none were given; nothing was written");
+  }
+  if (files.length > BATCH_LIMIT) {
+    return failed("invalid_files", `${files.length} files were given and at most ${BATCH_LIMIT} fit in one run; nothing was written`);
+  }
+  const style = stampStyleOf(order.params as Record<string, unknown> | undefined);
+  if ("ok" in style) return style;
+  const names = stampedNames(files);
+  if ("ok" in names) return names;
+
+  // The snapshot is the promise kept at the end: no caller buffer is ever opened for writing.
+  const before = files.map((file) => file.bytes.slice());
+  const outputs: { name: string; bytes: Uint8Array }[] = [];
+  const warnings: string[] = [];
+
+  for (let index = 0; index < files.length; index += 1) {
+    const source = before[index].slice();
+    let doc: PDFDocument;
+    try {
+      doc = await PDFDocument.load(source, { updateMetadata: false });
+    } catch (cause) {
+      const encrypted =
+        cause instanceof EncryptedPDFError ||
+        (cause instanceof Error && (cause.name === "EncryptedPDFError" || /encrypt/i.test(cause.message)));
+      if (encrypted) {
+        return failed(
+          "unreadable_pdf",
+          `${names[index]} comes from a password-protected PDF, so it cannot be stamped; unlock it first and stamp the unlocked copy, nothing was written`,
+        );
+      }
+      return unreadable(cause);
+    }
+
+    const total = doc.getPageCount();
+    if (total === 0) {
+      return failed("empty_document", `${names[index]} comes from a PDF with no pages, so there is nothing to stamp; nothing was written`);
+    }
+
+    let font: PDFFont;
+    let token: string;
+    try {
+      font = await doc.embedFont(StandardFonts.Helvetica);
+      // The encoded form is what the page will carry; it is looked for again after saving.
+      token = font.encodeText(style.text).toString();
+    } catch (cause) {
+      const message = cause instanceof Error ? cause.message : "the stamp text could not be drawn";
+      return failed("unencodable_text", `the stamp text cannot be drawn with the built-in font, so nothing was written: ${message}`);
+    }
+
+    for (const [pageNumber, page] of doc.getPages().entries()) {
+      if (!stampPage(page, font, style)) {
+        return failed(
+          "stamp_too_wide",
+          `page ${pageNumber + 1} of ${names[index]} cannot hold a ${style.size}-point stamp with ${STAMP_MARGIN}-point margins at this position and rotation, and the stamp is not shrunk or clipped; nothing was written`,
+        );
+      }
+    }
+
+    let bytes: Uint8Array;
+    try {
+      bytes = await doc.save();
+    } catch (cause) {
+      return unreadable(cause);
+    }
+
+    // Read back as a file, not trusted as bytes: the page count must be unchanged and every
+    // page's content stream must carry the stamp's encoded text.
+    let check: PDFDocument;
+    try {
+      check = await PDFDocument.load(bytes);
+    } catch (cause) {
+      return failed("stamp_unreadable", `${names[index]} could not be read back after stamping, so nothing was written: ${cause instanceof Error ? cause.message : "unknown reason"}`);
+    }
+    if (check.getPageCount() !== total) {
+      return failed("page_count_mismatch", `${names[index]} came back with ${check.getPageCount()} pages instead of ${total}, so nothing was written`);
+    }
+    for (const [pageNumber, page] of check.getPages().entries()) {
+      const contents = decodedContents(check, page);
+      if (contents === null || contents === "unsupported") {
+        return failed("stamp_unverified", `the content stream of page ${pageNumber + 1} in ${names[index]} could not be read back, so the stamp is not confirmed; nothing was written`);
+      }
+      if (!new TextDecoder("latin1").decode(contents).includes(token)) {
+        return failed("stamp_missing", `the stamp did not land on page ${pageNumber + 1} of ${names[index]}, so nothing was written`);
+      }
+    }
+    outputs.push({ name: names[index], bytes });
+  }
+
+  if (files.some((file, index) => !sameBytes(file.bytes, before[index]))) {
+    return failed("input_mutated", "an input PDF changed while the batch was stamped, so nothing was written");
+  }
+
+  warnings.unshift(
+    `${outputs.length} document${outputs.length === 1 ? "" : "s"} stamped with the same text on every page`,
+    `the stamp is a new text object at ${style.position}, ${style.size} points, ${Math.round(style.opacity * 100)}% opacity, ${style.hex} and ${style.rotation} degrees: no original text was edited and nothing was flattened`,
+  );
+  return { ok: true, verified: true, outputs, warnings };
+};
+
 const RUN = {
   merge,
   split,
@@ -2244,6 +2478,7 @@ const RUN = {
   autoRename,
   extractImages,
   extractTablesBasic,
+  batchStamp,
 } as const;
 
 export const pdfEngine: Engine = {
