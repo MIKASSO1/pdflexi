@@ -18,22 +18,23 @@ A check that fails returns `ok: false` with a code, never a half-written file.
 
 ## The operations
 
-| Contract id    | Op            | Takes                          | Refuses                                                         |
-| -------------- | ------------- | ------------------------------ | --------------------------------------------------------------- |
-| `merge`        | `merge`       | 2+ PDFs                        | fewer than two                                                  |
-| `split`        | `split`       | one PDF, pages or `each`       | a range outside the document                                    |
-| `rotate`       | `rotate`      | one PDF, pages, 90/180/270     | any other angle                                                 |
-| `watermark`    | `watermark`   | one PDF, text (100 chars)      | empty or over-long text                                         |
-| `page-numbers` | `pageNumbers` | one PDF                        | a zero-page document                                            |
-| `repair`       | `repair`      | one PDF                        | a file pdf-lib cannot parse                                     |
-| `jpg-to-pdf`   | `imagesToPdf` | images in reading order        | bytes that are not PNG or JPEG                                  |
-| `pdf-to-jpg`   | `pdfToImages` | one PDF                        | a page pdf.js cannot render                                     |
-| `delete-pages` | `deletePages` | one PDF, pages                 | deleting every page                                             |
-| `reorder`      | `reorder`     | one PDF, full 1..n order       | a partial or duplicated order                                   |
-| `sign`         | `sign`        | one PDF, signature text        | empty text, a page out of range                                 |
-| `compress`     | `compress`    | one PDF, level low/medium/high | a zero-page document                                            |
-| `protect`      | `protect`     | one PDF, password              | an already-encrypted file, a password outside 1..128 characters |
-| `unlock`       | `unlock`      | one PDF, its password          | an unencrypted file, the wrong password                         |
+| Contract id    | Op            | Takes                          | Refuses                                                                    |
+| -------------- | ------------- | ------------------------------ | -------------------------------------------------------------------------- |
+| `merge`        | `merge`       | 2+ PDFs                        | fewer than two                                                             |
+| `split`        | `split`       | one PDF, pages or `each`       | a range outside the document                                               |
+| `rotate`       | `rotate`      | one PDF, pages, 90/180/270     | any other angle                                                            |
+| `watermark`    | `watermark`   | one PDF, text (100 chars)      | empty or over-long text                                                    |
+| `page-numbers` | `pageNumbers` | one PDF                        | a zero-page document                                                       |
+| `repair`       | `repair`      | one PDF                        | a file pdf-lib cannot parse                                                |
+| `jpg-to-pdf`   | `imagesToPdf` | images in reading order        | bytes that are not PNG or JPEG                                             |
+| `pdf-to-jpg`   | `pdfToImages` | one PDF                        | a page pdf.js cannot render                                                |
+| `delete-pages` | `deletePages` | one PDF, pages                 | deleting every page                                                        |
+| `reorder`      | `reorder`     | one PDF, full 1..n order       | a partial or duplicated order                                              |
+| `sign`         | `sign`        | one PDF, signature text        | empty text, a page out of range                                            |
+| `compress`     | `compress`    | one PDF, level low/medium/high | a zero-page document                                                       |
+| `protect`      | `protect`     | one PDF, password              | an already-encrypted file, a password outside 1..128 characters            |
+| `unlock`       | `unlock`      | one PDF, its password          | an unencrypted file, the wrong password                                    |
+| `edit-text`    | `editText`    | one PDF, find and replace text | an empty replacement, text it cannot find, an encoding that cannot hold it |
 
 The six single-input operations that act on an existing document — `compress`,
 `delete-pages`, `reorder`, `sign`, `protect`, `unlock` — declare `files` (1..1, required)
@@ -95,6 +96,36 @@ complete. Trees the source did not have are reported as left behind, not as copi
 
 Still lost: page annotations, which the page copy drops. Recorded in `docs/TECH_DEBT.md`.
 
+## Edit text
+
+`edit-text` replaces exact text: `find` (1..200 chars) with `replace` (1..200 chars),
+optionally limited to `pages`. An empty `replace` is refused as `invalid_param`: removing
+text is an explicit operation of its own, never the by-product of an empty field. It is free
+and local, `requiresAi: false` — a plain string substitution needs no model. The deciding
+document is `docs/edit-text-decision.md`; the AI twin, `edit-text-ai`, is designed there and
+not built yet.
+
+What it does: for each chosen page it decodes the content stream (Flate or uncompressed),
+tokenizes it just far enough to find the strings that are operands of `Tj`, `TJ`, `'` and
+`"`, decodes each as UTF-16BE when it carries that BOM and as Latin-1 otherwise, and
+replaces the target inside those strings with the same string type it found (literal or
+hex). Pages it changed are written back as one Flate stream; pages it did not change are
+left exactly as they were. The input file is never modified; the output is a new PDF.
+
+What it does not do: it does not re-flow, re-wrap or resize text, does not change fonts,
+and does not guess — a phrase split across two text-showing operators, or one stored in an
+encoding that cannot express the replacement, is refused (`text_not_found`,
+`unsupported_encoding`) rather than half-edited. A content stream it cannot decode raises
+`unsupported_content`. After saving, the new file is re-opened and its text layer read with
+pdf.js: if the old text is still there or the replacement is not, the result is
+`edit_failed` and no file is returned.
+
+The read-back points pdf.js at the standard-font and cMap files that ship with the app
+(`public/pdfjs/` in the browser, `node_modules/pdfjs-dist/` under Node) instead of letting
+it fetch them on demand. That is not a performance detail: pdf.js maps a non-embedded
+standard font differently while that data is missing, so the same file could read back as
+edited on one run and unedited on the next.
+
 ## Two libraries, one boundary
 
 `pdf-lib` 1.17 does not write AES-256; `@cantoo/pdf-lib` 2.11 does. They are separate
@@ -126,7 +157,9 @@ operation means:
 4. Add it to `RUN` and cover it in `tests/pdf-engine-*.test.mjs` with a real file.
 
 The same shape covers the remaining PDF capabilities (`batch-stamp`, `auto-rename`,
-`pdf-to-json`, `extract-tables-basic`, `extract-images`, `redact-basic`). `edit-text`
-needs a model call and therefore belongs to `ai`. `ocr` and `ai` are separate engines
+`pdf-to-json`, `extract-tables-basic`, `extract-images`, `redact-basic`). `edit-text` is
+done this way and stays in the pdf engine, because deterministic find-and-replace needs no
+model; the understood-in-words version, `edit-text-ai`, belongs to `ai` and is not built.
+`ocr` and `ai` are separate engines
 behind the same dispatcher: they take the same order and return the same `EngineResult`,
 so nothing above the engine changes when they are added.
