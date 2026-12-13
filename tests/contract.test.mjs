@@ -507,7 +507,9 @@ const SINGLE_FILE_PDF_TOOLS = {
   "auto-rename": {},
   "extract-images": {},
   "extract-tables-basic": {},
-  "redact-basic": { patterns: { email: true } },
+  "redact-basic": {
+    rects: [{ page: 1, x: 10, y: 10, width: 100, height: 20 }],
+  },
   "edit-text": { find: "ACME", replace: "Beta" },
 };
 

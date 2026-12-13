@@ -15,6 +15,7 @@ import {
   rgb,
 } from "pdf-lib";
 import { PdfCryptoError, protectPdf, unlockPdf } from "./pdfCrypto.ts";
+import { Encodings, Font as StandardFontMetrics, FontNames } from "@pdf-lib/standard-fonts";
 import type { Engine, EngineResult, Order } from "../capabilities/contract.mjs";
 import { renderPdfPagesToJpeg } from "./pdfPageRenderer.ts";
 import pako from "pako";
@@ -22,6 +23,27 @@ import zlib from "node:zlib";
 
 type PdfInput = { name?: string; bytes: Uint8Array };
 type PageSelection = number[] | { from: number; to: number };
+
+const hasEncryptionDictionary = (bytes: Uint8Array): boolean =>
+  /\/Encrypt\s+\d+\s+\d+\s+R/.test(new TextDecoder("latin1").decode(bytes));
+
+// pdf-lib warns on its own channel ("Trying to parse invalid object") before it throws on a
+// file whose cross-reference table is missing, so a truncated file is refused here instead of
+// being handed to the parser.
+const completePdfOrNull = (bytes: Uint8Array): Error | null => {
+  const text = new TextDecoder("latin1").decode(bytes);
+  if (!text.slice(0, 1024).includes("%PDF-")) return new Error("the file does not start with a PDF header");
+  if (!/startxref\s+\d+/.test(text.slice(Math.max(0, text.length - 2048)))) {
+    return new Error("the file is not a complete PDF: its cross-reference table is missing");
+  }
+  return null;
+};
+
+const loadPdf = (bytes: Uint8Array, options?: Parameters<typeof PDFDocument.load>[1]) => {
+  const broken = completePdfOrNull(bytes);
+  if (broken) return Promise.reject(broken);
+  return hasEncryptionDictionary(bytes) ? Promise.reject(new EncryptedPDFError()) : PDFDocument.load(bytes, options);
+};
 
 const OPS = [
   "merge",
@@ -44,6 +66,7 @@ const OPS = [
   "extractImages",
   "extractTablesBasic",
   "batchStamp",
+  "redactBasic",
 ] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
@@ -95,7 +118,7 @@ const indexesOf = (selection: PageSelection, total: number): number[] => {
 
 const verifyPages = async (doc: PDFDocument, expectedPages: number): Promise<EngineResult> => {
   const bytes = await doc.save();
-  const check = await PDFDocument.load(bytes);
+  const check = await loadPdf(bytes);
   if (check.getPageCount() !== expectedPages) {
     return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${expectedPages}`);
   }
@@ -112,7 +135,7 @@ const merge = async (order: Order): Promise<EngineResult> => {
   let expectedPages = 0;
   try {
     for (const file of files) {
-      const source = await PDFDocument.load(file.bytes);
+      const source = await loadPdf(file.bytes);
       const pages = await merged.copyPages(source, source.getPageIndices());
       for (const page of pages) merged.addPage(page);
       expectedPages += source.getPageCount();
@@ -130,7 +153,7 @@ const split = async (order: Order): Promise<EngineResult> => {
 
   let source: PDFDocument;
   try {
-    source = await PDFDocument.load(file.bytes);
+    source = await loadPdf(file.bytes);
   } catch (cause) {
     return unreadable(cause);
   }
@@ -189,7 +212,7 @@ const rotate = async (order: Order): Promise<EngineResult> => {
 
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(file.bytes);
+    doc = await loadPdf(file.bytes);
   } catch (cause) {
     return unreadable(cause);
   }
@@ -207,7 +230,7 @@ const rotate = async (order: Order): Promise<EngineResult> => {
   }
 
   const bytes = await doc.save();
-  const check = await PDFDocument.load(bytes);
+  const check = await loadPdf(bytes);
   if (check.getPageCount() !== total) {
     return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${total}`);
   }
@@ -232,7 +255,7 @@ const watermark = async (order: Order): Promise<EngineResult> => {
 
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(file.bytes);
+    doc = await loadPdf(file.bytes);
   } catch (cause) {
     return unreadable(cause);
   }
@@ -269,7 +292,7 @@ const pageNumbers = async (order: Order): Promise<EngineResult> => {
 
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(file.bytes);
+    doc = await loadPdf(file.bytes);
   } catch (cause) {
     return unreadable(cause);
   }
@@ -299,7 +322,7 @@ const repair = async (order: Order): Promise<EngineResult> => {
 
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(file.bytes);
+    doc = await loadPdf(file.bytes);
   } catch (cause) {
     return unreadable(cause);
   }
@@ -349,7 +372,7 @@ const imagesToPdf = async (order: Order): Promise<EngineResult> => {
 
   const bytes = await doc.save();
   if (bytes.length === 0) return failed("empty_output", "the image PDF came back empty");
-  const check = await PDFDocument.load(bytes);
+  const check = await loadPdf(bytes);
   if (check.getPageCount() !== files.length) {
     return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${files.length}`);
   }
@@ -425,7 +448,7 @@ const messageOfCause = (cause: unknown, fallback: string): string =>
 
 const loadOrFail = async (bytes: Uint8Array): Promise<PDFDocument | EngineResult> => {
   try {
-    return await PDFDocument.load(bytes);
+    return await loadPdf(bytes);
   } catch (cause) {
     return unreadable(cause);
   }
@@ -485,7 +508,7 @@ const reorder = async (order: Order): Promise<EngineResult> => {
 
   const check = await verifyPages(rebuilt, total);
   if (!check.ok) return check;
-  const widths = (await PDFDocument.load(check.outputs[0] as Uint8Array)).getPages().map((page) => page.getWidth());
+  const widths = (await loadPdf(check.outputs[0] as Uint8Array)).getPages().map((page) => page.getWidth());
   const expected = wanted.map((page) => doc.getPage(page - 1).getWidth());
   if (widths.some((width, index) => Math.abs(width - expected[index]) > 0.01)) {
     return failed("order_mismatch", "the rebuilt document did not keep the requested page order");
@@ -644,7 +667,7 @@ const compress = async (order: Order): Promise<EngineResult> => {
   const bytes = await doc.save({ useObjectStreams: true });
   if (bytes.length === 0) return failed("empty_output", "the compressed document came back empty");
 
-  const check = await PDFDocument.load(bytes);
+  const check = await loadPdf(bytes);
   if (check.getPageCount() !== total) {
     return failed("page_count_mismatch", `the output has ${check.getPageCount()} pages, expected ${total}`);
   }
@@ -1135,7 +1158,7 @@ const editText = async (order: Order): Promise<EngineResult> => {
 
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(file.bytes.slice());
+    doc = await loadPdf(file.bytes.slice());
   } catch (cause) {
     return unreadable(cause);
   }
@@ -1328,7 +1351,7 @@ const pdfToJson = async (order: Order): Promise<EngineResult> => {
   // JSON must report what the file says, and two runs must agree.
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(file.bytes.slice(), { updateMetadata: false });
+    doc = await loadPdf(file.bytes.slice(), { updateMetadata: false });
   } catch (cause) {
     return unreadable(cause);
   }
@@ -1534,7 +1557,7 @@ const autoRename = async (order: Order): Promise<EngineResult> => {
   // The copy is what pdf-lib reads; the caller's buffer is never opened for writing.
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(file.bytes.slice(), { updateMetadata: false });
+    doc = await loadPdf(file.bytes.slice(), { updateMetadata: false });
   } catch (cause) {
     return unreadable(cause);
   }
@@ -1827,7 +1850,7 @@ const extractImages = async (order: Order): Promise<EngineResult> => {
   const before = file.bytes.slice();
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(before.slice(), { updateMetadata: false });
+    doc = await loadPdf(before.slice(), { updateMetadata: false });
   } catch (cause) {
     // The class check covers pdf-lib's own error; the name/message checks cover a second
     // copy of the package (one imported by a test, another bundled by Vite).
@@ -2108,7 +2131,7 @@ const extractTablesBasic = async (order: Order): Promise<EngineResult> => {
   const before = file.bytes.slice();
   let doc: PDFDocument;
   try {
-    doc = await PDFDocument.load(before.slice(), { updateMetadata: false });
+    doc = await loadPdf(before.slice(), { updateMetadata: false });
   } catch (cause) {
     const encrypted =
       cause instanceof EncryptedPDFError ||
@@ -2378,7 +2401,7 @@ const batchStamp = async (order: Order): Promise<EngineResult> => {
     const source = before[index].slice();
     let doc: PDFDocument;
     try {
-      doc = await PDFDocument.load(source, { updateMetadata: false });
+      doc = await loadPdf(source, { updateMetadata: false });
     } catch (cause) {
       const encrypted =
         cause instanceof EncryptedPDFError ||
@@ -2428,7 +2451,7 @@ const batchStamp = async (order: Order): Promise<EngineResult> => {
     // page's content stream must carry the stamp's encoded text.
     let check: PDFDocument;
     try {
-      check = await PDFDocument.load(bytes);
+      check = await loadPdf(bytes);
     } catch (cause) {
       return failed("stamp_unreadable", `${names[index]} could not be read back after stamping, so nothing was written: ${cause instanceof Error ? cause.message : "unknown reason"}`);
     }
@@ -2458,6 +2481,750 @@ const batchStamp = async (order: Order): Promise<EngineResult> => {
   return { ok: true, verified: true, outputs, warnings };
 };
 
+// ---- redact-basic ---------------------------------------------------------
+// The rectangles the caller chose, and nothing else. What falls inside a rectangle is taken
+// out of the page: the glyphs are rebuilt as the runs that remain, so the bytes of the
+// removed characters are no longer in the page's content stream, and an image whose place
+// meets a rectangle stops being drawn. A black box is then drawn where they were, and the
+// output is read back with a text reader to prove nothing of the removed text is left to
+// extract. No text is searched for, no pattern is guessed and no model is called.
+//
+// Coordinates are PDF points with the origin at the bottom-left corner of the page, in the
+// page's own unrotated space, the same space pdf-lib draws in. A rotated page is refused:
+// the caller's rectangle would be measured against a page nobody sees that way.
+
+const REDACT_RECT_LIMIT = 100;
+const REDACT_ASPECT = 0.75;
+const REDACT_DESCENT = -0.25;
+const REDACT_FIT_TOLERANCE = 0.01;
+// Any text a reader can still extract from inside a rectangle is a failure. pdf.js groups a
+// line into items, so an item's box is the widest thing the check can see; the only slack
+// allowed is a hundredth of a square point, which absorbs floating-point rounding and is
+// smaller than any glyph at any size a page can hold.
+const REDACT_LEAK_AREA = 0.01;
+
+type RedactRect = { page: number; x: number; y: number; width: number; height: number };
+type Matrix = [number, number, number, number, number, number];
+type GlyphBox = { x0: number; y0: number; x1: number; y1: number };
+type FontMetrics = { twoByte: boolean; widthOf: (code: number) => number };
+
+const IDENTITY_MATRIX: Matrix = [1, 0, 0, 1, 0, 0];
+const NUMERIC_WORD = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+
+// p·(M·N) = (p·M)·N: the pair is applied left to right, the way PDF concatenates them.
+const matrixOf = (m: Matrix, n: Matrix): Matrix => [
+  m[0] * n[0] + m[1] * n[2],
+  m[0] * n[1] + m[1] * n[3],
+  m[2] * n[0] + m[3] * n[2],
+  m[2] * n[1] + m[3] * n[3],
+  m[4] * n[0] + m[5] * n[2] + n[4],
+  m[4] * n[1] + m[5] * n[3] + n[5],
+];
+
+const translateMatrix = (tx: number, ty: number): Matrix => [1, 0, 0, 1, tx, ty];
+
+const numberOf = (token: ContentToken | undefined): number | null => {
+  if (!token || token.type !== "word" || !token.word || !NUMERIC_WORD.test(token.word)) return null;
+  const value = Number(token.word);
+  return Number.isFinite(value) ? value : null;
+};
+
+const numbersOf = (tokens: ContentToken[]): number[] =>
+  tokens.map(numberOf).filter((value): value is number => value !== null);
+
+// The em box of one glyph, mapped through the text matrix and the current transformation
+// matrix and reduced to the axis-aligned box a rectangle can be compared with.
+const glyphBoxOf = (matrix: Matrix, width: number, size: number, scale: number): GlyphBox => {
+  const right = width * scale;
+  const corners: Array<[number, number]> = [
+    [0, REDACT_DESCENT * size],
+    [right, REDACT_DESCENT * size],
+    [0, REDACT_ASPECT * size],
+    [right, REDACT_ASPECT * size],
+  ];
+  let x0 = Infinity;
+  let y0 = Infinity;
+  let x1 = -Infinity;
+  let y1 = -Infinity;
+  for (const [x, y] of corners) {
+    const px = matrix[0] * x + matrix[2] * y + matrix[4];
+    const py = matrix[1] * x + matrix[3] * y + matrix[5];
+    x0 = Math.min(x0, px);
+    x1 = Math.max(x1, px);
+    y0 = Math.min(y0, py);
+    y1 = Math.max(y1, py);
+  }
+  return { x0, y0, x1, y1 };
+};
+
+const boxMeetsRect = (box: GlyphBox, rect: RedactRect): boolean =>
+  box.x0 < rect.x + rect.width && box.x1 > rect.x && box.y0 < rect.y + rect.height && box.y1 > rect.y;
+
+// Every rectangle the order carries is checked here again: a shape the contract would
+// already have refused never reaches a page.
+const redactRectsOf = (raw: unknown): RedactRect[] | string => {
+  if (!Array.isArray(raw)) return "redact-basic needs rects: a list of 1 to 100 rectangles, each with page, x, y, width and height";
+  if (raw.length < 1 || raw.length > REDACT_RECT_LIMIT) {
+    return `rects must hold 1 to ${REDACT_RECT_LIMIT} rectangles and ${raw.length} were given; nothing was written`;
+  }
+  const known = new Set(["page", "x", "y", "width", "height"]);
+  const rects: RedactRect[] = [];
+  for (const [index, entry] of raw.entries()) {
+    const where = `rectangle ${index + 1}`;
+    if (!entry || typeof entry !== "object" || Array.isArray(entry)) {
+      return `${where} is not an object with page, x, y, width and height; nothing was written`;
+    }
+    const record = entry as Record<string, unknown>;
+    const extra = Object.keys(record).filter((key) => !known.has(key));
+    if (extra.length > 0) {
+      return `${where} carries ${extra.join(", ")}, which redact-basic does not take; nothing was written`;
+    }
+    const page = record.page;
+    if (!Number.isInteger(page) || (page as number) < 1) {
+      return `${where} needs page as a whole number of 1 or more; nothing was written`;
+    }
+    for (const key of ["x", "y"] as const) {
+      const value = record[key];
+      if (typeof value !== "number" || !Number.isFinite(value) || value < 0) {
+        return `${where} needs ${key} as a number of 0 or more in PDF points; nothing was written`;
+      }
+    }
+    for (const key of ["width", "height"] as const) {
+      const value = record[key];
+      if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) {
+        return `${where} needs ${key} as a number greater than 0 in PDF points; nothing was written`;
+      }
+    }
+    rects.push({
+      page: page as number,
+      x: record.x as number,
+      y: record.y as number,
+      width: record.width as number,
+      height: record.height as number,
+    });
+  }
+  return rects;
+};
+
+// Width of every character code the font can show, in 1/1000 of an em. A font whose widths
+// cannot be read is refused rather than measured with a guess: a wrong width is a wrong box,
+// and a wrong box either removes text nobody asked to remove or leaves text behind.
+const STANDARD_WIDTHS = new Map<string, Map<number, number>>();
+
+const standardWidthsOf = (baseName: string): Map<number, number> | null => {
+  const known = Object.values(FontNames) as string[];
+  if (!known.includes(baseName)) return null;
+  const cached = STANDARD_WIDTHS.get(baseName);
+  if (cached) return cached;
+  const metrics = StandardFontMetrics.load(baseName as Parameters<typeof StandardFontMetrics.load>[0]);
+  const encoding =
+    baseName === FontNames.ZapfDingbats
+      ? Encodings.ZapfDingbats
+      : baseName === FontNames.Symbol
+        ? Encodings.Symbol
+        : Encodings.WinAnsi;
+  const widths = new Map<number, number>();
+  for (const codePoint of encoding.supportedCodePoints) {
+    const glyph = encoding.encodeUnicodeCodePoint(codePoint);
+    widths.set(glyph.code, metrics.getWidthOfGlyph(glyph.name) || 250);
+  }
+  STANDARD_WIDTHS.set(baseName, widths);
+  return widths;
+};
+
+const fontMetricsOf = (doc: PDFDocument, dict: PDFDict): FontMetrics | null => {
+  const subtype = dict.lookup(PDFName.of("Subtype"));
+  const kind = subtype instanceof PDFName ? subtype.asString() : "";
+  if (kind === "/Type0") {
+    const descendants = dict.lookup(PDFName.of("DescendantFonts"));
+    const list = descendants instanceof PDFArray ? descendants.asArray() : [];
+    const first = list[0];
+    const descendant = first instanceof PDFRef ? doc.context.lookup(first) : first;
+    if (!(descendant instanceof PDFDict)) return null;
+    const fallback = descendant.lookup(PDFName.of("DW"));
+    const dw = fallback instanceof PDFNumber ? fallback.asNumber() : 1000;
+    const widths = new Map<number, number>();
+    const table = descendant.lookup(PDFName.of("W"));
+    const entries = table instanceof PDFArray ? table.asArray() : [];
+    for (let index = 0; index < entries.length; ) {
+      const startRaw = entries[index] instanceof PDFRef ? doc.context.lookup(entries[index]) : entries[index];
+      const start = startRaw instanceof PDFNumber ? startRaw.asNumber() : null;
+      if (start === null) return null;
+      const next = entries[index + 1] instanceof PDFRef ? doc.context.lookup(entries[index + 1]) : entries[index + 1];
+      if (next instanceof PDFArray) {
+        for (const [offset, raw] of next.asArray().entries()) {
+          const value = raw instanceof PDFRef ? doc.context.lookup(raw) : raw;
+          if (!(value instanceof PDFNumber)) return null;
+          widths.set(start + offset, value.asNumber());
+        }
+        index += 2;
+        continue;
+      }
+      if (next instanceof PDFNumber) {
+        const last = next.asNumber();
+        const raw = entries[index + 2] instanceof PDFRef ? doc.context.lookup(entries[index + 2]) : entries[index + 2];
+        if (!(raw instanceof PDFNumber)) return null;
+        for (let code = start; code <= last && code - start < 65536; code += 1) widths.set(code, raw.asNumber());
+        index += 3;
+        continue;
+      }
+      return null;
+    }
+    return { twoByte: true, widthOf: (code) => widths.get(code) ?? dw };
+  }
+
+  const widthsRaw = dict.lookup(PDFName.of("Widths"));
+  if (!(widthsRaw instanceof PDFArray)) {
+    // The standard 14 fonts are usually left unembedded with no /Widths at all: their
+    // metrics are the published Adobe ones, read from the same table pdf-lib embeds with.
+    const baseRaw = dict.lookup(PDFName.of("BaseFont"));
+    const base =
+      baseRaw instanceof PDFName ? baseRaw.asString().replace(/^\//, "").replace(/^[A-Z]{6}\+/, "") : "";
+    const standard = standardWidthsOf(base);
+    if (!standard) return null;
+    return { twoByte: false, widthOf: (code) => standard.get(code) ?? 0 };
+  }
+  const firstRaw = dict.lookup(PDFName.of("FirstChar"));
+  const firstChar = firstRaw instanceof PDFNumber ? firstRaw.asNumber() : 0;
+  const widths = widthsRaw.asArray().map((entry) => {
+    const value = entry instanceof PDFRef ? doc.context.lookup(entry) : entry;
+    return value instanceof PDFNumber ? value.asNumber() : 0;
+  });
+  const descriptor = dict.lookup(PDFName.of("FontDescriptor"), PDFDict);
+  const missingRaw = descriptor instanceof PDFDict ? descriptor.lookup(PDFName.of("MissingWidth")) : undefined;
+  const missing = missingRaw instanceof PDFNumber ? missingRaw.asNumber() : 0;
+  return {
+    twoByte: false,
+    widthOf: (code) => {
+      const offset = code - firstChar;
+      return offset >= 0 && offset < widths.length ? widths[offset] : missing;
+    },
+  };
+};
+
+type TextRun = { bytes: Uint8Array } | { advance: number };
+type TextState = {
+  matrix: Matrix;
+  ctm: Matrix;
+  size: number;
+  charSpacing: number;
+  wordSpacing: number;
+  scale: number;
+};
+
+// One glyph at a time: the box decides whether the character stays, and a run that was
+// taken out is replaced by the shift it would have caused, so text that stays on the same
+// line keeps the place it had.
+const redactString = (
+  bytes: Uint8Array,
+  metrics: FontMetrics,
+  state: TextState,
+  rects: RedactRect[],
+  perRect: number[],
+): { runs: TextRun[]; removed: number } => {
+  const step = metrics.twoByte ? 2 : 1;
+  const runs: TextRun[] = [];
+  let removed = 0;
+  let kept: number[] = [];
+  let shift = 0;
+  const flushShift = (): void => {
+    if (shift !== 0) runs.push({ advance: shift });
+    shift = 0;
+  };
+  const flushKept = (): void => {
+    if (kept.length > 0) runs.push({ bytes: Uint8Array.from(kept) });
+    kept = [];
+  };
+
+  for (let index = 0; index < bytes.length; index += step) {
+    const width = metrics.twoByte
+      ? ((bytes[index] << 8) | (bytes[index + 1] ?? 0)) & 0xffff
+      : bytes[index];
+    const units = metrics.widthOf(width);
+    const glyphWidth = (units / 1000) * state.size;
+    const box = glyphBoxOf(state.matrix, glyphWidth, state.size, state.scale);
+    const hit = rects.findIndex((rect) => boxMeetsRect(box, rect));
+    const advance = (glyphWidth + state.charSpacing + (width === 32 && !metrics.twoByte ? state.wordSpacing : 0)) * state.scale;
+    if (hit >= 0) {
+      for (const [position, rect] of rects.entries()) if (boxMeetsRect(box, rect)) perRect[position] += 1;
+      flushKept();
+      shift += advance;
+      removed += 1;
+    } else {
+      flushShift();
+      for (let offset = 0; offset < step && index + offset < bytes.length; offset += 1) kept.push(bytes[index + offset]);
+    }
+    state.matrix = matrixOf(translateMatrix(advance, 0), state.matrix);
+  }
+  flushShift();
+  flushKept();
+  return { runs, removed };
+};
+
+const runsToBytes = (runs: TextRun[], size: number, scale: number): Uint8Array => {
+  const parts: Uint8Array[] = [Uint8Array.from([0x5b])];
+  for (const run of runs) {
+    if ("bytes" in run) {
+      parts.push(hexToken(run.bytes));
+      continue;
+    }
+    // A TJ number n moves the pen back by n/1000 of the font size, horizontally scaled.
+    const factor = (size * scale) / 1000;
+    if (factor === 0) continue;
+    parts.push(new TextEncoder().encode(` ${Math.round((-run.advance / factor) * 1000) / 1000}`));
+  }
+  parts.push(Uint8Array.from([0x5d, 0x20, 0x54, 0x4a]));
+  return concatBytes(parts);
+};
+
+type RedactPass = { bytes: Uint8Array; removed: number; dropped: PDFName[] } | { refuse: "font" | "form" };
+
+// Rewrites one page's content stream in place of the characters and images a rectangle
+// meets. Everything the interpreter does not understand is copied through untouched.
+const redactStream = (
+  doc: PDFDocument,
+  page: PDFPage,
+  stream: Uint8Array,
+  rects: RedactRect[],
+  perRect: number[],
+): RedactPass => {
+  const resources = page.node.Resources();
+  const fontDict = resources?.lookupMaybe(PDFName.of("Font"), PDFDict);
+  const xobjectDict = resources?.lookupMaybe(PDFName.of("XObject"), PDFDict);
+  const metricsCache = new Map<string, FontMetrics | null>();
+
+  const metricsFor = (name: string): FontMetrics | null => {
+    if (metricsCache.has(name)) return metricsCache.get(name) ?? null;
+    const entry = fontDict?.get(PDFName.of(name.replace(/^\//, "")));
+    const dict = entry instanceof PDFRef ? doc.context.lookup(entry) : entry;
+    const metrics = dict instanceof PDFDict ? fontMetricsOf(doc, dict) : null;
+    metricsCache.set(name, metrics);
+    return metrics;
+  };
+
+  let ctm: Matrix = IDENTITY_MATRIX;
+  const stack: Matrix[] = [];
+  let matrix: Matrix = IDENTITY_MATRIX;
+  let lineMatrix: Matrix = IDENTITY_MATRIX;
+  let size = 0;
+  let leading = 0;
+  let charSpacing = 0;
+  let wordSpacing = 0;
+  let horizontal = 100;
+  let metrics: FontMetrics | null = null;
+
+  const parts: Uint8Array[] = [];
+  let cursor = 0;
+  let removed = 0;
+  let operands: ContentToken[] = [];
+  const used = new Map<string, { kept: number; dropped: number; ref: PDFRef | null }>();
+
+  const text: TextState = { matrix, ctm, size, charSpacing, wordSpacing, scale: 1 };
+  const loadText = (): void => {
+    text.matrix = matrix;
+    text.ctm = ctm;
+    text.size = size;
+    text.charSpacing = charSpacing;
+    text.wordSpacing = wordSpacing;
+    text.scale = horizontal / 100;
+  };
+
+  // Nothing to take out of this operator: null leaves the bytes exactly as they were.
+  const emitText = (operator: string): Uint8Array | "font" | null => {
+    if (!metrics) return "font";
+    if (operator === "\"") {
+      const numbers = numbersOf(operands);
+      if (numbers.length >= 2) {
+        wordSpacing = numbers[0];
+        charSpacing = numbers[1];
+      }
+    }
+    loadText();
+    const runs: TextRun[] = [];
+    let textRemoved = 0;
+    for (const operand of operands) {
+      if (operand.type === "string" && operand.bytes) {
+        const result = redactString(operand.bytes, metrics, text, rects, perRect);
+        textRemoved += result.removed;
+        runs.push(...result.runs);
+        continue;
+      }
+      if (operator === "TJ") {
+        // A number inside the array moves the pen; it keeps its place between the runs.
+        const value = numberOf(operand);
+        if (value !== null && value !== 0) runs.push({ advance: (-value / 1000) * text.size * text.scale });
+      }
+    }
+    matrix = text.matrix;
+    if (textRemoved === 0) return null;
+    removed += textRemoved;
+    const body = runsToBytes(runs, text.size, text.scale);
+    const prefix: Uint8Array[] = [];
+    const encoder = new TextEncoder();
+    if (operator === "'") prefix.push(encoder.encode("T* "));
+    if (operator === "\"") {
+      const numbers = numbersOf(operands);
+      prefix.push(encoder.encode(`${numbers[0] ?? 0} Tw ${numbers[1] ?? 0} Tc T* `));
+    }
+    return concatBytes([...prefix, body]);
+  };
+
+  const tokens = tokenizeContent(stream);
+  for (const token of tokens) {
+    if (token.type !== "word") {
+      operands.push(token);
+      continue;
+    }
+    const word = token.word ?? "";
+    // A name is written /Name: the tokenizer keeps the slash as its own delimiter, so the
+    // word glued to it is a name operand and never an operator.
+    const previous = operands[operands.length - 1];
+    const isName =
+      previous?.type === "other" && previous.end === token.start && stream[previous.start] === 0x2f;
+    if (NUMERIC_WORD.test(word) || isName) {
+      operands.push(token);
+      continue;
+    }
+    const first = operands.length > 0 ? operands[0].start : token.start;
+    const isText = TEXT_OPERATORS.has(word);
+
+    if (isText) {
+      parts.push(stream.subarray(cursor, first));
+      const emitted = emitText(word);
+      if (emitted === "font") return { refuse: "font" };
+      parts.push(emitted ?? stream.subarray(first, token.end));
+      cursor = token.end;
+    } else if (word === "Do") {
+      const name = operands.find((operand) => operand.type === "word" && operand.word && !NUMERIC_WORD.test(operand.word));
+      const key = name?.word ?? "";
+      const entry = xobjectDict?.get(PDFName.of(key.replace(/^\//, "")));
+      const object = entry instanceof PDFRef ? doc.context.lookup(entry) : entry;
+      const dict = object instanceof PDFRawStream ? object.dict : object instanceof PDFDict ? object : null;
+      const subtype = dict?.lookup(PDFName.of("Subtype"));
+      const kind = subtype instanceof PDFName ? subtype.asString() : "";
+      const box = glyphBoxOf(ctm, 1, 1, 1);
+      const meets = rects.some((rect) => boxMeetsRect(box, rect));
+      if (kind === "/Form" && meets) return { refuse: "form" };
+      if (kind === "/Image" && meets) {
+        parts.push(stream.subarray(cursor, first));
+        cursor = token.end;
+        const record = used.get(key) ?? { kept: 0, dropped: 0, ref: entry instanceof PDFRef ? entry : null };
+        record.dropped += 1;
+        used.set(key, record);
+        for (const [position, rect] of rects.entries()) if (boxMeetsRect(box, rect)) perRect[position] += 1;
+        removed += 1;
+      } else if (kind === "/Image") {
+        const record = used.get(key) ?? { kept: 0, dropped: 0, ref: entry instanceof PDFRef ? entry : null };
+        record.kept += 1;
+        used.set(key, record);
+      }
+    } else {
+      switch (word) {
+        case "q":
+          stack.push(ctm);
+          break;
+        case "Q":
+          ctm = stack.pop() ?? IDENTITY_MATRIX;
+          break;
+        case "cm": {
+          const values = numbersOf(operands).slice(-6);
+          if (values.length === 6) {
+            ctm = matrixOf(values as unknown as Matrix, ctm);
+          }
+          break;
+        }
+        case "BT":
+          matrix = IDENTITY_MATRIX;
+          lineMatrix = IDENTITY_MATRIX;
+          break;
+        case "Tm": {
+          const values = numbersOf(operands).slice(-6);
+          if (values.length === 6) {
+            matrix = values as unknown as Matrix;
+            lineMatrix = matrix;
+          }
+          break;
+        }
+        case "Td":
+        case "TD": {
+          const [tx, ty] = numbersOf(operands).slice(-2);
+          if (typeof tx === "number" && typeof ty === "number") {
+            if (word === "TD") leading = -ty;
+            lineMatrix = matrixOf(translateMatrix(tx, ty), lineMatrix);
+            matrix = lineMatrix;
+          }
+          break;
+        }
+        case "T*":
+          lineMatrix = matrixOf(translateMatrix(0, -leading), lineMatrix);
+          matrix = lineMatrix;
+          break;
+        case "TL": {
+          const [value] = numbersOf(operands).slice(-1);
+          if (typeof value === "number") leading = value;
+          break;
+        }
+        case "Tc": {
+          const [value] = numbersOf(operands).slice(-1);
+          if (typeof value === "number") charSpacing = value;
+          break;
+        }
+        case "Tw": {
+          const [value] = numbersOf(operands).slice(-1);
+          if (typeof value === "number") wordSpacing = value;
+          break;
+        }
+        case "Tz": {
+          const [value] = numbersOf(operands).slice(-1);
+          if (typeof value === "number") horizontal = value;
+          break;
+        }
+        case "Tf": {
+          const name = operands.find((operand) => operand.type === "word" && operand.word && !NUMERIC_WORD.test(operand.word));
+          const [value] = numbersOf(operands).slice(-1);
+          metrics = name?.word ? metricsFor(name.word) : null;
+          if (typeof value === "number") size = value;
+          if (!metrics) return { refuse: "font" };
+          break;
+        }
+        default:
+          break;
+      }
+    }
+    operands = [];
+  }
+  parts.push(stream.subarray(cursor));
+
+  const dropped: PDFName[] = [];
+  if (xobjectDict) {
+    for (const [name, record] of used) {
+      if (record.dropped === 0 || record.kept > 0) continue;
+      const key = PDFName.of(name.replace(/^\//, ""));
+      xobjectDict.delete(key);
+      dropped.push(key);
+      // The pixels themselves go too: once nothing points at the image, its stream is
+      // replaced by an empty one, so the picture cannot be lifted out of the file. The
+      // object is emptied rather than removed, because removing it would leave a hole in
+      // the file's numbering that a strict reader stumbles on.
+      if (record.ref && referencesTo(doc, record.ref) === 0) {
+        doc.context.assign(record.ref, doc.context.flateStream(new Uint8Array(0)));
+      }
+    }
+  }
+  return { bytes: concatBytes(parts), removed, dropped };
+};
+
+// How many objects point at this one. Used only after a dropped image has left its page's
+// resources: an image nothing points at any more is deleted from the file, not just hidden.
+const referencesTo = (doc: PDFDocument, target: PDFRef): number => {
+  const wanted = target.toString();
+  let count = 0;
+  const visit = (object: unknown, depth: number): void => {
+    if (depth > 8) return;
+    if (object instanceof PDFRef) {
+      if (object.toString() === wanted) count += 1;
+      return;
+    }
+    if (object instanceof PDFDict) {
+      for (const [, value] of object.entries()) visit(value, depth + 1);
+      return;
+    }
+    if (object instanceof PDFArray) {
+      for (const value of object.asArray()) visit(value, depth + 1);
+      return;
+    }
+    if (object instanceof PDFRawStream) visit(object.dict, depth + 1);
+  };
+  for (const [ref, object] of doc.context.enumerateIndirectObjects()) {
+    if (ref.toString() === wanted) continue;
+    visit(object, 0);
+  }
+  return count;
+};
+
+// Read back with a text reader, not trusted from the writer: if any text still meets a
+// redacted rectangle, the run reports a failure and writes nothing. The black box alone is
+// not the proof.
+// The reader returns text runs — usually a word or a fragment of a line — with one box each,
+// not one box per glyph. So the check is a lower bound on what was removed: every surviving
+// run is laid out with the same baseline box model the remover used for glyphs
+// (REDACT_DESCENT..REDACT_ASPECT of the font size), and a run that meets a rectangle at all
+// means a glyph of it is still there. A per-character proof is made in the tests, where a
+// single glyph is cut out of the middle of a word and the surviving letters are extracted.
+const redactedTextLeft = async (bytes: Uint8Array, rects: RedactRect[]): Promise<string | null> => {
+  let doc: PdfjsTextDocument | null = null;
+  try {
+    const pdfjs = await loadTextPdfjs();
+    doc = await pdfjs.getDocument(pdfjsTextOptions(bytes)).promise;
+    const pages = [...new Set(rects.map((rect) => rect.page))];
+    for (const pageNumber of pages) {
+      const detail = await doc.getPage(pageNumber);
+      const content = await detail.getTextContent();
+      for (const item of content.items) {
+        const text = item.str ?? "";
+        if (text.trim().length === 0) continue;
+        const transform = item.transform ?? [];
+        const size = Math.hypot(transform[2] ?? 0, transform[3] ?? 0);
+        const width = item.width ?? 0;
+        if (size <= 0 || width <= 0) continue;
+        const x0 = transform[4] ?? 0;
+        const x1 = x0 + width;
+        const baseline = transform[5] ?? 0;
+        const y0 = baseline + REDACT_DESCENT * size;
+        const y1 = baseline + REDACT_ASPECT * size;
+        for (const rect of rects) {
+          if (rect.page !== pageNumber) continue;
+          const overlapX = Math.min(x1, rect.x + rect.width) - Math.max(x0, rect.x);
+          const overlapY = Math.min(y1, rect.y + rect.height) - Math.max(y0, rect.y);
+          if (overlapX <= 0 || overlapY <= 0) continue;
+          if (overlapX * overlapY > REDACT_LEAK_AREA) {
+            return `page ${pageNumber} still shows "${text.slice(0, 40)}" inside a redacted rectangle`;
+          }
+        }
+      }
+    }
+    return null;
+  } catch (cause) {
+    if (cause instanceof Error && cause.name === "PasswordException") {
+      return "the redacted PDF came back password-protected";
+    }
+    return "the redacted PDF could not be read back to check the removal";
+  } finally {
+    await doc?.destroy().catch(() => undefined);
+  }
+};
+
+const redactBasic = async (order: Order): Promise<EngineResult> => {
+  const files = inputsOf(order);
+  if (files.length !== 1) {
+    return failed("invalid_files", "redact-basic takes exactly one PDF and nothing was written");
+  }
+  const file = files[0];
+  const rects = redactRectsOf(order.params?.rects);
+  if (typeof rects === "string") return failed("invalid_rect", rects);
+
+  // The input is read from a copy and compared with a snapshot at the end: the original file
+  // is never written, and a run that would change it writes nothing.
+  const before = file.bytes.slice();
+  let doc: PDFDocument;
+  try {
+    doc = await loadPdf(before.slice(), { updateMetadata: false });
+  } catch (cause) {
+    const encrypted =
+      cause instanceof EncryptedPDFError ||
+      (cause instanceof Error && (cause.name === "EncryptedPDFError" || /encrypt/i.test(cause.message)));
+    if (encrypted) {
+      return failed(
+        "unreadable_pdf",
+        "this PDF is password-protected, so its pages cannot be rewritten; unlock it first and redact the unlocked copy",
+      );
+    }
+    return unreadable(cause);
+  }
+
+  const total = doc.getPageCount();
+  const pages = doc.getPages();
+  for (const [index, rect] of rects.entries()) {
+    if (rect.page > total) {
+      return failed("invalid_pages", `rectangle ${index + 1} names page ${rect.page} in a ${total}-page PDF; nothing was written`);
+    }
+    const page = pages[rect.page - 1];
+    const rotation = page.getRotation().angle % 360;
+    if (rotation !== 0) {
+      return failed(
+        "page_rotated",
+        `rectangle ${index + 1} names page ${rect.page}, which is rotated ${rotation} degrees; a rectangle is measured in the page's unrotated space, so this build refuses it rather than guessing where it lands; nothing was written`,
+      );
+    }
+    const { width, height } = page.getSize();
+    if (
+      rect.x + rect.width > width + REDACT_FIT_TOLERANCE ||
+      rect.y + rect.height > height + REDACT_FIT_TOLERANCE
+    ) {
+      return failed(
+        "invalid_rect",
+        `rectangle ${index + 1} reaches past the ${Math.round(width)}x${Math.round(height)} point page ${rect.page}; it is refused rather than clipped; nothing was written`,
+      );
+    }
+  }
+
+  const perRect = rects.map(() => 0);
+  const warnings: string[] = [];
+  const redactedPages: number[] = [];
+
+  for (const pageNumber of [...new Set(rects.map((rect) => rect.page))].sort((a, b) => a - b)) {
+    const page = pages[pageNumber - 1];
+    const pageIndexes = rects.map((rect, index) => (rect.page === pageNumber ? index : -1)).filter((index) => index >= 0);
+    const pageRects = pageIndexes.map((index) => rects[index]);
+    const decoded = decodedContents(doc, page);
+    if (decoded === "unsupported") {
+      return failed(
+        "unsupported_content",
+        `page ${pageNumber} has a content stream this build cannot rewrite, so nothing was written`,
+      );
+    }
+    if (decoded === null) continue;
+    const pageCounts = pageIndexes.map(() => 0);
+    const pass = redactStream(doc, page, decoded, pageRects, pageCounts);
+    if ("refuse" in pass) {
+      if (pass.refuse === "form") {
+        return failed(
+          "unsupported_content",
+          `page ${pageNumber} draws a form XObject that meets a redacted rectangle; this build cannot prove the text inside a form was removed, so nothing was written`,
+        );
+      }
+      return failed(
+        "unsupported_font",
+        `page ${pageNumber} uses a font whose character widths cannot be read; without them the glyph boxes would be a guess, so nothing was written`,
+      );
+    }
+    for (const [position, count] of pageCounts.entries()) perRect[pageIndexes[position]] += count;
+    if (pass.removed === 0) continue;
+    page.node.set(PDFName.of("Contents"), doc.context.register(doc.context.flateStream(pass.bytes)));
+    for (const index of pageIndexes) {
+      const rect = rects[index];
+      page.drawRectangle({ x: rect.x, y: rect.y, width: rect.width, height: rect.height, color: rgb(0, 0, 0) });
+    }
+    redactedPages.push(pageNumber);
+  }
+
+  const empty = perRect.map((count, index) => ({ count, index })).filter((entry) => entry.count === 0);
+  if (empty.length > 0) {
+    const which = empty.map((entry) => entry.index + 1).join(", ");
+    return failed(
+      "nothing_to_redact",
+      `rectangle${empty.length === 1 ? "" : "s"} ${which} covered no text or image this build can remove, so nothing was written and no partly redacted file was handed back`,
+    );
+  }
+  if (redactedPages.length === 0) {
+    return failed("nothing_to_redact", "the chosen rectangles covered nothing removable, so nothing was written");
+  }
+
+  // Written without object streams: pdf-lib renumbers the compressed objects of the file it
+  // read and leaves cross-reference entries pointing at an object stream that is no longer
+  // there, which strict readers report as an invalid object. A plain cross-reference table
+  // has no such entries.
+  const bytes = await doc.save({ useObjectStreams: false });
+  const check = await loadPdf(bytes).catch(() => null);
+  if (!check) return failed("redaction_failed", "the redacted PDF could not be reopened, so nothing was written");
+  if (check.getPageCount() !== total) {
+    return failed("redaction_failed", "the redacted PDF lost a page, so nothing was written");
+  }
+  const left = await redactedTextLeft(bytes, rects);
+  if (left) return failed("redaction_failed", `${left}; nothing was written`);
+  if (!sameBytes(file.bytes, before)) {
+    return failed("input_mutated", "the input PDF changed while it was redacted, so nothing was written");
+  }
+
+  const stem = cleanNameStem(originalStem(file.name)).stem;
+  const name = `${isNameStem(stem) ? stem : "document"}-redacted.pdf`;
+  warnings.unshift(
+    `${perRect.reduce((sum, count) => sum + count, 0)} piece${perRect.reduce((sum, count) => sum + count, 0) === 1 ? "" : "s"} of text or image removed by ${rects.length} rectangle${rects.length === 1 ? "" : "s"} on page ${redactedPages.join(", ")}, then covered with black`,
+    "only the rectangles named in the order were touched: no text was searched for, no page was re-flowed and nothing else on the page was changed",
+  );
+  return { ok: true, verified: true, outputs: [{ name, bytes }], warnings };
+};
+
 const RUN = {
   merge,
   split,
@@ -2479,6 +3246,7 @@ const RUN = {
   extractImages,
   extractTablesBasic,
   batchStamp,
+  redactBasic,
 } as const;
 
 export const pdfEngine: Engine = {

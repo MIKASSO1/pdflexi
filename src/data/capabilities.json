@@ -682,14 +682,14 @@
       "fr": "Masquer les infos sensibles (base)"
     },
     "description": {
-      "en": "Black out names, numbers and emails",
-      "ar": "احجب الأسماء والأرقام والبريد الإلكتروني.",
-      "fr": "Masquez noms, numéros et e-mails."
+      "en": "Black out chosen rectangles, permanently",
+      "ar": "احجب مستطيلات محددة نهائيًا.",
+      "fr": "Masquez définitivement des rectangles choisis."
     },
     "prompt": {
-      "en": "Redact the names and numbers you find in this PDF.",
-      "ar": "احجب الأسماء والأرقام الموجودة في ملف PDF هذا.",
-      "fr": "Masque les noms et les numéros trouvés dans ce PDF."
+      "en": "Black out the rectangles I pick in this PDF, permanently.",
+      "ar": "احجب المستطيلات التي أحددها في ملف PDF هذا نهائيًا.",
+      "fr": "Masquez définitivement les rectangles que je choisis dans ce PDF."
     }
   },
   {
