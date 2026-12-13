@@ -2,9 +2,10 @@
 
 Everything a Lexi user can do to a PDF runs here. The engine is a single
 dispatcher: the contract (`src/core/capabilities/contract.mjs`) says what a
-capability takes and returns, and the engine performs one of fourteen operations.
+capability takes and returns, and the engine performs one of sixteen operations.
 
-- `src/core/engines/pdfEngine.ts` — the fourteen ops, plain `pdf-lib` only.
+- `src/core/engines/pdfEngine.ts` — the sixteen ops: pdf-lib for writing, pdf.js for the
+  read-backs and for `pdf-to-json`.
 - `src/core/engines/pdfCrypto.ts` — protect and unlock, plus the encryption-capable
   fork they need. Every `@cantoo/pdf-lib` import in `src/` lives in this one file.
 - `src/core/engines/pdfPageRenderer.ts` — pdf.js rendering for PDF to images.
@@ -35,10 +36,11 @@ A check that fails returns `ok: false` with a code, never a half-written file.
 | `protect`      | `protect`     | one PDF, password              | an already-encrypted file, a password outside 1..128 characters            |
 | `unlock`       | `unlock`      | one PDF, its password          | an unencrypted file, the wrong password                                    |
 | `edit-text`    | `editText`    | one PDF, find and replace text | an empty replacement, text it cannot find, an encoding that cannot hold it |
+| `pdf-to-json`  | `pdfToJson`   | one PDF, pages or none         | a file that is not a PDF, a page set with no text layer                    |
 
-The six single-input operations that act on an existing document — `compress`,
-`delete-pages`, `reorder`, `sign`, `protect`, `unlock` — declare `files` (1..1, required)
-in the contract, so a validated order carries the document it acts on.
+The seven single-input operations that act on an existing document — `compress`,
+`delete-pages`, `reorder`, `sign`, `protect`, `unlock`, `pdf-to-json` — declare `files`
+(1..1, required) in the contract, so a validated order carries the document it acts on.
 
 ## Compress
 
@@ -126,6 +128,51 @@ it fetch them on demand. That is not a performance detail: pdf.js maps a non-emb
 standard font differently while that data is missing, so the same file could read back as
 edited on one run and unedited on the next.
 
+## pdf-to-json
+
+`pdf-to-json` exports the text layer of a PDF as one UTF-8 JSON file. It takes one file
+(`files` 1..1, optional `pages`), is free and local, and has no model behind it:
+`requiresAi: false`. It reads the file twice — pdf-lib for page boxes, rotation and
+document metadata, pdf.js for the text itself — and never writes to the input.
+
+What the JSON holds (`schema: "pdf-to-json/1"`):
+
+- `source`: the file name it was given, its byte size, and the page count of the whole
+  document (not just the exported pages).
+- `metadata`: `title`, `author`, `subject`, `keywords`, `creator`, `producer`,
+  `creationDate`, `modificationDate`, exactly as the file records them. A field the file
+  does not carry is `null`; nothing is filled in.
+- `pages`: one entry per exported page, in order, with `number`, `width`, `height`,
+  `rotation` (degrees, normalised to 0–359), `items` and `text`. Each item is
+  `{ text, x, y, width, height }`, in PDF points from the page's bottom-left corner,
+  rounded to a thousandth, in the order pdf.js reads the page. `text` joins those items in
+  that same order: a line break where pdf.js ends a line, one space between items on the
+  same line.
+
+Why the original never changes: the bytes are copied before pdf-lib or pdf.js sees them
+(pdf.js is allowed to transfer a buffer it owns), and pdf-lib loads with
+`updateMetadata: false` so it does not stamp the current clock over the file's own
+modification date. The result is a new `.json` file; nothing is written back.
+
+When it refuses, it writes nothing:
+
+- a file that is not a PDF, or is truncated past reading, raises `unreadable_pdf`;
+- a password-protected file raises `unreadable_pdf` with a message saying to unlock it first;
+- a chosen page set that matches no page raises `invalid_pages`;
+- selected pages with no text layer at all — a scan, an empty page — raise
+  `unsupported_encoding` with a message saying this build does not OCR. An image-only page
+  inside a document that has text elsewhere is not a refusal: it is listed with empty
+  `items` and an empty `text`, and a warning names it.
+
+What it does not do: no OCR, no table or form-field reconstruction, no reading order
+beyond what pdf.js reports, no font names (pdf.js resolves those asynchronously, so a name
+could differ between two runs over the same file). The output is checked before it is
+handed back: the emitted bytes are parsed again and every page's number, item count and
+text are compared with what was read — a mismatch is `json_invalid` and no file is
+returned. Like the edit-text read-back, pdf.js is pointed at the local standard-font and
+cMap files and the document is destroyed in `finally`, so two runs over the same file
+produce identical bytes.
+
 ## Two libraries, one boundary
 
 `pdf-lib` 1.17 does not write AES-256; `@cantoo/pdf-lib` 2.11 does. They are separate
@@ -146,7 +193,7 @@ input, not engine code.
 ## Expanding to convert, ocr and ai
 
 The contract already lists three more engines (`convert`, `ocr`, `ai`) and thirty-odd
-capabilities that resolve to them. The PDF engine holds fourteen of them. Adding a new
+capabilities that resolve to them. The PDF engine holds sixteen of them. Adding a new
 operation means:
 
 1. Declare or reuse the capability in `contract.mjs` (`engine`, `op`, `output`, `params`).

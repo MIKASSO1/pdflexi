@@ -36,6 +36,7 @@ const OPS = [
   "protect",
   "unlock",
   "editText",
+  "pdfToJson",
 ] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
@@ -1033,7 +1034,20 @@ const decodedContents = (doc: PDFDocument, page: PDFPage): Uint8Array | null | "
   return concatBytes(parts.flatMap((part, index) => (index === 0 ? [part] : [new Uint8Array([0x0a]), part])));
 };
 
-type PdfjsTextPage = { getTextContent(): Promise<{ items: Array<{ str?: string }> }> };
+type PdfjsTextItem = {
+  str?: string;
+  transform?: number[];
+  width?: number;
+  height?: number;
+  fontName?: string;
+  hasEOL?: boolean;
+};
+type PdfjsTextPage = {
+  getTextContent(): Promise<{
+    items: PdfjsTextItem[];
+    styles?: Record<string, { fontFamily?: string }>;
+  }>;
+};
 type PdfjsTextDocument = {
   numPages: number;
   getPage(page: number): Promise<PdfjsTextPage>;
@@ -1054,6 +1068,22 @@ const loadTextPdfjs = (): Promise<PdfjsTextModule> => {
   return textPdfjs;
 };
 
+// pdf.js fetches standard-font data lazily while reading text. Left to itself that fetch
+// is a race against the reader: reads usually finish first and only warn, but under load
+// they reject and the verification step then reports a failure that has nothing to do with
+// the edit. Point pdf.js at the same assets the renderer uses so there is nothing to fetch.
+// `data` is always a copy: pdf.js is allowed to transfer its buffer, the input is not.
+const pdfjsTextOptions = (bytes: Uint8Array) => ({
+  data: bytes.slice(),
+  isEvalSupported: false,
+  useSystemFonts: false,
+  disableFontFace: true,
+  standardFontDataUrl:
+    typeof window === "undefined" ? "node_modules/pdfjs-dist/standard_fonts/" : "/pdfjs/standard_fonts/",
+  cMapUrl: typeof window === "undefined" ? "node_modules/pdfjs-dist/cmaps/" : "/pdfjs/cmaps/",
+  cMapPacked: true,
+});
+
 // Read the edited pages back the way a reader sees them, not the way we wrote them.
 const readBackText = async (
   bytes: Uint8Array,
@@ -1062,26 +1092,7 @@ const readBackText = async (
   let doc: PdfjsTextDocument | null = null;
   try {
     const pdfjs = await loadTextPdfjs();
-    // pdf.js fetches standard-font data lazily while reading text. Left to itself that
-    // fetch is a race against the reader: reads usually finish first and only warn, but
-    // under load they reject and the verification step then reports a failure that has
-    // nothing to do with the edit. Point pdf.js at the same assets the renderer uses so
-    // there is nothing to fetch.
-    doc = await pdfjs.getDocument({
-      data: bytes.slice(),
-      isEvalSupported: false,
-      useSystemFonts: false,
-      disableFontFace: true,
-      standardFontDataUrl:
-        typeof window === "undefined"
-          ? "node_modules/pdfjs-dist/standard_fonts/"
-          : "/pdfjs/standard_fonts/",
-      cMapUrl:
-        typeof window === "undefined"
-          ? "node_modules/pdfjs-dist/cmaps/"
-          : "/pdfjs/cmaps/",
-      cMapPacked: true,
-    }).promise;
+    doc = await pdfjs.getDocument(pdfjsTextOptions(bytes)).promise;
     const texts: Array<{ tight: string; loose: string }> = [];
     for (const index of pageIndexes) {
       const page = await doc.getPage(index + 1);
@@ -1201,6 +1212,212 @@ const editText = async (order: Order): Promise<EngineResult> => {
   };
 };
 
+const PDF_TO_JSON_SCHEMA = "pdf-to-json/1";
+
+const roundThousandth = (value: number): number => Math.round(value * 1000) / 1000;
+
+type JsonItem = { text: string; x: number; y: number; width: number; height: number };
+
+type JsonPage = {
+  number: number;
+  width: number;
+  height: number;
+  rotation: number;
+  items: JsonItem[];
+  text: string;
+};
+
+// Reading order as pdf.js sees it: an item that ends its line starts a new line, two items
+// on the same line are one space apart. Nothing is re-ordered or dropped.
+const pageTextOf = (items: JsonItem[], endsLine: boolean[]): string => {
+  let text = "";
+  let previousEndedLine = false;
+  for (const [position, item] of items.entries()) {
+    if (text.length > 0) text += previousEndedLine ? "\n" : " ";
+    text += item.text;
+    previousEndedLine = endsLine[position] === true;
+  }
+  return text;
+};
+
+const metadataOf = (
+  doc: PDFDocument,
+): Record<string, string | null> => {
+  const text = (read: () => string | undefined): string | null => {
+    try {
+      const value = read();
+      return typeof value === "string" && value.length > 0 ? value : null;
+    } catch {
+      return null;
+    }
+  };
+  const date = (read: () => Date | undefined): string | null => {
+    try {
+      const value = read();
+      return value instanceof Date && !Number.isNaN(value.getTime()) ? value.toISOString() : null;
+    } catch {
+      return null;
+    }
+  };
+  const keywords = ((): string | null => {
+    try {
+      const value = doc.getKeywords();
+      return Array.isArray(value) && value.length > 0 ? value.join(", ") : null;
+    } catch {
+      return null;
+    }
+  })();
+  return {
+    title: text(() => doc.getTitle()),
+    author: text(() => doc.getAuthor()),
+    subject: text(() => doc.getSubject()),
+    keywords,
+    creator: text(() => doc.getCreator()),
+    producer: text(() => doc.getProducer()),
+    creationDate: date(() => doc.getCreationDate()),
+    modificationDate: date(() => doc.getModificationDate()),
+  };
+};
+
+// The JSON we hand back is the one we read: if a page lost items or text on the way through
+// JSON.stringify, nothing is returned. This checks the emitted bytes, not the object.
+const verifyJsonPages = (bytes: Uint8Array, pages: JsonPage[], total: number): string | null => {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return "the JSON document could not be read back, so nothing was written";
+  }
+  const document = parsed as { schema?: unknown; source?: { pages?: unknown }; pages?: unknown };
+  if (document.schema !== PDF_TO_JSON_SCHEMA) {
+    return "the JSON document went out without its schema marker, so nothing was written";
+  }
+  if (document.source?.pages !== total) {
+    return `the JSON document reports the wrong page count for this ${total}-page PDF, so nothing was written`;
+  }
+  if (!Array.isArray(document.pages) || document.pages.length !== pages.length) {
+    return "the JSON document lost a page on the way out, so nothing was written";
+  }
+  for (const [position, page] of pages.entries()) {
+    const emitted = document.pages[position] as { number?: unknown; items?: unknown; text?: unknown };
+    if (
+      emitted.number !== page.number ||
+      !Array.isArray(emitted.items) ||
+      emitted.items.length !== page.items.length ||
+      emitted.text !== page.text
+    ) {
+      return `page ${page.number} did not survive the JSON write, so nothing was written`;
+    }
+  }
+  return null;
+};
+
+const pdfToJson = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "pdf-to-json");
+  if ("ok" in file) return file;
+
+  // Load a copy: the source file is read, never rewritten. `updateMetadata: false` keeps
+  // pdf-lib from stamping the current clock over the file's own modification date: the
+  // JSON must report what the file says, and two runs must agree.
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(file.bytes.slice(), { updateMetadata: false });
+  } catch (cause) {
+    return unreadable(cause);
+  }
+
+  const total = doc.getPageCount();
+  const selection = selectionOf(order.params?.pages);
+  const indexes = selection ? indexesOf(selection, total) : Array.from({ length: total }, (_, index) => index);
+  if (indexes.length === 0) {
+    return failed("invalid_pages", `none of the chosen pages exist in a ${total}-page PDF`);
+  }
+
+  const pages: JsonPage[] = [];
+  let textDoc: PdfjsTextDocument | null = null;
+  try {
+    const pdfjs = await loadTextPdfjs();
+    textDoc = await pdfjs.getDocument(pdfjsTextOptions(file.bytes)).promise;
+    for (const index of indexes) {
+      const page = doc.getPage(index);
+      const size = page.getSize();
+      const detail = await textDoc.getPage(index + 1);
+      const content = await detail.getTextContent();
+      const items: JsonItem[] = [];
+      const endsLine: boolean[] = [];
+      for (const item of content.items) {
+        const text = (item.str ?? "").trim();
+        if (text.length === 0) continue;
+        const transform = item.transform ?? [];
+        items.push({
+          text,
+          x: roundThousandth(transform[4] ?? 0),
+          y: roundThousandth(transform[5] ?? 0),
+          width: roundThousandth(item.width ?? 0),
+          height: roundThousandth(item.height ?? 0),
+        });
+        endsLine.push(item.hasEOL === true);
+      }
+      pages.push({
+        number: index + 1,
+        width: roundThousandth(size.width),
+        height: roundThousandth(size.height),
+        rotation: ((page.getRotation().angle % 360) + 360) % 360,
+        items,
+        text: pageTextOf(items, endsLine),
+      });
+    }
+  } catch (cause) {
+    if (cause instanceof Error && cause.name === "PasswordException") {
+      return failed(
+        "unreadable_pdf",
+        "this PDF is password-protected, so its text cannot be read; unlock it first and export the unlocked copy",
+      );
+    }
+    return unreadable(cause);
+  } finally {
+    // Same rule as the edit-text read-back: a document left open keeps a worker and its
+    // font cache alive, and the next read inherits whatever state the failed one left.
+    await textDoc?.destroy().catch(() => undefined);
+  }
+
+  const withText = pages.filter((page) => page.items.length > 0);
+  if (withText.length === 0) {
+    return failed(
+      "unsupported_encoding",
+      `this ${total}-page PDF has no readable text layer on the chosen page${pages.length === 1 ? "" : "s"} (a scan has none); this build does not OCR, so no JSON was written`,
+    );
+  }
+
+  const payload = {
+    schema: PDF_TO_JSON_SCHEMA,
+    source: {
+      name: typeof file.name === "string" && file.name.length > 0 ? file.name : null,
+      bytes: file.bytes.length,
+      pages: total,
+    },
+    metadata: metadataOf(doc),
+    pages,
+  };
+  const bytes = new TextEncoder().encode(`${JSON.stringify(payload, null, 2)}\n`);
+  const problem = verifyJsonPages(bytes, pages, total);
+  if (problem) return failed("json_invalid", problem);
+
+  const itemCount = pages.reduce((count, page) => count + page.items.length, 0);
+  const emptyPages = pages.filter((page) => page.items.length === 0).map((page) => page.number);
+  return {
+    ok: true,
+    verified: true,
+    outputs: [bytes],
+    warnings: [
+      `${itemCount} text item${itemCount === 1 ? "" : "s"} from ${pages.length} page${pages.length === 1 ? "" : "s"}; positions are PDF points measured from the page's bottom-left corner, before rotation`,
+      ...(emptyPages.length > 0
+        ? [`page ${emptyPages.join(", ")} has no text layer; ${emptyPages.length === 1 ? "it is" : "they are"} listed with empty items rather than guessed at`]
+        : []),
+    ],
+  };
+};
+
 const RUN = {
   merge,
   split,
@@ -1217,6 +1434,7 @@ const RUN = {
   protect,
   unlock,
   editText,
+  pdfToJson,
 } as const;
 
 export const pdfEngine: Engine = {
