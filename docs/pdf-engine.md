@@ -2,9 +2,9 @@
 
 Everything a Lexi user can do to a PDF runs here. The engine is a single
 dispatcher: the contract (`src/core/capabilities/contract.mjs`) says what a
-capability takes and returns, and the engine performs one of seventeen operations.
+capability takes and returns, and the engine performs one of nineteen operations.
 
-- `src/core/engines/pdfEngine.ts` — the seventeen ops: pdf-lib for writing, pdf.js for the
+- `src/core/engines/pdfEngine.ts` — the nineteen ops: pdf-lib for writing, pdf.js for the
   read-backs, for `pdf-to-json` and for the first text line `auto-rename` reads.
 - `src/core/engines/pdfCrypto.ts` — protect and unlock, plus the encryption-capable
   fork they need. Every `@cantoo/pdf-lib` import in `src/` lives in this one file.
@@ -19,31 +19,33 @@ A check that fails returns `ok: false` with a code, never a half-written file.
 
 ## The operations
 
-| Contract id      | Op              | Takes                          | Refuses                                                                    |
-| ---------------- | --------------- | ------------------------------ | -------------------------------------------------------------------------- |
-| `merge`          | `merge`         | 2+ PDFs                        | fewer than two                                                             |
-| `split`          | `split`         | one PDF, pages or `each`       | a range outside the document                                               |
-| `rotate`         | `rotate`        | one PDF, pages, 90/180/270     | any other angle                                                            |
-| `watermark`      | `watermark`     | one PDF, text (100 chars)      | empty or over-long text                                                    |
-| `page-numbers`   | `pageNumbers`   | one PDF                        | a zero-page document                                                       |
-| `repair`         | `repair`        | one PDF                        | a file pdf-lib cannot parse                                                |
-| `jpg-to-pdf`     | `imagesToPdf`   | images in reading order        | bytes that are not PNG or JPEG                                             |
-| `pdf-to-jpg`     | `pdfToImages`   | one PDF                        | a page pdf.js cannot render                                                |
-| `delete-pages`   | `deletePages`   | one PDF, pages                 | deleting every page                                                        |
-| `reorder`        | `reorder`       | one PDF, full 1..n order       | a partial or duplicated order                                              |
-| `sign`           | `sign`          | one PDF, signature text        | empty text, a page out of range                                            |
-| `compress`       | `compress`      | one PDF, level low/medium/high | a zero-page document                                                       |
-| `protect`        | `protect`       | one PDF, password              | an already-encrypted file, a password outside 1..128 characters            |
-| `unlock`         | `unlock`        | one PDF, its password          | an unencrypted file, the wrong password                                    |
-| `edit-text`      | `editText`      | one PDF, find and replace text | an empty replacement, text it cannot find, an encoding that cannot hold it |
-| `pdf-to-json`    | `pdfToJson`     | one PDF, pages or none         | a file that is not a PDF, a page set with no text layer                    |
-| `auto-rename`    | `autoRename`    | one PDF                        | a file that is not a PDF, a document with no title, text or usable name    |
-| `extract-images` | `extractImages` | one PDF, pages or none         | a file that is not a PDF, a page set with no image                         |
+| Contract id            | Op                   | Takes                          | Refuses                                                                    |
+| ---------------------- | -------------------- | ------------------------------ | -------------------------------------------------------------------------- |
+| `merge`                | `merge`              | 2+ PDFs                        | fewer than two                                                             |
+| `split`                | `split`              | one PDF, pages or `each`       | a range outside the document                                               |
+| `rotate`               | `rotate`             | one PDF, pages, 90/180/270     | any other angle                                                            |
+| `watermark`            | `watermark`          | one PDF, text (100 chars)      | empty or over-long text                                                    |
+| `page-numbers`         | `pageNumbers`        | one PDF                        | a zero-page document                                                       |
+| `repair`               | `repair`             | one PDF                        | a file pdf-lib cannot parse                                                |
+| `jpg-to-pdf`           | `imagesToPdf`        | images in reading order        | bytes that are not PNG or JPEG                                             |
+| `pdf-to-jpg`           | `pdfToImages`        | one PDF                        | a page pdf.js cannot render                                                |
+| `delete-pages`         | `deletePages`        | one PDF, pages                 | deleting every page                                                        |
+| `reorder`              | `reorder`            | one PDF, full 1..n order       | a partial or duplicated order                                              |
+| `sign`                 | `sign`               | one PDF, signature text        | empty text, a page out of range                                            |
+| `compress`             | `compress`           | one PDF, level low/medium/high | a zero-page document                                                       |
+| `protect`              | `protect`            | one PDF, password              | an already-encrypted file, a password outside 1..128 characters            |
+| `unlock`               | `unlock`             | one PDF, its password          | an unencrypted file, the wrong password                                    |
+| `edit-text`            | `editText`           | one PDF, find and replace text | an empty replacement, text it cannot find, an encoding that cannot hold it |
+| `pdf-to-json`          | `pdfToJson`          | one PDF, pages or none         | a file that is not a PDF, a page set with no text layer                    |
+| `auto-rename`          | `autoRename`         | one PDF                        | a file that is not a PDF, a document with no title, text or usable name    |
+| `extract-images`       | `extractImages`      | one PDF, pages or none         | a file that is not a PDF, a page set with no image                         |
+| `extract-tables-basic` | `extractTablesBasic` | one PDF, pages or none         | a file that is not a PDF, a page set with no table structure               |
 
-The nine single-input operations that act on an existing document — `compress`,
-`delete-pages`, `reorder`, `sign`, `protect`, `unlock`, `pdf-to-json`, `auto-rename`,
-`extract-images` — declare `files` (1..1, required) in the contract, so a validated order
-carries the document it acts on.
+The operations that act on one existing document — `split`, `compress`, `delete-pages`,
+`rotate`, `reorder`, `watermark`, `page-numbers`, `protect`, `unlock`, `sign`, `repair`,
+`edit-text`, `pdf-to-json`, `auto-rename`, `extract-images` and `extract-tables-basic` —
+declare `files` (1..1, required) in the contract, so a validated order carries the document
+it acts on.
 
 ## Compress
 
@@ -276,6 +278,64 @@ When it refuses, it writes nothing:
 An image that is skipped while others are written is reported in `warnings`, never
 silently dropped.
 
+## extract-tables-basic
+
+`extract-tables-basic` reads the text layer with its positions — the same read `pdf-to-json`
+does, pdf.js, locally — and groups it into tables using positions alone. One file in
+(`files` 1..1), free, local, no model (`requiresAi: false`); `pages` selects a list or a
+`{from, to}` range. It returns one JSON file named `<source>-tables.json`.
+
+What counts as a table, exactly:
+
+- a **row** is the text whose baselines are at most half the smaller text height apart, and
+  never less than two points apart;
+- a **column** is a left edge that at least two rows of the page start from — one row
+  starting somewhere (a title, a caption, a signature line) is not a column;
+- a **table** is two or more consecutive rows that each reach at least two of those columns,
+  with every column reached by at least two rows of the run. A run ends where a row reaches
+  fewer than two columns, or where two consecutive rows share no column at all (that is how
+  two tables stacked on one page without a shared margin come out as two tables).
+
+Anything less is not a table and is not reported: two lines that line up, one row of three
+cells, text that only shares a single left margin. The rule is positional by construction,
+which is also its limit, stated plainly: **columns are left edges only in this version**. A
+right-aligned numeric column is recognised only when its left edges happen to line up, and a
+centred column has no shared left edge to detect at all. Right-aligned and centred columns are
+deferred to an independent batch: they are not handled here, and this operation is not widened
+to them.
+
+The JSON says `{ schema, source: { name, bytes, pages }, pagesRead, tables }`. Each table
+carries `page`, `box` (the extent of the cell boxes it holds) and `rows`; each row carries
+its `y` and its `cells`; each cell carries `text` and `x, y, width, height` in PDF points.
+
+Why nothing is guessed:
+
+- a cell a row does not fill is `{ text: "", x: null, y: null, width: null, height: null }`
+  — there is no glyph to measure, and a placeholder value would be invented data;
+- no header row is picked out, no cell is merged across a gap, no column is typed as a
+  number or a date, and no value is normalised, rounded or reformatted;
+- two pieces of text that start the same column on the same row are one cell joined with a
+  single space, because pdf.js splits one run of text at kerning and font changes and the
+  row still says one thing.
+
+Why the original never changes: the text is read from a copy of the bytes through pdf.js,
+and the caller's buffer is snapshotted before the read and compared with the snapshot after
+it. Nothing is written back into the PDF, and a difference is `input_mutated` with no output.
+
+When it refuses, it writes nothing:
+
+- a file pdf-lib cannot parse raises `unreadable_pdf`;
+- a password-protected file raises `unreadable_pdf` with a message saying to unlock it first
+  and extract from the unlocked copy;
+- a page selection outside the document raises `invalid_pages`;
+- a selection with no table structure raises `no_tables` — either the pages carry no
+  readable text layer at all (a scan, which needs OCR first) or the text does not line up
+  into two rows from two shared left edges; no empty or placeholder file is handed over.
+
+The written JSON is parsed back before it is handed over: the schema marker must be there,
+every table found must still be there, and every table must still hold at least two rows of
+at least two cells with a text string each. A failure is `json_invalid` with no output.
+
 ## Two libraries, one boundary
 
 `pdf-lib` 1.17 does not write AES-256; `@cantoo/pdf-lib` 2.11 does. They are separate
@@ -296,7 +356,7 @@ input, not engine code.
 ## Expanding to convert, ocr and ai
 
 The contract already lists three more engines (`convert`, `ocr`, `ai`) and thirty-odd
-capabilities that resolve to them. The PDF engine holds seventeen of them. Adding a new
+capabilities that resolve to them. The PDF engine holds nineteen of them. Adding a new
 operation means:
 
 1. Declare or reuse the capability in `contract.mjs` (`engine`, `op`, `output`, `params`).

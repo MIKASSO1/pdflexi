@@ -41,6 +41,7 @@ const OPS = [
   "pdfToJson",
   "autoRename",
   "extractImages",
+  "extractTablesBasic",
 ] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
@@ -1918,6 +1919,311 @@ const extractImages = async (order: Order): Promise<EngineResult> => {
   return { ok: true, verified: true, outputs, warnings };
 };
 
+const EXTRACT_TABLES_SCHEMA = "extract-tables-basic/1";
+const TABLE_MIN_ROWS = 2;
+const TABLE_MIN_COLUMNS = 2;
+// Two pieces of text start the same column when their left edges are this close, in points.
+const COLUMN_TOLERANCE = 2;
+// Two pieces of text sit on the same row when their baselines are at most half the smaller
+// text height apart, and never less than this many points.
+const ROW_TOLERANCE_MIN = 2;
+
+type TableCell = { text: string; x: number | null; y: number | null; width: number | null; height: number | null };
+type TableRow = { y: number; cells: TableCell[] };
+type TableBox = { x: number; y: number; width: number; height: number };
+type TableOut = { page: number; box: TableBox; rows: TableRow[] };
+
+// A cell a row does not fill says so with an empty string and no geometry: there is no glyph
+// to measure, and a placeholder value would be an invention.
+const emptyCell = (): TableCell => ({ text: "", x: null, y: null, width: null, height: null });
+
+const sameTableRow = (a: JsonItem, b: JsonItem): boolean =>
+  Math.abs(a.y - b.y) <= Math.max(ROW_TOLERANCE_MIN, Math.min(a.height, b.height) / 2);
+
+// Rows, top of the page first, then left to right inside each row. Positions only: no
+// line-break flag, no font, no meaning.
+const tableRowsOf = (items: JsonItem[]): JsonItem[][] => {
+  const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
+  const rows: Array<{ anchor: JsonItem; items: JsonItem[] }> = [];
+  for (const item of sorted) {
+    const row = rows.find((candidate) => sameTableRow(candidate.anchor, item));
+    if (row) row.items.push(item);
+    else rows.push({ anchor: item, items: [item] });
+  }
+  return rows.map((row) => [...row.items].sort((a, b) => a.x - b.x));
+};
+
+// A column is a left edge at least two rows start from. One row starting somewhere is not a
+// column, so stray text (a title, a caption) cannot invent one.
+const tableColumnsOf = (rows: JsonItem[][]): number[] => {
+  const edges = rows.flatMap((row, rowIndex) => row.map((item) => ({ x: item.x, rowIndex })));
+  edges.sort((a, b) => a.x - b.x || a.rowIndex - b.rowIndex);
+  const columns: number[] = [];
+  let anchor: number | null = null;
+  let support = new Set<number>();
+  const flush = (): void => {
+    if (anchor !== null && support.size >= TABLE_MIN_ROWS) columns.push(roundThousandth(anchor));
+    anchor = null;
+    support = new Set<number>();
+  };
+  for (const edge of edges) {
+    if (anchor !== null && edge.x - anchor <= COLUMN_TOLERANCE) {
+      support.add(edge.rowIndex);
+      continue;
+    }
+    flush();
+    anchor = edge.x;
+    support.add(edge.rowIndex);
+  }
+  flush();
+  return columns.sort((a, b) => a - b);
+};
+
+// One cell per column and row. Two pieces of text that start the same column on the same row
+// are one cell, joined with a single space in left-to-right order: pdf.js splits a run of
+// text at kerning and font changes, and the row still says one thing.
+const tableCellsOfRow = (row: JsonItem[], columns: number[]): Array<JsonItem | null> =>
+  columns.map((x) => {
+    const pieces = row
+      .filter((item) => Math.abs(item.x - x) <= COLUMN_TOLERANCE)
+      .sort((a, b) => a.x - b.x);
+    if (pieces.length === 0) return null;
+    const first = pieces[0];
+    const last = pieces[pieces.length - 1];
+    return {
+      text: pieces.map((piece) => piece.text).join(" "),
+      x: first.x,
+      y: first.y,
+      width: roundThousandth(last.x + last.width - first.x),
+      height: roundThousandth(Math.max(...pieces.map((piece) => piece.height))),
+    };
+  });
+
+const tableBoxOf = (rows: TableRow[]): TableBox => {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const row of rows) {
+    for (const cell of row.cells) {
+      if (cell.x === null || cell.y === null) continue;
+      xs.push(cell.x, cell.x + (cell.width ?? 0));
+      ys.push(cell.y, cell.y + (cell.height ?? 0));
+    }
+  }
+  const minX = Math.min(...xs);
+  const minY = Math.min(...ys);
+  return {
+    x: roundThousandth(minX),
+    y: roundThousandth(minY),
+    width: roundThousandth(Math.max(...xs) - minX),
+    height: roundThousandth(Math.max(...ys) - minY),
+  };
+};
+
+// The table rule, applied to one page and nothing else: a table is rows of text that start
+// from at least two shared left edges, with at least two rows. A run of rows ends where a row
+// does not reach two columns, or where two consecutive rows share no column at all. No
+// header, no merged cell, no data type and no value is inferred anywhere in here.
+const tablesOfPage = (items: JsonItem[], pageNumber: number): TableOut[] => {
+  const rows = tableRowsOf(items);
+  const columns = tableColumnsOf(rows);
+  if (rows.length < TABLE_MIN_ROWS || columns.length < TABLE_MIN_COLUMNS) return [];
+
+  const perRow = rows.map((row) => tableCellsOfRow(row, columns));
+  const tabular = perRow.map((cells) => cells.filter((cell) => cell !== null).length >= TABLE_MIN_COLUMNS);
+  const sharesColumn = (a: Array<JsonItem | null>, b: Array<JsonItem | null>): boolean =>
+    a.some((cell, index) => cell !== null && b[index] !== null);
+
+  const tables: TableOut[] = [];
+  let start = -1;
+  const flush = (end: number): void => {
+    if (start < 0) return;
+    const run = perRow.slice(start, end);
+    const kept = columns.filter(
+      (_, index) => run.filter((cells) => cells[index] !== null).length >= TABLE_MIN_ROWS,
+    );
+    const indexes = kept.map((x) => columns.indexOf(x));
+    const keptRows: TableRow[] = run.map((cells, offset) => ({
+      y: roundThousandth(Math.max(...rows[start + offset].map((item) => item.y))),
+      cells: indexes.map((index) => cells[index] ?? emptyCell()),
+    }));
+    if (keptRows.length >= TABLE_MIN_ROWS && kept.length >= TABLE_MIN_COLUMNS) {
+      tables.push({ page: pageNumber, box: tableBoxOf(keptRows), rows: keptRows });
+    }
+    start = -1;
+  };
+
+  for (const [index, cells] of perRow.entries()) {
+    if (!tabular[index]) {
+      flush(index);
+      continue;
+    }
+    if (start >= 0 && !sharesColumn(perRow[index - 1], cells)) flush(index);
+    if (start < 0) start = index;
+  }
+  flush(perRow.length);
+  return tables;
+};
+
+const tableJsonProblem = (document: unknown, expected: number): string | null => {
+  if (!document || typeof document !== "object") return "the JSON document came out empty, so nothing was written";
+  const parsed = document as { schema?: unknown; tables?: unknown };
+  if (parsed.schema !== EXTRACT_TABLES_SCHEMA) return "the JSON document lost its schema marker, so nothing was written";
+  if (!Array.isArray(parsed.tables) || parsed.tables.length !== expected) {
+    return "the JSON document did not keep every table it found, so nothing was written";
+  }
+  for (const [position, entry] of parsed.tables.entries()) {
+    const table = entry as { box?: Record<string, unknown>; rows?: unknown };
+    const box = table.box ?? {};
+    if (![box.x, box.y, box.width, box.height].every((value) => typeof value === "number" && Number.isFinite(value))) {
+      return `table ${position + 1} lost its box, so nothing was written`;
+    }
+    if (!Array.isArray(table.rows) || table.rows.length < TABLE_MIN_ROWS) {
+      return `table ${position + 1} came out with fewer than ${TABLE_MIN_ROWS} rows, so nothing was written`;
+    }
+    for (const [index, row] of (table.rows as Array<{ cells?: unknown }>).entries()) {
+      const cells = row.cells;
+      if (!Array.isArray(cells) || cells.length < TABLE_MIN_COLUMNS) {
+        return `table ${position + 1}, row ${index + 1} came out with fewer than ${TABLE_MIN_COLUMNS} cells, so nothing was written`;
+      }
+      for (const cell of cells as Array<{ text?: unknown; x?: unknown }>) {
+        if (!cell || typeof cell.text !== "string") {
+          return `table ${position + 1}, row ${index + 1} has a cell with no text string, so nothing was written`;
+        }
+        if (cell.x !== null && !(typeof cell.x === "number" && Number.isFinite(cell.x))) {
+          return `table ${position + 1}, row ${index + 1} has a cell without a real position and without the empty marker, so nothing was written`;
+        }
+      }
+    }
+  }
+  return null;
+};
+
+const extractTablesBasic = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "extract-tables-basic");
+  if ("ok" in file) return file;
+
+  // The snapshot is the promise kept at the end: the input is only ever read, never written.
+  const before = file.bytes.slice();
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(before.slice(), { updateMetadata: false });
+  } catch (cause) {
+    const encrypted =
+      cause instanceof EncryptedPDFError ||
+      (cause instanceof Error && (cause.name === "EncryptedPDFError" || /encrypt/i.test(cause.message)));
+    if (encrypted) {
+      return failed(
+        "unreadable_pdf",
+        "this PDF is password-protected, so its text layer cannot be read; unlock it first and extract tables from the unlocked copy",
+      );
+    }
+    return unreadable(cause);
+  }
+
+  const total = doc.getPageCount();
+  const selection = selectionOf(order.params?.pages);
+  if (order.params?.pages !== undefined && selection === null) {
+    return failed("invalid_pages", "pages must be a list of page numbers or a {from, to} range; no tables were extracted");
+  }
+  const indexes = selection ? indexesOf(selection, total) : Array.from({ length: total }, (_, index) => index);
+  if (indexes.length === 0) {
+    return failed("invalid_pages", `none of the chosen pages exist in a ${total}-page PDF, so no tables were extracted`);
+  }
+
+  const tables: TableOut[] = [];
+  const emptyPages: number[] = [];
+  let itemsRead = 0;
+  let textDoc: PdfjsTextDocument | null = null;
+  try {
+    const pdfjs = await loadTextPdfjs();
+    textDoc = await pdfjs.getDocument(pdfjsTextOptions(before.slice())).promise;
+    for (const index of indexes) {
+      const detail = await textDoc.getPage(index + 1);
+      const content = await detail.getTextContent();
+      const items: JsonItem[] = [];
+      for (const item of content.items) {
+        const text = (item.str ?? "").trim();
+        if (text.length === 0) continue;
+        const transform = item.transform ?? [];
+        const x = transform[4] ?? 0;
+        const y = transform[5] ?? 0;
+        const width = item.width ?? 0;
+        const height = item.height ?? 0;
+        if (![x, y, width, height].every((value) => Number.isFinite(value))) continue;
+        items.push({
+          text,
+          x: roundThousandth(x),
+          y: roundThousandth(y),
+          width: roundThousandth(width),
+          height: roundThousandth(height),
+        });
+      }
+      itemsRead += items.length;
+      const pageTables = tablesOfPage(items, index + 1);
+      if (pageTables.length === 0) emptyPages.push(index + 1);
+      tables.push(...pageTables);
+    }
+  } catch (cause) {
+    if (cause instanceof Error && cause.name === "PasswordException") {
+      return failed(
+        "unreadable_pdf",
+        "this PDF is password-protected, so its text layer cannot be read; unlock it first and extract tables from the unlocked copy",
+      );
+    }
+    return unreadable(cause);
+  } finally {
+    // Same rule as edit-text and pdf-to-json: a document left open keeps a worker and its
+    // font cache alive, and the next read inherits whatever state the failed one left.
+    await textDoc?.destroy().catch(() => undefined);
+  }
+
+  if (tables.length === 0) {
+    const pages = indexes.map((index) => index + 1).join(", ");
+    if (itemsRead === 0) {
+      return failed(
+        "no_tables",
+        `the chosen pages (${pages}) carry no readable text layer, so there are no positions to group into rows and columns; a scanned page needs OCR first, and nothing was written`,
+      );
+    }
+    return failed(
+      "no_tables",
+      `the text on the chosen pages (${pages}) does not line up into at least ${TABLE_MIN_ROWS} rows beginning from at least ${TABLE_MIN_COLUMNS} shared left edges, so there is no table to write`,
+    );
+  }
+
+  if (!sameBytes(before, file.bytes)) {
+    return failed("input_mutated", "the input PDF changed while its text was read, so nothing was written");
+  }
+
+  const stem = cleanNameStem(originalStem(file.name)).stem;
+  const name = `${isNameStem(stem) ? stem : "document"}-tables.json`;
+  const document = {
+    schema: EXTRACT_TABLES_SCHEMA,
+    source: { name: file.name ?? null, bytes: before.length, pages: total },
+    pagesRead: indexes.map((index) => index + 1),
+    tables,
+  };
+  const bytes = new TextEncoder().encode(`${JSON.stringify(document, null, 2)}\n`);
+
+  let readBack: unknown;
+  try {
+    readBack = JSON.parse(new TextDecoder().decode(bytes));
+  } catch {
+    return failed("json_invalid", `${name} could not be parsed back, so nothing was written`);
+  }
+  const problem = tableJsonProblem(readBack, tables.length);
+  if (problem) return failed("json_invalid", problem);
+
+  const warnings = [
+    `${tables.length} table${tables.length === 1 ? "" : "s"} on page ${[...new Set(tables.map((table) => table.page))].join(", ")}, grouped by position only`,
+    "no header, merged cell or data type is inferred, and a cell a row does not fill stays empty",
+  ];
+  if (emptyPages.length > 0) {
+    warnings.push(`no table structure on page ${emptyPages.join(", ")}`);
+  }
+  return { ok: true, verified: true, outputs: [{ name, bytes }], warnings };
+};
+
 const RUN = {
   merge,
   split,
@@ -1937,6 +2243,7 @@ const RUN = {
   pdfToJson,
   autoRename,
   extractImages,
+  extractTablesBasic,
 } as const;
 
 export const pdfEngine: Engine = {
