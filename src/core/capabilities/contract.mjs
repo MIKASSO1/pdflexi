@@ -36,7 +36,7 @@ const BINDINGS = {
   "batch-stamp": { engine: "pdf", op: "batchStamp", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 10, required: true }, text: { type: "text", min: 1, max: 120, required: true }, position: { type: "enum", values: ["top-left", "top-center", "top-right", "middle-left", "center", "middle-right", "bottom-left", "bottom-center", "bottom-right"], required: true }, size: { type: "integer", min: 6, max: 144, required: true }, opacity: { type: "number", min: 0.05, max: 1, required: true }, color: { type: "text", min: 7, max: 7, required: true }, rotation: { type: "enum", values: [0, 90, 180, 270], required: true } } },
   "extract-images": { engine: "pdf", op: "extractImages", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },
   "extract-tables-basic": { engine: "pdf", op: "extractTablesBasic", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },
-  "redact-basic": { engine: "pdf", op: "redactBasic", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, patterns: { type: "record", required: true } } },
+  "redact-basic": { engine: "pdf", op: "redactBasic", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, rects: { type: "rects", min: 1, max: 100, required: true } } },
   "auto-rename": { engine: "pdf", op: "autoRename", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true } } },
   "pdf-to-json": { engine: "pdf", op: "pdfToJson", output: "json", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },
   "bank-statement-excel": { engine: "ai", op: "bankStatementToRows", output: "json", requiresAi: true, params: {} },
@@ -96,6 +96,40 @@ function checkParam(rule, value, name, prefix, issues) {
     case "record":
       if (!isPlainObject(value)) fail("an object of field values");
       break;
+    case "rects": {
+      const atLeast = rule.min ?? 1;
+      const atMost = rule.max ?? 100;
+      if (!Array.isArray(value) || value.length < atLeast || value.length > atMost) {
+        issues.push(issue("invalid_rect", `${prefix}${name} must be a list of ${atLeast}-${atMost} rectangles`, { param: name }));
+        break;
+      }
+      value.forEach((rect, index) => {
+        const keys = isPlainObject(rect) ? Object.keys(rect) : [];
+        const shaped =
+          isPlainObject(rect) &&
+          keys.every((key) => ["page", "x", "y", "width", "height"].includes(key)) &&
+          Number.isInteger(rect.page) &&
+          rect.page >= 1 &&
+          typeof rect.x === "number" &&
+          Number.isFinite(rect.x) &&
+          rect.x >= 0 &&
+          typeof rect.y === "number" &&
+          Number.isFinite(rect.y) &&
+          rect.y >= 0 &&
+          typeof rect.width === "number" &&
+          Number.isFinite(rect.width) &&
+          rect.width > 0 &&
+          typeof rect.height === "number" &&
+          Number.isFinite(rect.height) &&
+          rect.height > 0;
+        if (!shaped) {
+          issues.push(
+            issue("invalid_rect", `${prefix}${name}[${index}] must be {page, x, y, width, height} with page an integer >= 1, x and y >= 0, width and height > 0`, { param: name }),
+          );
+        }
+      });
+      break;
+    }
     case "language":
       if (typeof value !== "string" || !/^[a-z]{2}(-[A-Za-z]{2,4})?$/.test(value)) fail("a language tag such as ar or en-GB");
       break;

@@ -69,8 +69,8 @@ test("split and rotate resolve to the pdf engine", () => {
   }
   assert.equal(
     pdfEngine.supports(menu.get("redact-basic")),
-    false,
-    "redact-basic is still unimplemented",
+    true,
+    "redact-basic is supported",
   );
 });
 
@@ -330,9 +330,9 @@ test("an angle the engine does not accept is rejected", async () => {
 
 test("an op the pdf engine does not implement returns unsupported_op", async () => {
   const result = await pdfEngine.execute({
-    capability: { id: "redact-basic", engine: "pdf", op: "redactBasic" },
+    capability: { id: "hypothetical", engine: "pdf", op: "hypotheticalOp" },
     order: {
-      capabilityId: "redact-basic",
+      capabilityId: "hypothetical",
       params: { files: [] },
       provenance: "direct",
     },

@@ -19,34 +19,35 @@ A check that fails returns `ok: false` with a code, never a half-written file.
 
 ## The operations
 
-| Contract id            | Op                   | Takes                           | Refuses                                                                    |
-| ---------------------- | -------------------- | ------------------------------- | -------------------------------------------------------------------------- |
-| `merge`                | `merge`              | 2+ PDFs                         | fewer than two                                                             |
-| `split`                | `split`              | one PDF, pages or `each`        | a range outside the document                                               |
-| `rotate`               | `rotate`             | one PDF, pages, 90/180/270      | any other angle                                                            |
-| `watermark`            | `watermark`          | one PDF, text (100 chars)       | empty or over-long text                                                    |
-| `page-numbers`         | `pageNumbers`        | one PDF                         | a zero-page document                                                       |
-| `repair`               | `repair`             | one PDF                         | a file pdf-lib cannot parse                                                |
-| `jpg-to-pdf`           | `imagesToPdf`        | images in reading order         | bytes that are not PNG or JPEG                                             |
-| `pdf-to-jpg`           | `pdfToImages`        | one PDF                         | a page pdf.js cannot render                                                |
-| `delete-pages`         | `deletePages`        | one PDF, pages                  | deleting every page                                                        |
-| `reorder`              | `reorder`            | one PDF, full 1..n order        | a partial or duplicated order                                              |
-| `sign`                 | `sign`               | one PDF, signature text         | empty text, a page out of range                                            |
-| `compress`             | `compress`           | one PDF, level low/medium/high  | a zero-page document                                                       |
-| `protect`              | `protect`            | one PDF, password               | an already-encrypted file, a password outside 1..128 characters            |
-| `unlock`               | `unlock`             | one PDF, its password           | an unencrypted file, the wrong password                                    |
-| `edit-text`            | `editText`           | one PDF, find and replace text  | an empty replacement, text it cannot find, an encoding that cannot hold it |
-| `pdf-to-json`          | `pdfToJson`          | one PDF, pages or none          | a file that is not a PDF, a page set with no text layer                    |
-| `auto-rename`          | `autoRename`         | one PDF                         | a file that is not a PDF, a document with no title, text or usable name    |
-| `extract-images`       | `extractImages`      | one PDF, pages or none          | a file that is not a PDF, a page set with no image                         |
-| `extract-tables-basic` | `extractTablesBasic` | one PDF, pages or none          | a file that is not a PDF, a page set with no table structure               |
-| `batch-stamp`          | `batchStamp`         | 1..10 PDFs, text and full style | a file that is not a PDF, a style value the page cannot hold               |
+| Contract id            | Op                   | Takes                           | Refuses                                                                            |
+| ---------------------- | -------------------- | ------------------------------- | ---------------------------------------------------------------------------------- |
+| `merge`                | `merge`              | 2+ PDFs                         | fewer than two                                                                     |
+| `split`                | `split`              | one PDF, pages or `each`        | a range outside the document                                                       |
+| `rotate`               | `rotate`             | one PDF, pages, 90/180/270      | any other angle                                                                    |
+| `watermark`            | `watermark`          | one PDF, text (100 chars)       | empty or over-long text                                                            |
+| `page-numbers`         | `pageNumbers`        | one PDF                         | a zero-page document                                                               |
+| `repair`               | `repair`             | one PDF                         | a file pdf-lib cannot parse                                                        |
+| `jpg-to-pdf`           | `imagesToPdf`        | images in reading order         | bytes that are not PNG or JPEG                                                     |
+| `pdf-to-jpg`           | `pdfToImages`        | one PDF                         | a page pdf.js cannot render                                                        |
+| `delete-pages`         | `deletePages`        | one PDF, pages                  | deleting every page                                                                |
+| `reorder`              | `reorder`            | one PDF, full 1..n order        | a partial or duplicated order                                                      |
+| `sign`                 | `sign`               | one PDF, signature text         | empty text, a page out of range                                                    |
+| `compress`             | `compress`           | one PDF, level low/medium/high  | a zero-page document                                                               |
+| `protect`              | `protect`            | one PDF, password               | an already-encrypted file, a password outside 1..128 characters                    |
+| `unlock`               | `unlock`             | one PDF, its password           | an unencrypted file, the wrong password                                            |
+| `edit-text`            | `editText`           | one PDF, find and replace text  | an empty replacement, text it cannot find, an encoding that cannot hold it         |
+| `pdf-to-json`          | `pdfToJson`          | one PDF, pages or none          | a file that is not a PDF, a page set with no text layer                            |
+| `auto-rename`          | `autoRename`         | one PDF                         | a file that is not a PDF, a document with no title, text or usable name            |
+| `extract-images`       | `extractImages`      | one PDF, pages or none          | a file that is not a PDF, a page set with no image                                 |
+| `extract-tables-basic` | `extractTablesBasic` | one PDF, pages or none          | a file that is not a PDF, a page set with no table structure                       |
+| `batch-stamp`          | `batchStamp`         | 1..10 PDFs, text and full style | a file that is not a PDF, a style value the page cannot hold                       |
+| `redact-basic`         | `redactBasic`        | one PDF, 1..100 rectangles      | a rotated page, a font or form it cannot rewrite, a rectangle that removes nothing |
 
 The operations that act on one existing document — `split`, `compress`, `delete-pages`,
 `rotate`, `reorder`, `watermark`, `page-numbers`, `protect`, `unlock`, `sign`, `repair`,
-`edit-text`, `pdf-to-json`, `auto-rename`, `extract-images` and `extract-tables-basic` —
-declare `files` (1..1, required) in the contract, so a validated order carries the document
-it acts on.
+`edit-text`, `pdf-to-json`, `auto-rename`, `extract-images`, `extract-tables-basic` and
+`redact-basic` — declare `files` (1..1, required) in the contract, so a validated order
+carries the document it acts on.
 
 ## Compress
 
@@ -398,6 +399,80 @@ When it refuses, it writes nothing:
 
 What it does not do: no image or logo stamp, no different text or place per page, no
 edit of the existing text, and no model is called, so the same order gives the same bytes.
+
+## redact-basic
+
+One PDF, one to a hundred rectangles named by the caller. Nothing is searched for and no
+model is called: the order carries the boxes, and the run touches only what is inside them.
+
+| parameter | accepted values     | refused with    |
+| --------- | ------------------- | --------------- |
+| `files`   | exactly one PDF     | `invalid_files` |
+| `rects`   | 1 to 100 rectangles | `invalid_rect`  |
+
+Every rectangle is `{page, x, y, width, height}` and every field is required: `page` is a
+whole number of 1 or more, `x` and `y` are 0 or more, `width` and `height` are greater than 0. There are no defaults and no extra keys; a shape the contract would refuse never reaches
+a page.
+
+**Coordinates are PDF points with the origin at the bottom-left corner of the page**, in the
+same space `pdf-lib` draws in: `(0, 0)` is the bottom-left of the page box, `y` grows upwards,
+and a rectangle is its lower-left corner plus a width and a height. The rectangle is measured
+on the page as written, before any rotation.
+
+What is removed:
+
+- a **glyph** whose drawn box overlaps a rectangle at all — not only one that sits entirely
+  inside it — is cut out of its text string. The pen advance it occupied is left behind as a
+  `TJ` offset, so the characters around it keep their place and the line is not re-flowed;
+- an **image** whose placement meets a rectangle stops being drawn: its `Do` is removed from
+  the content stream, its entry is deleted from the page's `XObject` resources, and when
+  nothing else in the file points at it its stream is replaced with an empty one, so the
+  pixels cannot be lifted back out of the file.
+
+What is not touched: every other glyph and image, the page size, the fonts, the page order,
+annotations and form fields, and the bytes of the input file.
+
+**A black box alone is not redaction.** Drawing a rectangle over text leaves the text in the
+content stream: select it, copy it, or extract it with any reader and it is all still there.
+So the characters are taken out of the stream first, and only then is an **opaque black
+rectangle — no transparency** drawn in their place. The run also reads the result back with
+pdf.js before handing it over: any text item still overlapping a redacted rectangle by a
+quarter or more of its own area fails the run with `redaction_failed`, and nothing is written.
+
+The output is one file named after the input's stem, `<stem>-redacted.pdf`.
+
+The original never changes: the file is read from a copy of its bytes and the caller's buffer
+is compared with a snapshot at the end, so a difference raises `input_mutated` with no output.
+
+Limits in this version, stated so they are not discovered later:
+
+- **the rectangles are the whole order**: there is no text, pattern, name or email to search
+  for, and no model is asked to find anything. What the caller does not name is not redacted;
+- **a rotated page is refused** (`page_rotated`) rather than guessed at, because a rectangle is
+  measured in the page's unrotated space and this build does not project it onto the screen;
+- **text inside a form XObject is refused** (`unsupported_content`) when a rectangle meets the
+  form: this build cannot rewrite a form's stream, and it will not cover what it cannot remove;
+- **a content stream it cannot decode is refused** (`unsupported_content`);
+- **a font whose character widths cannot be read is refused** (`unsupported_font`): without
+  them the glyph boxes would be a guess, and a guess can leave half a name in the file;
+- **inline images written directly into a content stream (`BI … ID … EI`) are not read**, so a
+  rectangle over one removes nothing there;
+- annotations, comments and form-field appearances are not redacted.
+
+When it refuses, it writes nothing — no file, and no partly redacted one:
+
+| code                  | when                                                                                                      |
+| --------------------- | --------------------------------------------------------------------------------------------------------- |
+| `invalid_files`       | no file, or more than one                                                                                 |
+| `invalid_rect`        | a malformed rectangle, or one that reaches past its page; it is refused rather than clipped               |
+| `invalid_pages`       | a rectangle names a page the document does not have                                                       |
+| `page_rotated`        | a rectangle names a page whose rotation is not 0                                                          |
+| `unsupported_content` | the page's content stream cannot be decoded, or a form XObject meets a rectangle                          |
+| `unsupported_font`    | the page uses a font this build cannot measure                                                            |
+| `unreadable_pdf`      | the file cannot be parsed, or is password-protected (the message says to unlock it first)                 |
+| `nothing_to_redact`   | a rectangle covered nothing this build can remove — reported per rectangle, never filled with a black box |
+| `redaction_failed`    | the result would not reopen, lost a page, or still showed text inside a rectangle                         |
+| `input_mutated`       | the caller's bytes changed while the run was reading them                                                 |
 
 ## Two libraries, one boundary
 

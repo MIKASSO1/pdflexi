@@ -65,8 +65,7 @@ test("pdf capabilities the engine does not implement resolve as unavailable", as
   const compress = menu.get("compress");
   assert.equal(compress.engine, "pdf");
   assert.equal(resolveEngine(compress)?.id, "pdf");
-  const redact = menu.get("redact-basic");
-  assert.equal(redact.engine, "pdf");
+  const redact = { id: "hypothetical", engine: "pdf", op: "hypotheticalOp" };
   assert.equal(resolveEngine(redact), undefined);
 });
 
