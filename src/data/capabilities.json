@@ -724,14 +724,14 @@
       "fr": "PDF vers JSON (base)"
     },
     "description": {
-      "en": "Structured text and fields, ready for code",
-      "ar": "نص وحقول منظّمة جاهزة للبرمجة.",
-      "fr": "Texte et champs structurés, prêts pour le code."
+      "en": "Page text with positions, as JSON",
+      "ar": "نص الصفحات مع مواضعها بصيغة JSON.",
+      "fr": "Le texte des pages et ses positions en JSON."
     },
     "prompt": {
-      "en": "Turn this PDF into JSON with its text and fields.",
-      "ar": "حوّل ملف PDF هذا إلى JSON مع نصّه وحقوله.",
-      "fr": "Convertis ce PDF en JSON avec son texte et ses champs."
+      "en": "Turn this PDF into JSON with its page text and positions.",
+      "ar": "حوّل ملف PDF هذا إلى JSON مع نص صفحاته ومواضعها.",
+      "fr": "Convertis ce PDF en JSON avec le texte de ses pages et leurs positions."
     }
   },
   {
