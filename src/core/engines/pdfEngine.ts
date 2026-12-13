@@ -1140,6 +1140,59 @@ const readBackText = async (
   }
 };
 
+export type PdfTextPage = { number: number; text: string };
+
+// Plain text for the AI engine: the same pdf.js reader pdfToJson uses, joined per page.
+// `limit` is a hard cap on how many pages are read, so a caller that will refuse a long
+// document does not pay to read it, and a cut read is reported (`truncated`) instead of
+// being used as if it were the whole document.
+export const readPdfText = async (
+  bytes: Uint8Array,
+  options?: { limit?: number },
+): Promise<
+  | { ok: true; total: number; truncated: boolean; pages: PdfTextPage[] }
+  | { ok: false; code: "unreadable_pdf"; message: string }
+> => {
+  const limit = options?.limit ?? Infinity;
+  let doc: PdfjsTextDocument | null = null;
+  try {
+    const pdfjs = await loadTextPdfjs();
+    doc = await pdfjs.getDocument(pdfjsTextOptions(bytes)).promise;
+    const total = doc.numPages;
+    const pages: PdfTextPage[] = [];
+    for (let index = 0; index < Math.min(total, limit); index += 1) {
+      const page = await doc.getPage(index + 1);
+      const content = await page.getTextContent();
+      const text = content.items
+        .map((item) => (item.str ?? "").trim())
+        .filter((part) => part.length > 0)
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+      pages.push({ number: index + 1, text });
+    }
+    return { ok: true, total, truncated: total > limit, pages };
+  } catch (cause) {
+    if (cause instanceof Error && cause.name === "PasswordException") {
+      return {
+        ok: false,
+        code: "unreadable_pdf",
+        message:
+          "this PDF is password-protected, so its text cannot be read; unlock it first and export the unlocked copy",
+      };
+    }
+    return {
+      ok: false,
+      code: "unreadable_pdf",
+      message: "this PDF's text cannot be read (a scan, or a damaged file), so no summary was written",
+    };
+  } finally {
+    // Same rule as the edit-text read-back: a document left open keeps a worker and its
+    // font cache alive, and the next read inherits whatever state the failed one left.
+    await doc?.destroy().catch(() => undefined);
+  }
+};
+
 const editText = async (order: Order): Promise<EngineResult> => {
   const file = singleInput(order, "edit-text");
   if ("ok" in file) return file;

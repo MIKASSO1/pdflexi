@@ -20,6 +20,11 @@ export const ensureEngine = (): Promise<void> =>
     import("./ocrEngine.ts").then(({ ocrEngine }) => {
       if (!listEngines().includes(ocrEngine.id)) registerEngine(ocrEngine);
     }),
+    // The local model runtime is a further lazy chunk inside aiEngine, so this import
+    // adds the summariser's own code only, never the model or its runtime.
+    import("./aiEngine.ts").then(({ aiEngine }) => {
+      if (!listEngines().includes(aiEngine.id)) registerEngine(aiEngine);
+    }),
   ]).then(() => undefined);
 
 export type CapabilityOutcome = {
