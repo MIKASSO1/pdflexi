@@ -37,6 +37,7 @@ const OPS = [
   "unlock",
   "editText",
   "pdfToJson",
+  "autoRename",
 ] as const;
 const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 const JPEG_SIGNATURE = [0xff, 0xd8, 0xff];
@@ -1418,6 +1419,182 @@ const pdfToJson = async (order: Order): Promise<EngineResult> => {
   };
 };
 
+// Auto rename has no document to hand back: the bytes are the caller's own file, unchanged,
+// and the only new thing is the name. Returning both together means a caller never has to
+// read the file again to save it under the derived name.
+export type PdfRenameOutput = { name: string; bytes: Uint8Array };
+
+const RENAME_STEM_LIMIT = 80;
+// How many pages a title-less file is read for a first line. A cover page can be a scan,
+// so a few pages are worth looking at; a whole 500-page document for a file name is not.
+const RENAME_SCAN_PAGES = 10;
+// Every character a file name cannot carry on the platforms the app runs on, plus the
+// control characters. The `/g` copy is for replacing; the plain copy is for `test`, so a
+// check never depends on where the last replacement stopped.
+const RENAME_ILLEGAL = /[<>:"/\\|?*\u0000-\u001f\u007f]/g;
+const RENAME_ILLEGAL_TEST = /[<>:"/\\|?*\u0000-\u001f\u007f]/;
+
+type CleanName = { stem: string; clipped: boolean };
+
+// A name a filesystem, a ZIP and a download header all accept: normalized, with the
+// characters they refuse replaced, whitespace collapsed, no edge dots (a leading dot hides
+// the file, a trailing one names nothing on Windows) and a fixed length.
+const cleanNameStem = (raw: string): CleanName => {
+  const collapsed = (raw ?? "")
+    .normalize("NFKC")
+    .replace(RENAME_ILLEGAL, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .replace(/^[. ]+/, "")
+    .replace(/[. ]+$/, "");
+  const points = Array.from(collapsed);
+  const stem = points
+    .slice(0, RENAME_STEM_LIMIT)
+    .join("")
+    .replace(/[. ]+$/, "");
+  return { stem, clipped: points.length > RENAME_STEM_LIMIT };
+};
+
+// A stem a person would recognise as a name: two characters or more, with at least one
+// letter or digit. "|", "..." and "12" are not names.
+const isNameStem = (stem: string): boolean => Array.from(stem).length >= 2 && /[\p{L}\p{N}]/u.test(stem);
+
+// The first line of the text layer with something in it, read the way a reader sees it.
+// A file whose text layer cannot be read is not a refusal: the original name is still a
+// name, so the search reports nothing found and the caller falls back.
+const firstMeaningfulLine = async (
+  bytes: Uint8Array,
+  total: number,
+): Promise<{ line: string; page: number } | { password: true } | null> => {
+  let doc: PdfjsTextDocument | null = null;
+  try {
+    const pdfjs = await loadTextPdfjs();
+    doc = await pdfjs.getDocument(pdfjsTextOptions(bytes)).promise;
+    const last = Math.min(total, RENAME_SCAN_PAGES);
+    for (let number = 1; number <= last; number += 1) {
+      const page = await doc.getPage(number);
+      const content = await page.getTextContent();
+      let line = "";
+      const lines: string[] = [];
+      for (const item of content.items) {
+        line += item.str ?? "";
+        if (item.hasEOL === true) {
+          lines.push(line);
+          line = "";
+        }
+      }
+      if (line.length > 0) lines.push(line);
+      for (const candidate of lines) {
+        const { stem } = cleanNameStem(candidate);
+        if (isNameStem(stem)) return { line: stem, page: number };
+      }
+    }
+    return null;
+  } catch (cause) {
+    if (cause instanceof Error && cause.name === "PasswordException") return { password: true };
+    return null;
+  } finally {
+    // Same rule as edit-text and pdf-to-json: a document left open keeps a worker and its
+    // font cache alive, and the next read inherits whatever state the failed one left.
+    await doc?.destroy().catch(() => undefined);
+  }
+};
+
+// The name the file arrived with, without its directory and without a .pdf extension.
+const originalStem = (name: string | undefined): string =>
+  ((name ?? "").split(/[\\/]/).pop() ?? "").replace(/\.pdf$/i, "");
+
+const sameBytes = (a: Uint8Array, b: Uint8Array): boolean =>
+  a.length === b.length && a.every((value, index) => value === b[index]);
+
+// The name is checked as a name, not trusted: every rule the clean-up applies is asserted
+// again on the finished string, so a bug in the clean-up cannot hand out an unusable file.
+const renameProblem = (name: string, stem: string): string | null => {
+  if (!name.endsWith(".pdf")) return `the derived name "${name}" lost its .pdf extension, so nothing was renamed`;
+  if (!isNameStem(stem)) return "the derived name has no letters or digits, so nothing was renamed";
+  if (RENAME_ILLEGAL_TEST.test(name))
+    return `the derived name "${name}" holds a character a file name cannot carry, so nothing was renamed`;
+  if (Array.from(name).length > RENAME_STEM_LIMIT + 4)
+    return `the derived name "${name}" is longer than ${RENAME_STEM_LIMIT} characters, so nothing was renamed`;
+  if (cleanNameStem(stem).stem !== stem)
+    return `the derived name "${name}" is not stable under a second clean-up pass, so nothing was renamed`;
+  return null;
+};
+
+const autoRename = async (order: Order): Promise<EngineResult> => {
+  const file = singleInput(order, "auto-rename");
+  if ("ok" in file) return file;
+
+  // The copy is what pdf-lib reads; the caller's buffer is never opened for writing.
+  let doc: PDFDocument;
+  try {
+    doc = await PDFDocument.load(file.bytes.slice(), { updateMetadata: false });
+  } catch (cause) {
+    return unreadable(cause);
+  }
+  const total = doc.getPageCount();
+  if (total === 0) {
+    return failed("empty_document", "this PDF has no pages, so there is nothing to name; no file was written");
+  }
+
+  let title = "";
+  try {
+    title = doc.getTitle() ?? "";
+  } catch {
+    title = "";
+  }
+  const fromTitle = cleanNameStem(title);
+  let chosen: { stem: string; clipped: boolean; source: string } | null = isNameStem(fromTitle.stem)
+    ? { ...fromTitle, source: "the PDF's title metadata" }
+    : null;
+  let textSearched = false;
+  if (!chosen) {
+    textSearched = true;
+    const found = await firstMeaningfulLine(file.bytes, total);
+    if (found && "password" in found) {
+      return failed(
+        "unreadable_pdf",
+        "this PDF is password-protected, so its text cannot be read; unlock it first and rename the unlocked copy",
+      );
+    }
+    if (found) {
+      const cleaned = cleanNameStem(found.line);
+      if (isNameStem(cleaned.stem)) {
+        chosen = { ...cleaned, source: `the first line of text, on page ${found.page}` };
+      }
+    }
+  }
+  if (!chosen) {
+    const cleaned = cleanNameStem(originalStem(file.name));
+    if (isNameStem(cleaned.stem)) chosen = { ...cleaned, source: "the original file name" };
+  }
+  if (!chosen) {
+    return failed(
+      "no_name_derivable",
+      "this PDF has no title, no usable line of text and no usable file name, so there is nothing to derive a name from; no file was written",
+    );
+  }
+
+  const name = `${chosen.stem}.pdf`;
+  const problem = renameProblem(name, chosen.stem);
+  if (problem) return failed("invalid_name", problem);
+
+  const bytes = file.bytes.slice();
+  if (!sameBytes(file.bytes, bytes)) {
+    return failed("input_mutated", "the bytes handed back do not match the input, so nothing was renamed");
+  }
+
+  const warnings = [`the name comes from ${chosen.source}`];
+  if (chosen.clipped) warnings.push(`the name was shortened to ${RENAME_STEM_LIMIT} characters`);
+  if (chosen.source === "the original file name" && textSearched) {
+    const scanned = Math.min(total, RENAME_SCAN_PAGES);
+    warnings.push(
+      `no title and no readable line of text on the first ${scanned} page${scanned === 1 ? "" : "s"}, so the original file name was kept`,
+    );
+  }
+  return { ok: true, verified: true, outputs: [{ name, bytes }], warnings };
+};
+
 const RUN = {
   merge,
   split,
@@ -1435,6 +1612,7 @@ const RUN = {
   unlock,
   editText,
   pdfToJson,
+  autoRename,
 } as const;
 
 export const pdfEngine: Engine = {
