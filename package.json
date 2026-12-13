@@ -25,9 +25,11 @@
     "pdf-lib": "^1.17.1",
     "pdfjs-dist": "^5.4.296",
     "react": "^19.0.0",
-    "react-dom": "^19.0.0"
+    "react-dom": "^19.0.0",
+    "tesseract.js": "7.0.0"
   },
   "devDependencies": {
+    "@napi-rs/canvas": "0.1.100",
     "@types/node": "^22.0.0",
     "@types/pako": "^2.0.4",
     "@types/react": "^19.0.0",

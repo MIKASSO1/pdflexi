@@ -85,7 +85,7 @@ test("a wrong value type is rejected", () => {
       validateOrder(
         {
           capabilityId: "ocr",
-          params: { language: "AR" },
+          params: { files: ["a.pdf"], language: "AR" },
           provenance: "read the scan",
         },
         menu,

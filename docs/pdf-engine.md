@@ -19,35 +19,36 @@ A check that fails returns `ok: false` with a code, never a half-written file.
 
 ## The operations
 
-| Contract id            | Op                   | Takes                           | Refuses                                                                            |
-| ---------------------- | -------------------- | ------------------------------- | ---------------------------------------------------------------------------------- |
-| `merge`                | `merge`              | 2+ PDFs                         | fewer than two                                                                     |
-| `split`                | `split`              | one PDF, pages or `each`        | a range outside the document                                                       |
-| `rotate`               | `rotate`             | one PDF, pages, 90/180/270      | any other angle                                                                    |
-| `watermark`            | `watermark`          | one PDF, text (100 chars)       | empty or over-long text                                                            |
-| `page-numbers`         | `pageNumbers`        | one PDF                         | a zero-page document                                                               |
-| `repair`               | `repair`             | one PDF                         | a file pdf-lib cannot parse                                                        |
-| `jpg-to-pdf`           | `imagesToPdf`        | images in reading order         | bytes that are not PNG or JPEG                                                     |
-| `pdf-to-jpg`           | `pdfToImages`        | one PDF                         | a page pdf.js cannot render                                                        |
-| `delete-pages`         | `deletePages`        | one PDF, pages                  | deleting every page                                                                |
-| `reorder`              | `reorder`            | one PDF, full 1..n order        | a partial or duplicated order                                                      |
-| `sign`                 | `sign`               | one PDF, signature text         | empty text, a page out of range                                                    |
-| `compress`             | `compress`           | one PDF, level low/medium/high  | a zero-page document                                                               |
-| `protect`              | `protect`            | one PDF, password               | an already-encrypted file, a password outside 1..128 characters                    |
-| `unlock`               | `unlock`             | one PDF, its password           | an unencrypted file, the wrong password                                            |
-| `edit-text`            | `editText`           | one PDF, find and replace text  | an empty replacement, text it cannot find, an encoding that cannot hold it         |
-| `pdf-to-json`          | `pdfToJson`          | one PDF, pages or none          | a file that is not a PDF, a page set with no text layer                            |
-| `auto-rename`          | `autoRename`         | one PDF                         | a file that is not a PDF, a document with no title, text or usable name            |
-| `extract-images`       | `extractImages`      | one PDF, pages or none          | a file that is not a PDF, a page set with no image                                 |
-| `extract-tables-basic` | `extractTablesBasic` | one PDF, pages or none          | a file that is not a PDF, a page set with no table structure                       |
-| `batch-stamp`          | `batchStamp`         | 1..10 PDFs, text and full style | a file that is not a PDF, a style value the page cannot hold                       |
-| `redact-basic`         | `redactBasic`        | one PDF, 1..100 rectangles      | a rotated page, a font or form it cannot rewrite, a rectangle that removes nothing |
+| Contract id            | Op                   | Takes                            | Refuses                                                                            |
+| ---------------------- | -------------------- | -------------------------------- | ---------------------------------------------------------------------------------- |
+| `merge`                | `merge`              | 2+ PDFs                          | fewer than two                                                                     |
+| `split`                | `split`              | one PDF, pages or `each`         | a range outside the document                                                       |
+| `rotate`               | `rotate`             | one PDF, pages, 90/180/270       | any other angle                                                                    |
+| `watermark`            | `watermark`          | one PDF, text (100 chars)        | empty or over-long text                                                            |
+| `page-numbers`         | `pageNumbers`        | one PDF                          | a zero-page document                                                               |
+| `repair`               | `repair`             | one PDF                          | a file pdf-lib cannot parse                                                        |
+| `jpg-to-pdf`           | `imagesToPdf`        | images in reading order          | bytes that are not PNG or JPEG                                                     |
+| `pdf-to-jpg`           | `pdfToImages`        | one PDF                          | a page pdf.js cannot render                                                        |
+| `delete-pages`         | `deletePages`        | one PDF, pages                   | deleting every page                                                                |
+| `reorder`              | `reorder`            | one PDF, full 1..n order         | a partial or duplicated order                                                      |
+| `sign`                 | `sign`               | one PDF, signature text          | empty text, a page out of range                                                    |
+| `compress`             | `compress`           | one PDF, level low/medium/high   | a zero-page document                                                               |
+| `protect`              | `protect`            | one PDF, password                | an already-encrypted file, a password outside 1..128 characters                    |
+| `unlock`               | `unlock`             | one PDF, its password            | an unencrypted file, the wrong password                                            |
+| `edit-text`            | `editText`           | one PDF, find and replace text   | an empty replacement, text it cannot find, an encoding that cannot hold it         |
+| `pdf-to-json`          | `pdfToJson`          | one PDF, pages or none           | a file that is not a PDF, a page set with no text layer                            |
+| `auto-rename`          | `autoRename`         | one PDF                          | a file that is not a PDF, a document with no title, text or usable name            |
+| `extract-images`       | `extractImages`      | one PDF, pages or none           | a file that is not a PDF, a page set with no image                                 |
+| `extract-tables-basic` | `extractTablesBasic` | one PDF, pages or none           | a file that is not a PDF, a page set with no table structure                       |
+| `batch-stamp`          | `batchStamp`         | 1..10 PDFs, text and full style  | a file that is not a PDF, a style value the page cannot hold                       |
+| `redact-basic`         | `redactBasic`        | one PDF, 1..100 rectangles       | a rotated page, a font or form it cannot rewrite, a rectangle that removes nothing |
+| `ocr`                  | `extractText`        | one PDF, pages or none, language | a file that is not a PDF, a protected file, an empty page, a changed source        |
 
 The operations that act on one existing document — `split`, `compress`, `delete-pages`,
 `rotate`, `reorder`, `watermark`, `page-numbers`, `protect`, `unlock`, `sign`, `repair`,
 `edit-text`, `pdf-to-json`, `auto-rename`, `extract-images`, `extract-tables-basic` and
 `redact-basic` — declare `files` (1..1, required) in the contract, so a validated order
-carries the document it acts on.
+carries the document it acts on. `ocr` declares the same input in its own engine.
 
 ## Compress
 
@@ -500,6 +501,76 @@ When it refuses, it writes nothing — no file, and no partly redacted one:
 | `redaction_failed`    | the result would not reopen, lost a page, or still showed text inside a rectangle                         |
 | `input_mutated`       | the caller's bytes changed while the run was reading them                                                 |
 
+## ocr
+
+`ocr` turns the pages of one PDF into text, with tesseract.js reading pixels that pdf.js
+draws. One file in (`files` 1..1, required), free, local, no model (`requiresAi: false`);
+`pages` selects a list or a `{from, to}` range and leaving it out takes every page;
+`language` picks the reading data and defaults to `en`.
+
+| parameter  | accepted values            | refused with           |
+| ---------- | -------------------------- | ---------------------- |
+| `files`    | exactly one PDF            | `invalid_files`        |
+| `pages`    | a page list or `{from,to}` | `invalid_param`        |
+| `language` | `en`, `ar`, `fr`, or none  | `unsupported_language` |
+
+The language is mapped to exactly three data files and nothing else is downloaded:
+
+| order | traineddata | file                              |
+| ----- | ----------- | --------------------------------- |
+| `en`  | `eng`       | `public/tessdata/eng.traineddata` |
+| `ar`  | `ara`       | `public/tessdata/ara.traineddata` |
+| `fr`  | `fra`       | `public/tessdata/fra.traineddata` |
+
+Any other code, `de` included, is refused with `unsupported_language` rather than quietly
+read with the wrong data. The resolved language and its `traineddata` name are recorded on
+the engine's result.
+
+**The pixels.** Each selected page is drawn at scale 2 onto a canvas, white background, with
+pdf.js's `standardFontDataUrl` pointing at the copied `public/pdfjs/standard_fonts` — without
+it pdf.js logs `UnknownErrorException: … standardFontDataUrl` and draws fallback glyphs. The
+engine never creates that canvas itself: it calls a factory the host supplies, so the browser
+passes `document.createElement("canvas")` and a Node test passes `@napi-rs/canvas` (a
+devDependency only). The PNG is checked for its signature before it reaches the reader, so a
+canvas that produced nothing is refused with `canvas_unavailable` instead of being OCR'd empty.
+
+**Nothing leaves the machine.** The reader starts with `langPath` on the local data directory,
+`gzip: false` (the committed files are raw), `cacheMethod: "none"` and a silent logger. Which
+paths those resolve to depends on the host: a URL beside the page in a browser, the working
+directory in Node. `tests/pdf-ocr.test.mjs` runs a full recognition with `globalThis.fetch`
+replaced by a thrower, so a build that reached the network would fail that test.
+
+**What comes out** is the text the reader returned, joined across pages and trimmed — no
+completion, no guessed words. If no page yields a non-whitespace character the run is refused
+with `nothing_to_ocr` and nothing is written. `outputs` is one string, as the contract says;
+the file name `<stem>-ocr.txt` is the caller's convention, because the result carries no file
+name of its own.
+
+**Refusals**
+
+| code                   | when                                                                    |
+| ---------------------- | ----------------------------------------------------------------------- |
+| `invalid_files`        | no file, or bytes that are not a `Uint8Array`                           |
+| `unreadable_pdf`       | bytes pdf.js cannot open, a password-protected file ("unlock it first") |
+| `too_many_pages`       | more than 50 pages asked for in one run                                 |
+| `unsupported_language` | a code with no local data                                               |
+| `nothing_to_ocr`       | the selected pages read as nothing                                      |
+| `input_mutated`        | the caller's bytes changed while the run was in flight                  |
+| `canvas_unavailable`   | the host supplied no usable canvas, or it produced no PNG               |
+| `aborted`              | the run's signal fired                                                  |
+
+**The original never changes:** the bytes are copied once for the reader and once as a
+snapshot, and the caller's array is compared against that snapshot after the last page. A
+difference is refused with `input_mutated` — the run writes nothing, so a file edited
+underneath it cannot produce a result that looks complete.
+
+**Honest limits, measured rather than assumed.** A page printed at 22 pt was read back
+exactly (`MEASURED TEXT 12345`, `Numéro de facture 42`). Arabic is read from a canvas-drawn
+page (`رقم الفاتورة` comes back intact), but Arabic-Indic digits were not reliable in the
+probe — `٤٢` came back as `6١٠` — so a test asserts the word, not the number, and the digits
+are recorded as a limit rather than hidden. Confidence is reported per run but not per word,
+and this version returns no boxes.
+
 ## Two libraries, one boundary
 
 `pdf-lib` 1.17 does not write AES-256; `@cantoo/pdf-lib` 2.11 does. They are separate
@@ -533,6 +604,6 @@ operation means:
 The same shape covers the remaining PDF capability (`redact-basic`). `edit-text` is
 done this way and stays in the pdf engine, because deterministic find-and-replace needs no
 model; the understood-in-words version, `edit-text-ai`, belongs to `ai` and is not built.
-`ocr` and `ai` are separate engines
-behind the same dispatcher: they take the same order and return the same `EngineResult`,
-so nothing above the engine changes when they are added.
+`convert` and `ocr` are separate engines behind the same dispatcher (`convertEngine.ts`,
+`ocrEngine.ts`): they take the same order and return the same `EngineResult`, so nothing
+above the engine changed when they were added. `ai` is still the one engine with no code.

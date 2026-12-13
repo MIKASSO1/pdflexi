@@ -17,6 +17,9 @@ export const ensureEngine = (): Promise<void> =>
     import("./convertEngine.ts").then(({ default: convertEngine }) => {
       if (!listEngines().includes(convertEngine.id)) registerEngine(convertEngine);
     }),
+    import("./ocrEngine.ts").then(({ ocrEngine }) => {
+      if (!listEngines().includes(ocrEngine.id)) registerEngine(ocrEngine);
+    }),
   ]).then(() => undefined);
 
 export type CapabilityOutcome = {
