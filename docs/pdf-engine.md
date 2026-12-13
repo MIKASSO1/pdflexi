@@ -606,4 +606,6 @@ done this way and stays in the pdf engine, because deterministic find-and-replac
 model; the understood-in-words version, `edit-text-ai`, belongs to `ai` and is not built.
 `convert` and `ocr` are separate engines behind the same dispatcher (`convertEngine.ts`,
 `ocrEngine.ts`): they take the same order and return the same `EngineResult`, so nothing
-above the engine changed when they were added. `ai` is still the one engine with no code.
+above the engine changed when they were added. `ai` now has code for one op
+(`summarize-contract`) in `src/core/engines/aiEngine.ts`, described in
+`docs/ai-engine.md`; the other AI capabilities are still declared only.

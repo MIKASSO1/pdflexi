@@ -25,7 +25,7 @@ const BINDINGS = {
   repair: { engine: "pdf", op: "repair", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true } } },
   ocr: { engine: "ocr", op: "extractText", output: "text", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" }, language: { type: "language" } } },
   "chat-pdf": { engine: "ai", op: "chat", output: "text", requiresAi: true, params: { question: { type: "text", min: 2, max: 500, required: true } } },
-  "summarize-contract": { engine: "ai", op: "summarize", output: "text", requiresAi: true, params: {} },
+  "summarize-contract": { engine: "ai", op: "summarize", output: "text", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true } } },
   "contract-risks": { engine: "ai", op: "contractRisks", output: "json", requiresAi: true, params: {} },
   "forgery-signals": { engine: "ai", op: "forgerySignals", output: "json", requiresAi: true, params: {} },
   "compare-contracts": { engine: "ai", op: "compareContracts", output: "json", requiresAi: true, params: { files: { type: "files", min: 2, max: 5, required: true } } },

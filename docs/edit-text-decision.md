@@ -3,9 +3,10 @@
 Status: decided and half implemented. `edit-text` is now the deterministic
 find-and-replace tool described below and runs in the pdf engine.
 `edit-text-ai` is designed here but **not implemented and not in
-`capabilities.json`**: the capability count stays 41, there is no `aiEngine.ts`,
-and `setup.ts` registers only `pdf` and `convert`. It is built when the AI engine
-is built.
+`capabilities.json`**: the capability count stays 41. It is the next AI capability
+after `summarize-contract`, which this branch built first: `setup.ts` now registers
+`pdf`, `convert`, `ocr` and `ai` (see `docs/ai-engine.md`), and the `ai` engine
+answers summarising only.
 
 ## What each place says today
 
@@ -97,5 +98,7 @@ engine under its own id, following the `redact-basic` / `redact-ai` and
   and a `capabilities.json` entry for the AI twin.
 - The UI must read the new params: `find`/`replace` fields instead of a free-text
   box. That is UI wiring and is out of scope until it is asked for.
-- Until the `ai` engine exists, `edit-text-ai` answers `unsupported_op` like the
-  other 15 AI capabilities — a known, visible gap rather than a hidden one.
+- Until the other AI capabilities gain an op, each answers `unavailable` from
+  `runTicket` (the `ai` engine exists, but `supports()` is false for them); a
+  capability it does support but cannot run — no model loaded — fails with
+  `model_not_available`. Both are known, visible gaps rather than hidden ones.
