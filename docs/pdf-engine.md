@@ -173,6 +173,9 @@ returned. Like the edit-text read-back, pdf.js is pointed at the local standard-
 cMap files and the document is destroyed in `finally`, so two runs over the same file
 produce identical bytes.
 
+Form-field extraction is not in this version: it is a separate capability, deferred to
+a later batch, and not part of PR #41.
+
 ## Two libraries, one boundary
 
 `pdf-lib` 1.17 does not write AES-256; `@cantoo/pdf-lib` 2.11 does. They are separate
