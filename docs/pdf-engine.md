@@ -2,10 +2,10 @@
 
 Everything a Lexi user can do to a PDF runs here. The engine is a single
 dispatcher: the contract (`src/core/capabilities/contract.mjs`) says what a
-capability takes and returns, and the engine performs one of sixteen operations.
+capability takes and returns, and the engine performs one of seventeen operations.
 
-- `src/core/engines/pdfEngine.ts` — the sixteen ops: pdf-lib for writing, pdf.js for the
-  read-backs and for `pdf-to-json`.
+- `src/core/engines/pdfEngine.ts` — the seventeen ops: pdf-lib for writing, pdf.js for the
+  read-backs, for `pdf-to-json` and for the first text line `auto-rename` reads.
 - `src/core/engines/pdfCrypto.ts` — protect and unlock, plus the encryption-capable
   fork they need. Every `@cantoo/pdf-lib` import in `src/` lives in this one file.
 - `src/core/engines/pdfPageRenderer.ts` — pdf.js rendering for PDF to images.
@@ -37,10 +37,12 @@ A check that fails returns `ok: false` with a code, never a half-written file.
 | `unlock`       | `unlock`      | one PDF, its password          | an unencrypted file, the wrong password                                    |
 | `edit-text`    | `editText`    | one PDF, find and replace text | an empty replacement, text it cannot find, an encoding that cannot hold it |
 | `pdf-to-json`  | `pdfToJson`   | one PDF, pages or none         | a file that is not a PDF, a page set with no text layer                    |
+| `auto-rename`  | `autoRename`  | one PDF                        | a file that is not a PDF, a document with no title, text or usable name    |
 
-The seven single-input operations that act on an existing document — `compress`,
-`delete-pages`, `reorder`, `sign`, `protect`, `unlock`, `pdf-to-json` — declare `files`
-(1..1, required) in the contract, so a validated order carries the document it acts on.
+The eight single-input operations that act on an existing document — `compress`,
+`delete-pages`, `reorder`, `sign`, `protect`, `unlock`, `pdf-to-json`, `auto-rename` —
+declare `files` (1..1, required) in the contract, so a validated order carries the document
+it acts on.
 
 ## Compress
 
@@ -176,6 +178,53 @@ produce identical bytes.
 Form-field extraction is not in this version: it is a separate capability, deferred to
 a later batch, and not part of PR #41.
 
+## auto-rename
+
+`auto-rename` suggests a file name for a PDF and hands the file back under it. It takes one
+file (`files` 1..1), is free and local, and has no model behind it (`requiresAi: false`).
+
+Where the name comes from, in this order — the first source that yields a name wins, and
+the result says which one it was in `warnings`:
+
+1. the document's title metadata (`setTitle` / the `Title` entry of the info dictionary);
+2. otherwise the first line of the text layer with something in it, read with pdf.js from
+   the pages in order, looking at the first 10 pages at most (a cover page can be a scan);
+   the warning names the page the line came from;
+3. otherwise the file name it arrived with, with the directory and the `.pdf` extension
+   removed.
+
+The name is cleaned before it is used: Unicode NFKC, every character a file name cannot
+carry on the app's platforms (`< > : " / \ | ? *` and the control characters) replaced by a
+space, runs of whitespace collapsed, a leading dot removed (it would hide the file) and a
+trailing dot or space removed (Windows refuses those), then the stem clipped to 80
+characters and `.pdf` appended. A clip is reported as a warning, never silent. The finished
+name is checked again as a name — extension, length, illegal characters, and that a second
+clean-up pass leaves it unchanged — so a bug in the clean-up cannot hand out a name a
+filesystem would refuse.
+
+Why the content never changes: nothing is written. The result's `bytes` are a copy of the
+input bytes and `verified: true` is only returned after that copy has been compared with the
+input byte for byte; the caller's own buffer is never opened for writing, and pdf.js is given
+its own copy. The only thing the operation produces is the name.
+
+What comes back: one output, `{ name, bytes }` — the derived name and the unchanged file —
+because a rename has no document to rebuild. This is the one place the engine hands out a
+named output instead of bare bytes; the runner keeps `Uint8Array` outputs only, and wiring
+`auto-rename` to a screen is a separate batch, so this op is not on the runnable list yet.
+
+When it refuses, it writes nothing:
+
+- a file that is not a PDF, or is truncated past reading, raises `unreadable_pdf`;
+- a password-protected file raises `unreadable_pdf` with a message saying to unlock it first;
+- a document with no title, no text layer line in the pages it reads, and no usable file
+  name raises `no_name_derivable` — there is nothing to derive a name from;
+- a name that survives no clean-up (no letters or digits, or one that breaks an edge case
+  above) raises `invalid_name`.
+
+What it does not do: it does not rename the file in place (a browser cannot), does not
+touch the bytes, does not read past page 10 looking for a line, does not translate the
+title, and does not judge whether the name is a good one — `Untitled` stays `Untitled`.
+
 ## Two libraries, one boundary
 
 `pdf-lib` 1.17 does not write AES-256; `@cantoo/pdf-lib` 2.11 does. They are separate
@@ -196,7 +245,7 @@ input, not engine code.
 ## Expanding to convert, ocr and ai
 
 The contract already lists three more engines (`convert`, `ocr`, `ai`) and thirty-odd
-capabilities that resolve to them. The PDF engine holds sixteen of them. Adding a new
+capabilities that resolve to them. The PDF engine holds seventeen of them. Adding a new
 operation means:
 
 1. Declare or reuse the capability in `contract.mjs` (`engine`, `op`, `output`, `params`).
@@ -206,8 +255,8 @@ operation means:
    re-open the output and return `verified: true` only if it matches.
 4. Add it to `RUN` and cover it in `tests/pdf-engine-*.test.mjs` with a real file.
 
-The same shape covers the remaining PDF capabilities (`batch-stamp`, `auto-rename`,
-`pdf-to-json`, `extract-tables-basic`, `extract-images`, `redact-basic`). `edit-text` is
+The same shape covers the remaining PDF capabilities (`batch-stamp`,
+`extract-tables-basic`, `extract-images`, `redact-basic`). `edit-text` is
 done this way and stays in the pdf engine, because deterministic find-and-replace needs no
 model; the understood-in-words version, `edit-text-ai`, belongs to `ai` and is not built.
 `ocr` and `ai` are separate engines

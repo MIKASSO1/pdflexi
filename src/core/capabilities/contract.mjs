@@ -37,7 +37,7 @@ const BINDINGS = {
   "extract-images": { engine: "pdf", op: "extractImages", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },
   "extract-tables-basic": { engine: "pdf", op: "extractTablesBasic", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },
   "redact-basic": { engine: "pdf", op: "redactBasic", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, patterns: { type: "record", required: true } } },
-  "auto-rename": { engine: "pdf", op: "autoRename", output: "text", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true } } },
+  "auto-rename": { engine: "pdf", op: "autoRename", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true } } },
   "pdf-to-json": { engine: "pdf", op: "pdfToJson", output: "json", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },
   "bank-statement-excel": { engine: "ai", op: "bankStatementToRows", output: "json", requiresAi: true, params: {} },
   "smart-split-content": { engine: "ai", op: "smartSplitContent", output: "files", requiresAi: true, params: {} },
