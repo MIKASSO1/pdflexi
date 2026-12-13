@@ -1,10 +1,10 @@
 # The ai engine
 
-Status: batch 2. Five operations are implemented — `summarize-contract`,
-`simplify-text`, `tailor-cv`, `contract-risks` and `forgery-signals` — and they share one
-run path. The contract declares 15 AI capabilities (`requiresAi: true`);
-`aiEngine.supports()` answers exactly these five, so the remaining 10 stay bound to
-`engine: "ai"` and report `unavailable`.
+Status: batch 3. Seven operations are implemented — `summarize-contract`,
+`simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals`, `invoice-excel` and
+`bank-statement-excel` — and they share one run path. The contract declares 15 AI
+capabilities (`requiresAi: true`); `aiEngine.supports()` answers exactly these seven, so
+the remaining 8 stay bound to `engine: "ai"` and report `unavailable`.
 
 ## Where it runs
 
@@ -75,6 +75,7 @@ operation it belongs to. No partial output is ever returned.
 | `model_not_available` | no generator and no consent, or the weights failed to load            | why, the model id, the size, and that the document is never uploaded                    |
 | `input_mutated`       | the input buffer changed while the model was reading                  | the output was thrown away                                                              |
 | `unverified_output`   | the answer failed the checks below                                    | which sentence, and why                                                                 |
+| `row_limit_exceeded`  | an invoice or statement answer carries more than 40 rows              | the row count and the cap, and that a partial table is never handed on                  |
 | `unsupported_op`      | an op this engine does not implement                                  | the op's name                                                                           |
 
 `unverified_output` is an addition to the six codes the batch named: without it, a
@@ -84,8 +85,9 @@ contract's validation.
 
 ## What "verified" means here
 
-Every answer is checked against the document's own text, with no second model. Three
-checks are shared by all tasks; each task adds its own rules.
+Every answer is checked against the document's own text, with no second model. The five
+report tasks share three checks and each adds its own rules; the two row tasks check the
+answer as data, field by field against the page a row names, as described below.
 
 Shared checks:
 
@@ -139,6 +141,34 @@ date/amount/name, a verbatim quote, a real page, a grounded `note`):
    fraudulent — in English or Arabic (`مزور`, `تزوير`) — is refused: a text-layer scan
    cannot see a forged signature or an edited scan, and must not claim to.
 
+`invoice-excel` adds (the answer is JSON, checked as data):
+
+4. **The schema, exactly.** An `invoices` array with at least one invoice; `vendor`,
+   `number`, `date`, `total`, `page` and `items` are required, `currency` (a three-letter
+   code from the list in the verifier), `subtotal` and `tax` are optional, and a key the
+   schema does not define fails the answer.
+5. **Every field is printed on the page the invoice names.** Vendor, number, date, total
+   and each item's description and amount are looked for on that page, one field at a
+   time. A number in another notation (`1,200.00` for `1200`) is accepted; a token whose
+   separators cannot be told apart (`1.234`) is refused rather than read two ways. A date
+   is accepted as ISO, as a numeric day/month pair in either order, or as a month name
+   beside the day and the year.
+6. **The printed arithmetic.** Item amounts must add up to the stated subtotal, or to the
+   total when no subtotal is stated, and subtotal plus tax must equal the total, to 0.01.
+7. **At most 40 item rows.** More is `row_limit_exceeded`; a partial table is never
+   handed on as the document.
+
+`bank-statement-excel` adds:
+
+4. **The schema, exactly.** A `transactions` array with at least one transaction, plus
+   `openingBalance` and `closingBalance`; a statement that does not print both balances is
+   refused, because the sum cannot then be checked. `account` and `currency` are optional.
+5. **Every field is printed on the page the transaction names** — date, description and
+   amount — and both balances must be printed on one of the pages.
+6. **The transactions move the balance exactly:** their sum equals
+   `closingBalance - openingBalance`, to 0.01.
+7. **At most 40 transactions.**
+
 The rules are deliberately strict: they guard against fabrication, not style. A model
 that paraphrases everything without leaving a verbatim run is refused rather than
 shipped, and that is a known product limit of this version, not a bug in it. What cannot
@@ -150,12 +180,26 @@ forgery report says so in its own disclaimer field.
 
 - The UI is not wired: no screen calls these capabilities yet, so in the app today a run
   fails with `model_not_available` until a host passes a consent hook and a generator.
-- Five AI operations are implemented — `summarize-contract`, `simplify-text`,
-  `tailor-cv`, `contract-risks`, `forgery-signals`. The contract declares 15, so 10 are
-  unchanged and report `unavailable`.
+- Five AI operations are implemented as reports — `summarize-contract`,
+  `simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals` — and two as row
+  readers, `invoice-excel` and `bank-statement-excel`. The contract declares 15, so 8
+  remain and report `unavailable`.
 - A scanned PDF has no text layer, so it is refused; OCR it first (`ocr` is implemented).
 - The page cap (20) and the text cap (12,000 characters) are constants in
-  `aiEngine.ts`, shared by all five tasks.
+  `aiEngine.ts`, shared by all seven tasks. The row tasks add two of their own: at most
+  40 rows (`row_limit_exceeded`) and a 3,000-token output budget (`MAX_ROWS_TOKENS`);
+  the five report tasks keep 300.
+- A row is matched field by field, not as one contiguous quote: a table's text layer comes
+  out column by column, so a contiguous-quote rule would refuse correct rows. The cost is
+  that a row is not proved to be one printed line.
+- An amount printed in a debit or credit column without a minus sign is refused: the sign
+  is part of the value and is not inferred. A date printed `04/01/2026` is accepted
+  whether the document means 4 January or 1 April — the day and month are checked as a
+  pair.
+- Whether a row is booked correctly — the right account, the right tax treatment, a
+  payment that actually cleared — cannot be measured here: it needs a ledger or a second
+  model. The contract's output for both tasks is `json`; writing `.xlsx` is deferred, and
+  `buildXlsx` in `src/core/engines/convertLib.ts` is the writer a later batch would reuse.
 - A date written only in words ("last spring") is not detectable without a second model;
   month names and digits are checked. The reading level is enforced as average words per
   sentence, not as vocabulary difficulty.

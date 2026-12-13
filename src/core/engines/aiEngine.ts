@@ -28,6 +28,11 @@ export const MAX_PAGES = 20;
 export const MAX_SOURCE_CHARS = 12_000;
 const MAX_SUMMARY_TOKENS = 220;
 const MAX_TASK_TOKENS = 300;
+// Reading an invoice's line items or a statement's transactions is a much longer answer
+// than a five-sentence report, so these two tasks get their own output budget. Rows are
+// capped separately: a budget alone would let a long answer be cut off without saying so.
+const MAX_ROWS_TOKENS = 3000;
+export const MAX_ROWS = 40;
 const MIN_SENTENCES = 3;
 const MAX_SENTENCES = 8;
 
@@ -58,6 +63,7 @@ export type AiFailureCode =
   | "invalid_files"
   | "invalid_param"
   | "model_not_available"
+  | "row_limit_exceeded"
   | "too_many_pages"
   | "unreadable_pdf"
   | "unverified_output"
@@ -196,52 +202,30 @@ const numbersOf = (text: string): string[] =>
 
 // Month names in the three languages this build ships; a date written only in words
 // ("last spring") cannot be checked without a second model, and the docs say so.
-const MONTHS = new Set(
-  [
-    "january",
-    "february",
-    "march",
-    "april",
-    "may",
-    "june",
-    "july",
-    "august",
-    "september",
-    "october",
-    "november",
-    "december",
-    "يناير",
-    "فبراير",
-    "مارس",
-    "أبريل",
-    "ابريل",
-    "مايو",
-    "يونيو",
-    "يوليو",
-    "أغسطس",
-    "اغسطس",
-    "سبتمبر",
-    "أكتوبر",
-    "اكتوبر",
-    "نوفمبر",
-    "ديسمبر",
-    "janvier",
-    "février",
-    "fevrier",
-    "mars",
-    "avril",
-    "mai",
-    "juin",
-    "juillet",
-    "août",
-    "aout",
-    "septembre",
-    "octobre",
-    "novembre",
-    "décembre",
-    "decembre",
-  ].map((month) => month.toLowerCase()),
+// Month names by number, in the three languages this build ships; a date written only in
+// words ("last spring") cannot be checked without a second model, and the docs say so.
+const MONTH_NAMES: [number, string[]][] = [
+  [1, ["january", "يناير", "janvier"]],
+  [2, ["february", "فبراير", "février", "fevrier"]],
+  [3, ["march", "مارس", "mars"]],
+  [4, ["april", "أبريل", "ابريل", "avril"]],
+  [5, ["may", "مايو", "mai"]],
+  [6, ["june", "يونيو", "juin"]],
+  [7, ["july", "يوليو", "juillet"]],
+  [8, ["august", "أغسطس", "اغسطس", "août", "aout"]],
+  [9, ["september", "سبتمبر", "septembre"]],
+  [10, ["october", "أكتوبر", "اكتوبر", "octobre"]],
+  [11, ["november", "نوفمبر", "novembre"]],
+  [12, ["december", "ديسمبر", "décembre", "decembre"]],
+];
+
+const MONTH_NUMBER = new Map<string, number>(
+  MONTH_NAMES.flatMap(([number, names]) =>
+    names.map((name) => [name.toLowerCase(), number] as [string, number]),
+  ),
 );
+
+const MONTHS = new Set(MONTH_NUMBER.keys());
 
 const monthsOf = (text: string): string[] =>
   wordsOf(text).filter((word) => MONTHS.has(word));
@@ -282,7 +266,8 @@ const trigrams = (tokens: string[]): Set<string> => {
   return set;
 };
 
-export type SummaryCheck = { ok: true } | { ok: false; reasons: string[] };
+export type SummaryCheck =
+  { ok: true } | { ok: false; reasons: string[]; code?: AiFailureCode };
 
 // Checks shared by every task: same script as the document, no number the document does
 // not contain, no month name it does not contain. `quote` adds the three-word rule, which
@@ -616,6 +601,614 @@ export const verifyForgerySignals = (
   return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
 };
 
+// --- rows from a document: invoices and statements ------------------------
+// Two tasks that read a page's printed lines into spreadsheet rows. A row is accepted
+// only when every value it states is printed on the page it names, and only when the
+// arithmetic the document itself prints adds up. Whether a row is booked correctly cannot
+// be measured here — no ledger and no second model — and the docs say so.
+
+const invoicesSystem = [
+  "You read one document that contains one or more invoices.",
+  'Reply with only a JSON object of this shape: {"invoices":[{"vendor":"...","number":"...","date":"2026-01-04","currency":"USD","subtotal":1234.50,"tax":61.73,"total":1296.23,"page":1,"items":[{"description":"...","amount":1234.50}]}]}.',
+  "date is ISO 8601 (YYYY-MM-DD). Amounts are decimal numbers: no currency symbol, no thousands separator, a dot before the decimal part.",
+  "Copy vendor, number and every item description from the document word for word; each is looked for on the page and anything paraphrased is refused.",
+  "page is the 1-based page the invoice is printed on.",
+  "currency is a three-letter code and is left out when the document states none. subtotal and tax are left out when the document states neither.",
+  "The item amounts must add up to the stated subtotal, or to the total when no subtotal is stated, and subtotal plus tax must equal the total.",
+  `At most ${MAX_ROWS} item rows in one answer. If the document carries more, reply with {} rather than with part of it: a partial table would be handed on as the document.`,
+  "Use only facts written in the document: no outside knowledge, no invented number, date or vendor.",
+].join(" ");
+
+const bankStatementSystem = [
+  "You read one bank statement.",
+  'Reply with only a JSON object of this shape: {"account":"...","currency":"USD","openingBalance":1000.00,"closingBalance":2500.00,"transactions":[{"date":"2026-01-04","description":"...","amount":-125.50,"page":1}]}.',
+  "date is ISO 8601 (YYYY-MM-DD). amount is a decimal number: negative when money left the account, positive when it arrived, with no currency symbol and no thousands separator.",
+  "description is the statement's own wording, copied word for word; it is looked for on the page and anything paraphrased is refused.",
+  "page is the 1-based page the transaction is printed on.",
+  "openingBalance and closingBalance are the figures the statement prints; a run without both is refused, because the sum cannot then be checked. account and currency are left out when the statement states none.",
+  "The transaction amounts must add up to closingBalance minus openingBalance.",
+  `At most ${MAX_ROWS} transactions in one answer. If the statement carries more, reply with {} rather than with part of it: a partial table would be handed on as the document.`,
+  "Use only facts written in the document: no outside knowledge, no invented date, amount or balance.",
+].join(" ");
+
+// What a number token on a page states. A single separator before three digits ("1.234",
+// "1,000") has two readings, so it is marked ambiguous instead of being guessed: a row
+// that needs it is refused, which is the column-separator limit the docs describe.
+type PageNumber = { readings: number[]; ambiguous: boolean };
+
+const pageNumbers = (text: string): PageNumber[] =>
+  (text.match(/-?\d[\d.,]*\d|-?\d/g) ?? []).map((raw) => {
+    const sign = raw.startsWith("-") ? -1 : 1;
+    const body = raw.replace(/^[+-]/, "");
+    if (/^\d{1,3}[.,]\d{3}$/.test(body)) {
+      const grouped = Number(body.replace(/[.,]/, ""));
+      return {
+        readings: [sign * grouped, (sign * grouped) / 1000],
+        ambiguous: true,
+      };
+    }
+    if (/^\d{1,3}(?:[.,]\d{3})+[.,]\d{1,2}$/.test(body)) {
+      const plain = body.replace(/[.,](?=\d{3}\b)/g, "").replace(",", ".");
+      const value = Number(plain);
+      return Number.isFinite(value)
+        ? { readings: [sign * value], ambiguous: false }
+        : { readings: [], ambiguous: true };
+    }
+    if (/^\d+[.,]\d{1,2}$/.test(body)) {
+      const value = Number(body.replace(",", "."));
+      return Number.isFinite(value)
+        ? { readings: [sign * value], ambiguous: false }
+        : { readings: [], ambiguous: true };
+    }
+    if (/^\d+$/.test(body)) {
+      return { readings: [sign * Number(body)], ambiguous: false };
+    }
+    return { readings: [], ambiguous: true };
+  });
+
+const near = (left: number, right: number): boolean =>
+  Math.abs(left - right) < 0.005;
+
+type FieldMatch = "found" | "missing" | "ambiguous";
+
+// Looks for one field on one page: the printed text itself, or a number token that states
+// the same value in a different notation. Field by field, not the row as one quote: the
+// text layer of a table comes out column by column, so requiring a row to be contiguous
+// would refuse correct rows.
+const fieldOnPage = (
+  value: string,
+  page: number,
+  texts: string[],
+): FieldMatch => {
+  const text = texts[page - 1];
+  if (typeof text !== "string") return "missing";
+  const pageText = normalizeText(text).toLowerCase();
+  const wanted = normalizeText(value).toLowerCase();
+  if (wanted.length === 0) return "missing";
+  if (pageText.includes(wanted)) return "found";
+  if (!/^-?\d+(?:\.\d+)?$/.test(wanted)) return "missing";
+  const number = Number(wanted);
+  const tokens = pageNumbers(pageText);
+  if (
+    tokens.some(
+      (token) =>
+        !token.ambiguous &&
+        token.readings.some((reading) => near(reading, number)),
+    )
+  ) {
+    return "found";
+  }
+  return tokens.some(
+    (token) =>
+      token.ambiguous &&
+      token.readings.some((reading) => near(reading, number)),
+  )
+    ? "ambiguous"
+    : "missing";
+};
+
+const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+// A date the way documents print it: ISO, a numeric day/month/year pair in either order,
+// or a month name beside the day and the year.
+const dateOnPage = (iso: string, page: number, texts: string[]): boolean => {
+  const text = texts[page - 1];
+  const match = ISO_DATE.exec(iso);
+  if (typeof text !== "string" || match === null) return false;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  const day = Number(match[3]);
+  const pageText = normalizeText(text).toLowerCase();
+  if (pageText.includes(iso)) return true;
+  const sameDay = (first: number, second: number): boolean =>
+    (first === day && second === month) || (first === month && second === day);
+  for (const token of pageText.matchAll(
+    /(\d{4})[/.-](\d{1,2})[/.-](\d{1,2})/g,
+  )) {
+    if (
+      Number(token[1]) === year &&
+      sameDay(Number(token[2]), Number(token[3]))
+    ) {
+      return true;
+    }
+  }
+  for (const token of pageText.matchAll(
+    /(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})/g,
+  )) {
+    if (
+      Number(token[3]) === year &&
+      sameDay(Number(token[1]), Number(token[2]))
+    ) {
+      return true;
+    }
+  }
+  const tokens = pageText.match(/\p{L}+|\d+/gu) ?? [];
+  return tokens.some((token, at) => {
+    if (MONTH_NUMBER.get(token) !== month) return false;
+    const around = tokens.slice(Math.max(0, at - 2), at + 3);
+    return around.includes(String(day)) && around.includes(String(year));
+  });
+};
+
+// The invoice schema lives here, beside the code that reads invoices, not in the shared
+// run path: the statement has its own keys and its own arithmetic.
+const INVOICE_KEYS = new Set([
+  "vendor",
+  "number",
+  "date",
+  "currency",
+  "subtotal",
+  "tax",
+  "total",
+  "page",
+  "items",
+]);
+const ITEM_KEYS = new Set(["description", "amount"]);
+const CURRENCIES = new Set([
+  "AED",
+  "AUD",
+  "BHD",
+  "CAD",
+  "CHF",
+  "CNY",
+  "CZK",
+  "DKK",
+  "DZD",
+  "EGP",
+  "EUR",
+  "GBP",
+  "INR",
+  "IQD",
+  "JOD",
+  "JPY",
+  "KWD",
+  "LBP",
+  "LYD",
+  "MAD",
+  "NOK",
+  "OMR",
+  "PLN",
+  "QAR",
+  "RUB",
+  "SAR",
+  "SDG",
+  "SEK",
+  "SYP",
+  "TND",
+  "TRY",
+  "USD",
+  "YER",
+  "ZAR",
+]);
+
+const fieldReasons = (
+  where: string,
+  field: string,
+  match: FieldMatch,
+): string[] => {
+  if (match === "found") return [];
+  if (match === "ambiguous") {
+    return [
+      `${where} ${field} could not be checked: the page prints a number whose thousands and decimal separators cannot be told apart`,
+    ];
+  }
+  return [`${where} ${field} is not printed on the page it names`];
+};
+
+export const verifyInvoiceRows = (
+  answer: string,
+  _source: string,
+  pages: number,
+  texts: string[],
+): SummaryCheck => {
+  const parsed = parseJsonObject(answer);
+  if (parsed === undefined) {
+    return { ok: false, reasons: ["the answer is not one JSON object"] };
+  }
+  const rows = (parsed as Record<string, unknown>).invoices;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return {
+      ok: false,
+      reasons: [
+        "the answer carries no invoices array with at least one invoice",
+      ],
+    };
+  }
+  if (texts.length === 0) {
+    return {
+      ok: false,
+      reasons: [
+        "the pages were not handed to the verifier, so no row could be checked",
+      ],
+    };
+  }
+
+  const reasons: string[] = [];
+  let rowsRead = 0;
+
+  rows.forEach((value, index) => {
+    const where = `invoice ${index + 1}`;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      reasons.push(`${where} is not an object`);
+      return;
+    }
+    const invoice = value as Record<string, unknown>;
+    for (const key of Object.keys(invoice)) {
+      if (!INVOICE_KEYS.has(key)) {
+        reasons.push(`${where} has a key this schema does not define: ${key}`);
+      }
+    }
+    for (const key of ["vendor", "number", "date", "total", "page", "items"]) {
+      if (!(key in invoice)) reasons.push(`${where} is missing ${key}`);
+    }
+
+    const text = (key: string): string | undefined => {
+      const field = invoice[key];
+      if (typeof field !== "string" || field.trim().length === 0) {
+        reasons.push(`${where} ${key} must be a non-empty string`);
+        return undefined;
+      }
+      return field;
+    };
+    const amount = (key: string): number | undefined => {
+      const field = invoice[key];
+      if (typeof field !== "number" || !Number.isFinite(field)) {
+        reasons.push(`${where} ${key} must be a decimal number`);
+        return undefined;
+      }
+      return field;
+    };
+
+    const vendor = text("vendor");
+    const number = text("number");
+    const date = text("date");
+    const total = amount("total");
+    const subtotal =
+      invoice.subtotal === undefined ? undefined : amount("subtotal");
+    const tax = invoice.tax === undefined ? undefined : amount("tax");
+
+    if (invoice.currency !== undefined) {
+      const currency = invoice.currency;
+      if (typeof currency !== "string" || !CURRENCIES.has(currency)) {
+        reasons.push(
+          `${where} currency must be one of the three-letter codes this schema lists`,
+        );
+      }
+    }
+    if (date !== undefined && !ISO_DATE.test(date)) {
+      reasons.push(`${where} date must be an ISO date such as 2026-01-04`);
+    }
+
+    const page = invoice.page;
+    const pageIsNumber =
+      typeof page === "number" && Number.isInteger(page) && page >= 1;
+    if (!pageIsNumber || (pageIsNumber && page > pages)) {
+      reasons.push(
+        `${where} page must be a whole page number from 1 to ${pages}`,
+      );
+    }
+    const onPage = pageIsNumber ? (page as number) : 0;
+
+    if (onPage > 0) {
+      if (vendor !== undefined) {
+        reasons.push(
+          ...fieldReasons(where, "vendor", fieldOnPage(vendor, onPage, texts)),
+        );
+      }
+      if (number !== undefined) {
+        reasons.push(
+          ...fieldReasons(where, "number", fieldOnPage(number, onPage, texts)),
+        );
+      }
+      if (date !== undefined && !dateOnPage(date, onPage, texts)) {
+        reasons.push(`${where} date is not printed on the page it names`);
+      }
+      if (total !== undefined) {
+        reasons.push(
+          ...fieldReasons(
+            where,
+            "total",
+            fieldOnPage(String(total), onPage, texts),
+          ),
+        );
+      }
+    }
+
+    const items = invoice.items;
+    const amounts: number[] = [];
+    if (!Array.isArray(items) || items.length === 0) {
+      reasons.push(`${where} items must be a non-empty array`);
+      return;
+    }
+    items.forEach((entry, at) => {
+      const itemWhere = `${where} item ${at + 1}`;
+      if (typeof entry !== "object" || entry === null || Array.isArray(entry)) {
+        reasons.push(`${itemWhere} is not an object`);
+        return;
+      }
+      const item = entry as Record<string, unknown>;
+      for (const key of Object.keys(item)) {
+        if (!ITEM_KEYS.has(key)) {
+          reasons.push(
+            `${itemWhere} has a key this schema does not define: ${key}`,
+          );
+        }
+      }
+      const description =
+        typeof item.description === "string" ? item.description : undefined;
+      if (description === undefined || description.trim().length === 0) {
+        reasons.push(`${itemWhere} description must be a non-empty string`);
+      }
+      const value = item.amount;
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        reasons.push(`${itemWhere} amount must be a decimal number`);
+      } else {
+        amounts.push(value);
+      }
+      rowsRead += 1;
+      if (onPage > 0) {
+        if (description !== undefined) {
+          reasons.push(
+            ...fieldReasons(
+              itemWhere,
+              "description",
+              fieldOnPage(description, onPage, texts),
+            ),
+          );
+        }
+        if (typeof value === "number" && Number.isFinite(value)) {
+          reasons.push(
+            ...fieldReasons(
+              itemWhere,
+              "amount",
+              fieldOnPage(String(value), onPage, texts),
+            ),
+          );
+        }
+      }
+    });
+
+    if (
+      items.length > 0 &&
+      amounts.length === items.length &&
+      total !== undefined
+    ) {
+      const sum = amounts.reduce((left, right) => left + right, 0);
+      const declared = tax === undefined ? total : subtotal;
+      if (declared === undefined) {
+        reasons.push(
+          `${where} states a tax but no subtotal, so the printed arithmetic cannot be followed`,
+        );
+      } else if (!near(sum, declared)) {
+        reasons.push(
+          `${where} item amounts add up to ${sum.toFixed(2)}, but the invoice states ${declared.toFixed(2)}`,
+        );
+      }
+      if (
+        tax !== undefined &&
+        subtotal !== undefined &&
+        !near(subtotal + tax, total)
+      ) {
+        reasons.push(
+          `${where} subtotal plus tax is ${(subtotal + tax).toFixed(2)}, but the invoice states ${total.toFixed(2)}`,
+        );
+      }
+    }
+  });
+
+  if (rowsRead > MAX_ROWS) {
+    return {
+      ok: false,
+      code: "row_limit_exceeded",
+      reasons: [
+        `the answer carries ${rowsRead} item rows; one run accepts at most ${MAX_ROWS}`,
+      ],
+    };
+  }
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+// The statement schema, beside the code that reads statements.
+const STATEMENT_KEYS = new Set([
+  "account",
+  "currency",
+  "openingBalance",
+  "closingBalance",
+  "transactions",
+]);
+const TRANSACTION_KEYS = new Set(["date", "description", "amount", "page"]);
+
+export const verifyBankStatementRows = (
+  answer: string,
+  _source: string,
+  pages: number,
+  texts: string[],
+): SummaryCheck => {
+  const parsed = parseJsonObject(answer);
+  if (parsed === undefined) {
+    return { ok: false, reasons: ["the answer is not one JSON object"] };
+  }
+  const record = parsed as Record<string, unknown>;
+  const rows = record.transactions;
+  if (!Array.isArray(rows) || rows.length === 0) {
+    return {
+      ok: false,
+      reasons: [
+        "the answer carries no transactions array with at least one transaction",
+      ],
+    };
+  }
+  if (texts.length === 0) {
+    return {
+      ok: false,
+      reasons: [
+        "the pages were not handed to the verifier, so no row could be checked",
+      ],
+    };
+  }
+
+  const reasons: string[] = [];
+  for (const key of Object.keys(record)) {
+    if (!STATEMENT_KEYS.has(key)) {
+      reasons.push(`the answer has a key this schema does not define: ${key}`);
+    }
+  }
+  for (const key of ["openingBalance", "closingBalance"]) {
+    if (!(key in record)) reasons.push(`the answer is missing ${key}`);
+  }
+  const balance = (key: string): number | undefined => {
+    const value = record[key];
+    if (typeof value !== "number" || !Number.isFinite(value)) {
+      reasons.push(`${key} must be a decimal number`);
+      return undefined;
+    }
+    return value;
+  };
+  const opening =
+    record.openingBalance === undefined ? undefined : balance("openingBalance");
+  const closing =
+    record.closingBalance === undefined ? undefined : balance("closingBalance");
+
+  if (record.account !== undefined && typeof record.account !== "string") {
+    reasons.push("account must be a string");
+  }
+  if (record.currency !== undefined) {
+    const currency = record.currency;
+    if (typeof currency !== "string" || !CURRENCIES.has(currency)) {
+      reasons.push(
+        "currency must be one of the three-letter codes this schema lists",
+      );
+    }
+  }
+
+  const amounts: number[] = [];
+  rows.forEach((value, index) => {
+    const where = `transaction ${index + 1}`;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      reasons.push(`${where} is not an object`);
+      return;
+    }
+    const transaction = value as Record<string, unknown>;
+    for (const key of Object.keys(transaction)) {
+      if (!TRANSACTION_KEYS.has(key)) {
+        reasons.push(`${where} has a key this schema does not define: ${key}`);
+      }
+    }
+    for (const key of ["date", "description", "amount", "page"]) {
+      if (!(key in transaction)) reasons.push(`${where} is missing ${key}`);
+    }
+    const date =
+      typeof transaction.date === "string" ? transaction.date : undefined;
+    if (date === undefined || !ISO_DATE.test(date)) {
+      reasons.push(`${where} date must be an ISO date such as 2026-01-04`);
+    }
+    const description =
+      typeof transaction.description === "string"
+        ? transaction.description
+        : undefined;
+    if (description === undefined || description.trim().length === 0) {
+      reasons.push(`${where} description must be a non-empty string`);
+    }
+    const amount = transaction.amount;
+    if (typeof amount !== "number" || !Number.isFinite(amount)) {
+      reasons.push(`${where} amount must be a decimal number`);
+    } else {
+      amounts.push(amount);
+    }
+    const page = transaction.page;
+    const pageIsNumber =
+      typeof page === "number" && Number.isInteger(page) && page >= 1;
+    if (!pageIsNumber || (pageIsNumber && page > pages)) {
+      reasons.push(
+        `${where} page must be a whole page number from 1 to ${pages}`,
+      );
+    }
+    if (!pageIsNumber) return;
+    const onPage = page as number;
+    if (date !== undefined) {
+      if (!dateOnPage(date, onPage, texts)) {
+        reasons.push(`${where} date is not printed on the page it names`);
+      }
+    }
+    if (description !== undefined) {
+      reasons.push(
+        ...fieldReasons(
+          where,
+          "description",
+          fieldOnPage(description, onPage, texts),
+        ),
+      );
+    }
+    if (typeof amount === "number" && Number.isFinite(amount)) {
+      reasons.push(
+        ...fieldReasons(
+          where,
+          "amount",
+          fieldOnPage(String(amount), onPage, texts),
+        ),
+      );
+    }
+  });
+
+  // Both balances are printed on one of the pages; they are not tied to a single row.
+  for (const [name, value] of [
+    ["openingBalance", opening],
+    ["closingBalance", closing],
+  ] as const) {
+    if (value === undefined) continue;
+    const printed = texts.some(
+      (_pageText, at) => fieldOnPage(String(value), at + 1, texts) === "found",
+    );
+    if (!printed) {
+      reasons.push(`${name} ${value.toFixed(2)} is not printed on any page`);
+    }
+  }
+
+  if (
+    opening !== undefined &&
+    closing !== undefined &&
+    amounts.length === rows.length
+  ) {
+    const sum = amounts.reduce((left, right) => left + right, 0);
+    if (!near(sum, closing - opening)) {
+      reasons.push(
+        `the transactions add up to ${sum.toFixed(2)}, but the statement's balances move by ${(closing - opening).toFixed(2)}`,
+      );
+    }
+  }
+
+  if (rows.length > MAX_ROWS) {
+    return {
+      ok: false,
+      code: "row_limit_exceeded",
+      reasons: [
+        `the answer carries ${rows.length} transactions; one run accepts at most ${MAX_ROWS}`,
+      ],
+    };
+  }
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
 // --- local model ----------------------------------------------------------
 
 const modelSize = `${Math.round(LIXY_MINI.approxBytes / 1e8) / 10} GB`;
@@ -738,7 +1331,12 @@ type TaskSpec = {
   again: string;
   maxTokens: number;
   build: (source: string) => { system: string; user: string };
-  verify: (answer: string, source: string, pages: number) => SummaryCheck;
+  verify: (
+    answer: string,
+    source: string,
+    pages: number,
+    texts: string[],
+  ) => SummaryCheck;
 };
 
 const summarizeTask: TaskSpec = {
@@ -794,6 +1392,28 @@ const forgeryTask: TaskSpec = {
   maxTokens: MAX_TASK_TOKENS,
   build: (source) => ({ system: forgerySystem, user: source }),
   verify: verifyForgerySignals,
+};
+
+// The two row tasks print a table rather than a report, so they get the larger output
+// budget and their own verifiers; every other guard in runTask is the same one.
+const invoiceRowsTask: TaskSpec = {
+  what: "invoice table",
+  reads: "reading invoices into rows",
+  being: "read into rows",
+  again: "read the invoices into rows",
+  maxTokens: MAX_ROWS_TOKENS,
+  build: (source) => ({ system: invoicesSystem, user: source }),
+  verify: verifyInvoiceRows,
+};
+
+const bankStatementRowsTask: TaskSpec = {
+  what: "statement table",
+  reads: "reading a statement into rows",
+  being: "read into rows",
+  again: "read the statement into rows",
+  maxTokens: MAX_ROWS_TOKENS,
+  build: (source) => ({ system: bankStatementSystem, user: source }),
+  verify: verifyBankStatementRows,
 };
 
 const runTask = async (
@@ -888,11 +1508,16 @@ const runTask = async (
   }
 
   const answer = normalizeText(raw);
-  const check = spec.verify(answer, source, read.total);
+  const check = spec.verify(
+    answer,
+    source,
+    read.total,
+    read.pages.map((page) => page.text),
+  );
   if (!check.ok) {
     return {
       ok: false,
-      code: "unverified_output",
+      code: check.code ?? "unverified_output",
       message: `the ${spec.what} failed verification: ${check.reasons.join("; ")}`,
     };
   }
@@ -942,6 +1567,15 @@ export const forgerySignalsDocument = async (
   request: JsonReportRequest,
 ): Promise<SummarizeResult> => runTask(request.bytes, forgeryTask, request);
 
+export const invoiceRowsDocument = async (
+  request: JsonReportRequest,
+): Promise<SummarizeResult> => runTask(request.bytes, invoiceRowsTask, request);
+
+export const bankStatementRowsDocument = async (
+  request: JsonReportRequest,
+): Promise<SummarizeResult> =>
+  runTask(request.bytes, bankStatementRowsTask, request);
+
 const singleInput = (
   order: Order,
   capabilityId: string,
@@ -969,6 +1603,8 @@ const SUPPORTED_OPS = new Set([
   "tailorCv",
   "contractRisks",
   "forgerySignals",
+  "invoicesToRows",
+  "bankStatementToRows",
 ]);
 
 // The report wording for every implemented op, checked at load: adding an op without
@@ -979,6 +1615,8 @@ const WARNINGS: Record<string, string> = {
   tailorCv: "tailored to the role",
   contractRisks: "screened for risks",
   forgerySignals: "scanned for text inconsistencies",
+  invoicesToRows: "read into invoice rows",
+  bankStatementToRows: "read into statement rows",
 };
 
 for (const op of SUPPORTED_OPS) {
@@ -1054,6 +1692,10 @@ export const aiEngine: Engine = {
       result = await contractRisksDocument({ bytes: input.bytes, signal });
     } else if (op === "forgerySignals") {
       result = await forgerySignalsDocument({ bytes: input.bytes, signal });
+    } else if (op === "invoicesToRows") {
+      result = await invoiceRowsDocument({ bytes: input.bytes, signal });
+    } else if (op === "bankStatementToRows") {
+      result = await bankStatementRowsDocument({ bytes: input.bytes, signal });
     } else {
       result = await summarizeDocument({ bytes: input.bytes, signal });
     }
