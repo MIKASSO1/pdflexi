@@ -1,16 +1,18 @@
 # The ai engine
 
-Status: batch 0 only. One operation is implemented — `summarize-contract` — and it is
-the template everything else AI-facing will follow. The other fourteen AI capabilities
-stay bound to `engine: "ai"` in the contract and answer `unavailable`, because
-`aiEngine.supports()` returns false for every op but `summarize`.
+Status: batch 1. Three operations are implemented — `summarize-contract`,
+`simplify-text` and `tailor-cv` — and they share one run path. The contract declares 15
+AI capabilities (`requiresAi: true`); `aiEngine.supports()` answers exactly these three,
+so the remaining 12 stay bound to `engine: "ai"` and report `unavailable`.
 
 ## Where it runs
 
 `src/core/engines/aiEngine.ts`, registered from `setup.ts` as a lazy chunk next to the
 pdf, convert and ocr engines. It reads the PDF's text with `readPdfText` from
 `src/core/engines/pdfEngine.ts` — the same pdf.js reader `pdf-to-json` uses — then hands
-that text to a generator function.
+that text to a generator function. The reader is given a copy of the bytes, and the
+original's hash is compared before and after the run, so a reader that detaches or writes
+to its buffer cannot change the caller's file: such a run fails with `input_mutated`.
 
 The generator is the only place a model exists, and it is an injection point:
 
@@ -60,49 +62,79 @@ loader, so vite emits it as its own chunk.
 
 ## What it refuses
 
-Every refusal is a code and a sentence the user can act on. No partial output is ever
-returned.
+Every refusal is a code and a sentence the user can act on, and the message names the
+operation it belongs to. No partial output is ever returned.
 
 | Code                  | When                                                                     | The message says                                                                        |
 | --------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `invalid_files`       | the order carries no `files[0].bytes`                                    | summarising needs one PDF                                                               |
+| `invalid_files`       | the order carries no `files[0].bytes`                                    | `<capability id> needs one PDF`                                                         |
+| `invalid_param`       | `level` is not kid/teen/adult, or `role` is shorter than 3 characters    | which value is wrong and what is allowed                                                |
 | `unreadable_pdf`      | pdf.js cannot open it, it is password-protected, or it has no text layer | unlock it first, or OCR a scan first                                                    |
 | `too_many_pages`      | the PDF has more than 20 pages                                           | both numbers, and that a summary of part of a document is not a summary of the document |
 | `input_too_long`      | the text layer is longer than 12,000 characters                          | the measured length and the cap, and that the document is not cut to fit                |
 | `model_not_available` | no generator and no consent, or the weights failed to load               | why, the model id, the size, and that the document is never uploaded                    |
-| `input_mutated`       | the input buffer changed while the model was reading                     | the summary was thrown away                                                             |
+| `input_mutated`       | the input buffer changed while the model was reading                     | the output was thrown away                                                              |
 | `unverified_output`   | the answer failed the checks below                                       | which sentence, and why                                                                 |
 | `unsupported_op`      | an op this engine does not implement                                     | the op's name                                                                           |
 
 `unverified_output` is an addition to the six codes the batch named: without it, a
 fabricated summary would have to be either shipped or reported as a model failure, and
-neither is true.
+neither is true. `invalid_param` is a second addition, for direct callers that bypass the
+contract's validation.
 
 ## What "verified" means here
 
-`verifySummary` checks a summary against the document's own text, with no second model:
+Every answer is checked against the document's own text, with no second model. Three
+checks are shared by all tasks; each task adds its own rules.
 
-1. **Three to eight sentences.** Fewer than three is not a summary; more than eight is
-   not short.
-2. **Same script as the document.** A Latin answer to an Arabic document fails, so an
-   untranslated or wrong-language answer cannot pass as a summary.
-3. **A three-word quote per sentence.** Every sentence of three words or more must
-   contain a run of three consecutive words that appears verbatim in the document.
-   Shorter sentences must use only words the document contains.
-4. **No invented numbers.** Every number in the answer must appear in the document.
+Shared checks:
 
-The rule is deliberately strict: it guards against fabrication, not style. A model that
-paraphrases everything without leaving a verbatim run is refused rather than shipped, and
-that is a known product limit of this version, not a bug in it.
+1. **Same script as the document.** A Latin answer to an Arabic document fails, so an
+   untranslated or wrong-language answer cannot pass. Script, not language: French and
+   English are both Latin.
+2. **No invented numbers.** Every number in the answer must appear in the document.
+3. **No invented dates.** Every month name (English, Arabic or French) in the answer must
+   appear in the document.
+
+`summarize-contract` adds:
+
+4. **Three to eight sentences,** and **a three-word quote per sentence.** Every sentence
+   of three words or more must contain a run of three consecutive words that appears
+   verbatim in the document; shorter sentences must use only words the document contains.
+
+`simplify-text` adds:
+
+4. **Three to eight sentences.**
+5. **Shorter than the document,** measured in characters after whitespace is normalised;
+   a longer answer is refused rather than trimmed.
+6. **The reading level's sentence length.** The answer's average words per sentence must
+   be at most the level's cap — kid 12, teen 18, adult 25. An omitted `level` means
+   adult, and the same cap is written into the prompt.
+7. **Not a copy.** An answer identical to the document is refused.
+
+`tailor-cv` adds:
+
+4. **The role is named,** using the role string the order gave, case-insensitively.
+5. **No invented job, employer, degree or skill.** This build's definition is the
+   three-word rule: any sentence not built from a three-word run of the CV's own words is
+   refused. A claim the CV does not make cannot survive it. Judging a paraphrase would
+   need a second model, and that is a known limit, not a check that was skipped.
+
+The rules are deliberately strict: they guard against fabrication, not style. A model
+that paraphrases everything without leaving a verbatim run is refused rather than
+shipped, and that is a known product limit of this version, not a bug in it.
 
 ## Limits of this batch
 
-- The UI is not wired: no screen calls the capability yet, so in the app today the run
+- The UI is not wired: no screen calls these capabilities yet, so in the app today a run
   fails with `model_not_available` until a host passes a consent hook and a generator.
-- Only `summarize` is implemented. The other fourteen AI capabilities are unchanged.
+- Three AI operations are implemented — `summarize-contract`, `simplify-text`,
+  `tailor-cv`. The contract declares 15, so 12 are unchanged and report `unavailable`.
 - A scanned PDF has no text layer, so it is refused; OCR it first (`ocr` is implemented).
 - The page cap (20) and the text cap (12,000 characters) are constants in
-  `aiEngine.ts`, measured against real documents rather than tuned per caller.
+  `aiEngine.ts`, shared by all three tasks.
+- A date written only in words ("last spring") is not detectable without a second model;
+  month names and digits are checked. The reading level is enforced as average words per
+  sentence, not as vocabulary difficulty.
 - Only the Node path is covered by tests. The browser path — Cache storage, the worker,
-  and the progress callback — needs a UI binding before it can be exercised, and that is
-  the next batch's problem.
+  and the progress callback — needs a UI binding before it can be exercised.

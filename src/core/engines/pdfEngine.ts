@@ -1148,7 +1148,7 @@ export type PdfTextPage = { number: number; text: string };
 // being used as if it were the whole document.
 export const readPdfText = async (
   bytes: Uint8Array,
-  options?: { limit?: number },
+  options?: { limit?: number; what?: string },
 ): Promise<
   | { ok: true; total: number; truncated: boolean; pages: PdfTextPage[] }
   | { ok: false; code: "unreadable_pdf"; message: string }
@@ -1184,7 +1184,7 @@ export const readPdfText = async (
     return {
       ok: false,
       code: "unreadable_pdf",
-      message: "this PDF's text cannot be read (a scan, or a damaged file), so no summary was written",
+      message: `this PDF's text cannot be read (a scan, or a damaged file), so no ${options?.what ?? "output"} was written`,
     };
   } finally {
     // Same rule as the edit-text read-back: a document left open keeps a worker and its

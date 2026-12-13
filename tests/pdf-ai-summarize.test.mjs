@@ -309,8 +309,11 @@ test("a buffer written during summarising is reported as input_mutated", async (
   assert.equal(result.code, "input_mutated");
 });
 
-test("the ai engine answers only summarising; other ai capabilities stay unavailable", () => {
+test("the ai engine answers summarising, simplifying and tailoring, and nothing else", () => {
   assert.equal(aiEngine.supports(menu.get("summarize-contract")), true);
+  assert.equal(aiEngine.supports(menu.get("simplify-text")), true);
+  assert.equal(aiEngine.supports(menu.get("tailor-cv")), true);
   assert.equal(aiEngine.supports(menu.get("chat-pdf")), false);
+  assert.equal(aiEngine.supports(menu.get("translate-layout")), false);
   assert.equal(aiEngine.supports(menu.get("merge")), false);
 });

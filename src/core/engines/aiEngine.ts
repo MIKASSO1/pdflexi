@@ -1,8 +1,8 @@
-// A document summariser that runs on this machine. It reads the PDF's text layer with
-// the pdf engine, hands the text to a local model, and refuses the answer unless every
-// sentence it produced is backed by a quote from the document. Nothing is uploaded: the
-// only network use is the one-time download of the model weights, and only after the
-// host asks the user and gets a yes.
+// Document tasks that run on this machine: summarising, simplifying, and tailoring a CV
+// to a role. Each reads the PDF's text layer with the pdf engine, hands the text to a
+// local model, and refuses the answer unless it passes the checks written for that task.
+// Nothing is uploaded: the only network use is the one-time download of the model
+// weights, and only after the host asks the user and gets a yes.
 
 import type { Engine, EngineResult, Order } from "../capabilities/contract.mjs";
 import { readPdfText } from "./pdfEngine.ts";
@@ -27,14 +27,36 @@ export const LIXY_PRO = {
 export const MAX_PAGES = 20;
 export const MAX_SOURCE_CHARS = 12_000;
 const MAX_SUMMARY_TOKENS = 220;
+const MAX_TASK_TOKENS = 300;
 const MIN_SENTENCES = 3;
 const MAX_SENTENCES = 8;
+
+export type SimplifyLevel = "kid" | "teen" | "adult";
+export const DEFAULT_LEVEL: SimplifyLevel = "adult";
+
+// Words per sentence the answer may average, by reading level. The level param is
+// optional in the contract, so an omitted level means the adult cap.
+export const LEVEL_WORDS: Record<SimplifyLevel, number> = {
+  kid: 12,
+  teen: 18,
+  adult: 25,
+};
+
+export const isSimplifyLevel = (value: unknown): value is SimplifyLevel =>
+  value === "kid" || value === "teen" || value === "adult";
+
+const LEVEL_HINT: Record<SimplifyLevel, string> = {
+  kid: "short sentences of about 12 words or fewer, with everyday words",
+  teen: "sentences of about 18 words or fewer",
+  adult: "clear, direct sentences of about 25 words or fewer",
+};
 
 export type AiFailureCode =
   | "aborted"
   | "input_mutated"
   | "input_too_long"
   | "invalid_files"
+  | "invalid_param"
   | "model_not_available"
   | "too_many_pages"
   | "unreadable_pdf"
@@ -72,9 +94,15 @@ export type SummarizeRequest = {
   generator?: AiGenerator;
 };
 
+export type SimplifyRequest = SummarizeRequest & { level?: string };
+
+export type TailorRequest = SummarizeRequest & { role: string };
+
 export type SummarizeResult =
   | { ok: true; text: string; pages: number; characters: number; model: string }
   | { ok: false; code: AiFailureCode; message: string };
+
+export type AiResult = SummarizeResult;
 
 let host: AiHost = {};
 
@@ -90,6 +118,24 @@ const SUMMARY_SYSTEM = [
   "Use only facts written in the document: no outside knowledge, no advice, no new numbers.",
   "Do not quote more than a few words at a time.",
 ].join(" ");
+
+const simplifySystem = (level: SimplifyLevel): string =>
+  [
+    "You simplify one document for its owner.",
+    "Reply with three to eight sentences, in the same language and script as the document.",
+    "Keep every fact that matters and drop repetition: no outside knowledge, no advice, no new numbers or dates.",
+    `Match this reading level: ${LEVEL_HINT[level]}.`,
+    "The answer must be shorter than the document and must not repeat it word for word.",
+  ].join(" ");
+
+const tailorSystem = (role: string): string =>
+  [
+    "You write a short profile that tailors one CV to one role.",
+    "Reply in the same language and script as the CV, in plain sentences with no headings or lists.",
+    `Name the role explicitly, using these words: "${role}".`,
+    "Use only facts written in the CV: no invented jobs, employers, dates, degrees, numbers or skills, and no outside knowledge.",
+    "Do not quote whole sentences; every sentence must be supported by the CV's own words.",
+  ].join(" ");
 
 // --- text helpers ---------------------------------------------------------
 
@@ -109,6 +155,58 @@ const numbersOf = (text: string): string[] =>
   (normalizeText(text).match(/\d+(?:[.,]\d+)*/g) ?? []).map((number) =>
     number.replace(/[.,]/g, ""),
   );
+
+// Month names in the three languages this build ships; a date written only in words
+// ("last spring") cannot be checked without a second model, and the docs say so.
+const MONTHS = new Set(
+  [
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
+    "december",
+    "يناير",
+    "فبراير",
+    "مارس",
+    "أبريل",
+    "ابريل",
+    "مايو",
+    "يونيو",
+    "يوليو",
+    "أغسطس",
+    "اغسطس",
+    "سبتمبر",
+    "أكتوبر",
+    "اكتوبر",
+    "نوفمبر",
+    "ديسمبر",
+    "janvier",
+    "février",
+    "fevrier",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "aout",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+    "decembre",
+  ].map((month) => month.toLowerCase()),
+);
+
+const monthsOf = (text: string): string[] =>
+  wordsOf(text).filter((word) => MONTHS.has(word));
 
 const ARABIC =
   /[\u0600-\u06FF\u0750-\u077F\u08A0-\u08FF\uFB50-\uFDFF\uFE70-\uFEFF]/u;
@@ -148,6 +246,68 @@ const trigrams = (tokens: string[]): Set<string> => {
 
 export type SummaryCheck = { ok: true } | { ok: false; reasons: string[] };
 
+// Checks shared by every task: same script as the document, no number the document does
+// not contain, no month name it does not contain. `quote` adds the three-word rule, which
+// is what makes an invented job or degree stand out: any sentence that is not built from
+// the document's own words is refused, so a claim the CV does not make cannot pass.
+const sentenceReasons = (
+  sentences: string[],
+  source: string,
+  { quote, months }: { quote: boolean; months: boolean },
+): string[] => {
+  const reasons: string[] = [];
+  const sourceWords = wordsOf(source);
+  const sourceTrigrams = trigrams(sourceWords);
+  const sourceVocabulary = new Set(sourceWords);
+  const sourceNumbers = new Set(numbersOf(source));
+  const sourceMonths = new Set(monthsOf(source));
+  const sourceScript = dominantScript(source);
+
+  sentences.forEach((sentence, index) => {
+    const position = `sentence ${index + 1}`;
+    const script = dominantScript(sentence);
+    if (
+      sourceScript !== "none" &&
+      script !== "none" &&
+      script !== sourceScript
+    ) {
+      reasons.push(
+        `${position} is in a different script (${script}) from the document (${sourceScript})`,
+      );
+    }
+    const tokens = wordsOf(sentence);
+    if (quote && tokens.length >= 3) {
+      const quoted = [...trigrams(tokens)].some((run) =>
+        sourceTrigrams.has(run),
+      );
+      if (!quoted)
+        reasons.push(`${position} has no three-word quote from the document`);
+    } else if (quote && !tokens.every((token) => sourceVocabulary.has(token))) {
+      reasons.push(`${position} uses words the document does not contain`);
+    }
+    const invented = numbersOf(sentence).filter(
+      (number) => !sourceNumbers.has(number),
+    );
+    if (invented.length > 0) {
+      reasons.push(
+        `${position} states ${invented.join(", ")}, which the document does not contain`,
+      );
+    }
+    if (months) {
+      const dated = monthsOf(sentence).filter(
+        (month) => !sourceMonths.has(month),
+      );
+      if (dated.length > 0) {
+        reasons.push(
+          `${position} names ${dated.join(", ")}, a date the document does not contain`,
+        );
+      }
+    }
+  });
+
+  return reasons;
+};
+
 // The only check that can be made without a second model: every sentence must be in the
 // document's language, carry a three-word quote from it, and invent no number. It is a
 // guard against fabrication, not a judgement of quality, and it is strict on purpose:
@@ -171,43 +331,91 @@ export const verifySummary = (
     );
   }
 
-  const sourceWords = wordsOf(source);
-  const sourceTrigrams = trigrams(sourceWords);
-  const sourceVocabulary = new Set(sourceWords);
-  const sourceNumbers = new Set(numbersOf(source));
-  const sourceScript = dominantScript(source);
+  reasons.push(
+    ...sentenceReasons(sentences, source, { quote: true, months: false }),
+  );
 
-  sentences.forEach((sentence, index) => {
-    const position = `sentence ${index + 1}`;
-    const script = dominantScript(sentence);
-    if (
-      sourceScript !== "none" &&
-      script !== "none" &&
-      script !== sourceScript
-    ) {
-      reasons.push(
-        `${position} is in a different script (${script}) from the document (${sourceScript})`,
-      );
-    }
-    const tokens = wordsOf(sentence);
-    if (tokens.length >= 3) {
-      const quoted = [...trigrams(tokens)].some((run) =>
-        sourceTrigrams.has(run),
-      );
-      if (!quoted)
-        reasons.push(`${position} has no three-word quote from the document`);
-    } else if (!tokens.every((token) => sourceVocabulary.has(token))) {
-      reasons.push(`${position} uses words the document does not contain`);
-    }
-    const invented = numbersOf(sentence).filter(
-      (number) => !sourceNumbers.has(number),
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+export const averageWords = (sentences: string[]): number =>
+  Math.round(
+    sentences.reduce((total, sentence) => total + wordsOf(sentence).length, 0) /
+      sentences.length,
+  );
+
+// A simplification must be three to eight sentences, shorter than the document, at the
+// reading level asked for, in the document's script, with no number or date it lacks, and
+// not the document copied back.
+export const verifySimplified = (
+  answer: string,
+  source: string,
+  level: SimplifyLevel,
+): SummaryCheck => {
+  const reasons: string[] = [];
+  const sentences = sentencesOf(answer);
+  if (sentences.length === 0)
+    return { ok: false, reasons: ["the model returned no sentences"] };
+  if (sentences.length < MIN_SENTENCES) {
+    reasons.push(
+      `the simplification has ${sentences.length} sentence${sentences.length === 1 ? "" : "s"}; ${MIN_SENTENCES} are required`,
     );
-    if (invented.length > 0) {
-      reasons.push(
-        `${position} states ${invented.join(", ")}, which the document does not contain`,
-      );
-    }
-  });
+  }
+  if (sentences.length > MAX_SENTENCES) {
+    reasons.push(
+      `the simplification has ${sentences.length} sentences; at most ${MAX_SENTENCES} are allowed`,
+    );
+  }
+
+  reasons.push(
+    ...sentenceReasons(sentences, source, { quote: false, months: true }),
+  );
+
+  const answerChars = normalizeText(answer).length;
+  const sourceChars = normalizeText(source).length;
+  if (answerChars > sourceChars) {
+    reasons.push(
+      `the answer is ${answerChars} characters; the document is ${sourceChars}, and a simplification must not be longer`,
+    );
+  }
+  const average = averageWords(sentences);
+  const allowed = LEVEL_WORDS[level];
+  if (average > allowed) {
+    reasons.push(
+      `the average sentence is ${average} words; the ${level} level allows at most ${allowed}`,
+    );
+  }
+  if (
+    normalizeText(answer).toLowerCase() === normalizeText(source).toLowerCase()
+  ) {
+    reasons.push("the answer copies the document instead of simplifying it");
+  }
+
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+// A tailored CV must name the role, invent no job, employer, degree, number or date, and
+// be built from the CV's own words: the three-word rule is the definition of "no invented
+// job or qualification" this build uses, because judging a paraphrase would need a second
+// model.
+export const verifyTailored = (
+  answer: string,
+  source: string,
+  role: string,
+): SummaryCheck => {
+  const reasons: string[] = [];
+  const sentences = sentencesOf(answer);
+  if (sentences.length === 0)
+    return { ok: false, reasons: ["the model returned no sentences"] };
+
+  reasons.push(
+    ...sentenceReasons(sentences, source, { quote: true, months: true }),
+  );
+
+  const wanted = normalizeText(role).toLowerCase();
+  if (!normalizeText(answer).toLowerCase().includes(wanted)) {
+    reasons.push(`the answer never names the role "${role}"`);
+  }
 
   return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
 };
@@ -323,13 +531,67 @@ const fnv1a = (bytes: Uint8Array): number => {
   return hash >>> 0;
 };
 
-export const summarizeDocument = async (
-  request: SummarizeRequest,
+type TaskSpec = {
+  // Noun for messages: "so no summary was written".
+  what: string;
+  // Gerund for "summarising reads at most 20 pages".
+  reads: string;
+  // Participle for "while it was being summarised".
+  being: string;
+  // Imperative for "OCR it first, then summarise".
+  again: string;
+  maxTokens: number;
+  build: (source: string) => { system: string; user: string };
+  verify: (answer: string, source: string) => SummaryCheck;
+};
+
+const summarizeTask: TaskSpec = {
+  what: "summary",
+  reads: "summarising",
+  being: "summarised",
+  again: "summarise",
+  maxTokens: MAX_SUMMARY_TOKENS,
+  build: (source) => ({ system: SUMMARY_SYSTEM, user: source }),
+  verify: verifySummary,
+};
+
+const simplifyTask = (level: SimplifyLevel): TaskSpec => ({
+  what: "simplification",
+  reads: "simplifying",
+  being: "simplified",
+  again: "simplify",
+  maxTokens: MAX_TASK_TOKENS,
+  build: (source) => ({ system: simplifySystem(level), user: source }),
+  verify: (answer, source) => verifySimplified(answer, source, level),
+});
+
+const tailorTask = (role: string): TaskSpec => ({
+  what: "tailored CV",
+  reads: "tailoring a CV",
+  being: "tailored",
+  again: "tailor the CV",
+  maxTokens: MAX_TASK_TOKENS,
+  build: (source) => ({
+    system: tailorSystem(role),
+    user: `The role is: ${role}.\n\nCV:\n${source}`,
+  }),
+  verify: (answer, source) => verifyTailored(answer, source, role),
+});
+
+const runTask = async (
+  bytes: Uint8Array,
+  spec: TaskSpec,
+  request: { signal?: AbortSignal; generator?: AiGenerator },
 ): Promise<SummarizeResult> => {
-  const { bytes, signal } = request;
+  const { signal } = request;
   const before = fnv1a(bytes);
 
-  const read = await readPdfText(bytes, { limit: MAX_PAGES });
+  // Read from a copy. pdf.js may detach the buffer it is handed, and the caller's bytes
+  // must come out of a run untouched whatever the reader does with them.
+  const read = await readPdfText(bytes.slice(), {
+    limit: MAX_PAGES,
+    what: spec.what,
+  });
   if (!read.ok) return { ok: false, code: read.code, message: read.message };
   if (signal?.aborted)
     return { ok: false, code: "aborted", message: "the run was cancelled" };
@@ -338,7 +600,7 @@ export const summarizeDocument = async (
     return {
       ok: false,
       code: "too_many_pages",
-      message: `this PDF has ${read.total} pages; summarising reads at most ${MAX_PAGES}, and a summary of part of a document would be passed off as a summary of the document`,
+      message: `this PDF has ${read.total} pages; ${spec.reads} reads at most ${MAX_PAGES}, and a ${spec.what} of part of a document would be passed off as a ${spec.what} of the document`,
     };
   }
 
@@ -351,14 +613,14 @@ export const summarizeDocument = async (
     return {
       ok: false,
       code: "unreadable_pdf",
-      message: `this ${read.total}-page PDF has no readable text layer (a scan has none); OCR it first, then summarise`,
+      message: `this ${read.total}-page PDF has no readable text layer (a scan has none); OCR it first, then ${spec.again}`,
     };
   }
   if (source.length > MAX_SOURCE_CHARS) {
     return {
       ok: false,
       code: "input_too_long",
-      message: `the document's text is ${source.length} characters; this build summarises at most ${MAX_SOURCE_CHARS}, and it does not cut the document to fit`,
+      message: `the document's text is ${source.length} characters; this build accepts at most ${MAX_SOURCE_CHARS}, and it does not cut the document to fit`,
     };
   }
 
@@ -374,14 +636,15 @@ export const summarizeDocument = async (
     };
   }
 
+  const prompt = spec.build(source);
   let raw: string;
   try {
     raw = await model.generator(
       {
         model: { id: LIXY_MINI.id },
-        system: SUMMARY_SYSTEM,
-        user: source,
-        maxTokens: MAX_SUMMARY_TOKENS,
+        system: prompt.system,
+        user: prompt.user,
+        maxTokens: spec.maxTokens,
       },
       signal,
     );
@@ -392,7 +655,7 @@ export const summarizeDocument = async (
     return {
       ok: false,
       code: "model_not_available",
-      message: `the local model stopped before it answered (${detail}), so no summary was written`,
+      message: `the local model stopped before it answered (${detail}), so no ${spec.what} was written`,
     };
   }
 
@@ -402,32 +665,55 @@ export const summarizeDocument = async (
     return {
       ok: false,
       code: "input_mutated",
-      message:
-        "the input file changed while it was being summarised, so the summary was thrown away",
+      message: `the input file changed while it was being ${spec.being}, so the ${spec.what} was thrown away`,
     };
   }
 
-  const summary = normalizeText(raw);
-  const check = verifySummary(summary, source);
+  const answer = normalizeText(raw);
+  const check = spec.verify(answer, source);
   if (!check.ok) {
     return {
       ok: false,
       code: "unverified_output",
-      message: `the summary failed verification: ${check.reasons.join("; ")}`,
+      message: `the ${spec.what} failed verification: ${check.reasons.join("; ")}`,
     };
   }
 
   return {
     ok: true,
-    text: summary,
+    text: answer,
     pages: read.total,
     characters: source.length,
     model: LIXY_MINI.id,
   };
 };
 
+export const summarizeDocument = async (
+  request: SummarizeRequest,
+): Promise<SummarizeResult> => runTask(request.bytes, summarizeTask, request);
+
+export const simplifyDocument = async (
+  request: SimplifyRequest,
+): Promise<SummarizeResult> => {
+  if (request.level !== undefined && !isSimplifyLevel(request.level)) {
+    return {
+      ok: false,
+      code: "invalid_param",
+      message: "level must be kid, teen or adult",
+    };
+  }
+  const level = isSimplifyLevel(request.level) ? request.level : DEFAULT_LEVEL;
+  return runTask(request.bytes, simplifyTask(level), request);
+};
+
+export const tailorCvDocument = async (
+  request: TailorRequest,
+): Promise<SummarizeResult> =>
+  runTask(request.bytes, tailorTask(request.role), request);
+
 const singleInput = (
   order: Order,
+  capabilityId: string,
 ): { name: string; bytes: Uint8Array } | EngineResult => {
   const raw = order.params?.files;
   const files = Array.isArray(raw) ? raw : [];
@@ -437,34 +723,89 @@ const singleInput = (
       ok: false,
       verified: false,
       outputs: [],
-      error: { code: "invalid_files", message: "summarising needs one PDF" },
+      error: {
+        code: "invalid_files",
+        message: `${capabilityId} needs one PDF`,
+      },
     };
   }
   return { name: file.name ?? "document.pdf", bytes: file.bytes };
 };
 
+const SUPPORTED_OPS = new Set(["summarize", "simplifyText", "tailorCv"]);
+
+const warningFor = (op: string): string =>
+  op === "summarize"
+    ? "summarised"
+    : op === "simplifyText"
+      ? "simplified"
+      : "tailored to the role";
+
 export const aiEngine: Engine = {
   id: "ai",
-  // Only the operation this file implements. The other AI capabilities stay bound to
+  // Only the operations this file implements. The other AI capabilities stay bound to
   // this engine id but are not answered by it: runTicket reports them unavailable.
   supports: (capability) =>
-    capability.engine === "ai" && capability.op === "summarize",
+    capability.engine === "ai" &&
+    capability.op !== null &&
+    SUPPORTED_OPS.has(capability.op),
   execute: async ({ capability, order, signal }): Promise<EngineResult> => {
-    if (capability.op !== "summarize") {
+    const op = capability.op ?? "";
+    if (!SUPPORTED_OPS.has(op)) {
       return {
         ok: false,
         verified: false,
         outputs: [],
         error: {
           code: "unsupported_op",
-          message: `the ai engine does not implement ${capability.op}`,
+          message: `the ai engine does not implement ${op}`,
         },
       };
     }
-    const input = singleInput(order);
+    const input = singleInput(order, capability.id);
     if ("ok" in input) return input;
 
-    const result = await summarizeDocument({ bytes: input.bytes, signal });
+    let result: SummarizeResult;
+    if (op === "simplifyText") {
+      const level = order.params?.level;
+      if (level !== undefined && !isSimplifyLevel(level)) {
+        return {
+          ok: false,
+          verified: false,
+          outputs: [],
+          error: {
+            code: "invalid_param",
+            message: "level must be kid, teen or adult",
+          },
+        };
+      }
+      result = await simplifyDocument({
+        bytes: input.bytes,
+        level: isSimplifyLevel(level) ? level : undefined,
+        signal,
+      });
+    } else if (op === "tailorCv") {
+      const role = order.params?.role;
+      if (typeof role !== "string" || role.trim().length < 3) {
+        return {
+          ok: false,
+          verified: false,
+          outputs: [],
+          error: {
+            code: "invalid_param",
+            message: "tailoring a CV needs a role of 3 to 200 characters",
+          },
+        };
+      }
+      result = await tailorCvDocument({
+        bytes: input.bytes,
+        role: role.trim(),
+        signal,
+      });
+    } else {
+      result = await summarizeDocument({ bytes: input.bytes, signal });
+    }
+
     if (!result.ok) {
       return {
         ok: false,
@@ -478,7 +819,7 @@ export const aiEngine: Engine = {
       verified: true,
       outputs: [result.text],
       warnings: [
-        `summarised on this machine by ${result.model}; ${result.pages} pages and ${result.characters} characters were read`,
+        `${warningFor(op)} on this machine by ${result.model}; ${result.pages} pages and ${result.characters} characters were read`,
       ],
     };
   },
