@@ -137,6 +137,44 @@ const tailorSystem = (role: string): string =>
     "Do not quote whole sentences; every sentence must be supported by the CV's own words.",
   ].join(" ");
 
+// Every claim a risk report makes must be traceable to the document: the quote is the
+// evidence, and a quote that is not in the document is refused, not shipped. What cannot
+// be checked without a second model — whether a risk is material — is said so in the docs.
+const risksSystem = [
+  "You screen one contract for risks for its owner.",
+  'Reply with only a JSON object of this shape: {"risks":[{"quote":"...","page":1,"why":"..."}]}.',
+  "Every quote must be copied word for word from the document and be at least three words long.",
+  "page is the 1-based page the quote appears on. why is one short sentence grounded in the quote.",
+  "Use only facts written in the document: no outside knowledge, no invented numbers, dates or clauses.",
+].join(" ");
+
+// A text-layer scan can only find contradictions inside the text. It can never see a
+// forged signature or an edited scan, so the report must carry the disclaimer verbatim
+// and no signal may be phrased as a judgement of forgery.
+export const FORGERY_DISCLAIMER =
+  "This is a scan for internal inconsistencies in the text, not a forgery judgement; only a human with the original document can decide that.";
+
+const FORGERY_JUDGEMENT_WORDS = [
+  "forged",
+  "forgery",
+  "fake",
+  "falsified",
+  "fraudulent",
+  "fraud",
+  "مزور",
+  "مزورة",
+  "تزوير",
+];
+
+const forgerySystem = [
+  "You scan one document for internal inconsistencies in its text: dates that contradict each other, amounts that do not add up, names spelled differently for the same party.",
+  'Reply with only a JSON object of this shape: {"signals":[{"kind":"date","quote":"...","page":1,"note":"..."}],"disclaimer":"..."}.',
+  'kind is one of "date", "amount" or "name". Every quote must be copied word for word from the document and be at least three words long.',
+  "page is the 1-based page the quote appears on. note is one short sentence grounded in the quote.",
+  `The disclaimer field must be exactly this text: "${FORGERY_DISCLAIMER}"`,
+  "Use only facts written in the document: no outside knowledge, no invented numbers, dates or names.",
+].join(" ");
+
 // --- text helpers ---------------------------------------------------------
 
 const normalizeText = (text: string): string =>
@@ -420,6 +458,164 @@ export const verifyTailored = (
   return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
 };
 
+// --- findings on the record: risks and text inconsistencies ---------------
+
+export type RiskFinding = { quote: string; page: number; why: string };
+export type RiskReport = { risks: RiskFinding[] };
+
+export type SignalKind = "date" | "amount" | "name";
+export type ForgerySignal = {
+  kind: SignalKind;
+  quote: string;
+  page: number;
+  note: string;
+};
+export type SignalReport = { signals: ForgerySignal[]; disclaimer: string };
+
+const parseJsonObject = (answer: string): unknown => {
+  try {
+    return JSON.parse(answer) as unknown;
+  } catch {
+    return undefined;
+  }
+};
+
+// A quote is on the record only if its words, in order, are the document's own words.
+const quoteIsVerbatim = (quote: string, source: string): boolean => {
+  const wanted = normalizeText(quote).toLowerCase();
+  const wantedWords = wordsOf(wanted);
+  return (
+    wantedWords.length >= 3 &&
+    normalizeText(source).toLowerCase().includes(wanted)
+  );
+};
+
+// The measurable checks, and only these: valid JSON, a verbatim three-word quote per
+// finding, a page that exists, and no number, date or judgement word the document or the
+// disclaimer does not carry. Whether a risk is material, and whether the document is
+// forged, cannot be measured without a second model — the docs say so, and the
+// forgery report must say so in its own disclaimer.
+export const verifyContractRisks = (
+  answer: string,
+  source: string,
+  pages: number,
+): SummaryCheck => {
+  const reasons: string[] = [];
+  const parsed = parseJsonObject(answer);
+  if (
+    parsed === undefined ||
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !Array.isArray((parsed as RiskReport).risks)
+  ) {
+    return {
+      ok: false,
+      reasons: ["the answer is not a JSON object with a risks array"],
+    };
+  }
+  const report = parsed as RiskReport;
+  report.risks.forEach((finding, index) => {
+    const position = `risk ${index + 1}`;
+    if (
+      typeof finding !== "object" ||
+      finding === null ||
+      typeof finding.quote !== "string"
+    ) {
+      reasons.push(`${position} has no quote`);
+      return;
+    }
+    if (!quoteIsVerbatim(finding.quote, source)) {
+      reasons.push(
+        `${position} quotes "${finding.quote.slice(0, 60)}", which is not a verbatim quote of at least three words from the document`,
+      );
+    }
+    if (
+      !Number.isInteger(finding.page) ||
+      finding.page < 1 ||
+      finding.page > pages
+    ) {
+      reasons.push(
+        `${position} names page ${JSON.stringify(finding.page)}, which is not a page of this ${pages}-page document`,
+      );
+    }
+    if (typeof finding.why !== "string" || finding.why.trim().length === 0) {
+      reasons.push(`${position} has no why`);
+      return;
+    }
+    reasons.push(
+      ...sentenceReasons([finding.why], source, { quote: false, months: true }),
+    );
+  });
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+const isSignalKind = (value: unknown): value is SignalKind =>
+  value === "date" || value === "amount" || value === "name";
+
+const saysForged = (text: string): boolean => {
+  const words = wordsOf(text);
+  return words.some((word) => FORGERY_JUDGEMENT_WORDS.includes(word));
+};
+
+export const verifyForgerySignals = (
+  answer: string,
+  source: string,
+  pages: number,
+): SummaryCheck => {
+  const reasons: string[] = [];
+  const parsed = parseJsonObject(answer);
+  if (parsed === undefined || typeof parsed !== "object" || parsed === null) {
+    return { ok: false, reasons: ["the answer is not a JSON object"] };
+  }
+  const report = parsed as Partial<SignalReport>;
+  if (!Array.isArray(report.signals)) {
+    return { ok: false, reasons: ["the answer has no signals array"] };
+  }
+  if (report.disclaimer !== FORGERY_DISCLAIMER) {
+    reasons.push("the disclaimer is not the exact required text");
+  }
+  report.signals.forEach((signal, index) => {
+    const position = `signal ${index + 1}`;
+    if (typeof signal !== "object" || signal === null) {
+      reasons.push(`${position} is not an object`);
+      return;
+    }
+    if (!isSignalKind(signal.kind)) {
+      reasons.push(`${position} has kind ${JSON.stringify(signal.kind)}`);
+    }
+    if (
+      typeof signal.quote !== "string" ||
+      !quoteIsVerbatim(signal.quote, source)
+    ) {
+      reasons.push(
+        `${position} does not carry a verbatim quote of at least three words from the document`,
+      );
+    }
+    if (
+      !Number.isInteger(signal.page) ||
+      signal.page < 1 ||
+      signal.page > pages
+    ) {
+      reasons.push(
+        `${position} names page ${JSON.stringify(signal.page)}, which is not a page of this ${pages}-page document`,
+      );
+    }
+    if (typeof signal.note !== "string" || signal.note.trim().length === 0) {
+      reasons.push(`${position} has no note`);
+      return;
+    }
+    if (saysForged(signal.note)) {
+      reasons.push(
+        `${position} words its note as a forgery judgement, which a text scan cannot make`,
+      );
+    }
+    reasons.push(
+      ...sentenceReasons([signal.note], source, { quote: false, months: true }),
+    );
+  });
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
 // --- local model ----------------------------------------------------------
 
 const modelSize = `${Math.round(LIXY_MINI.approxBytes / 1e8) / 10} GB`;
@@ -542,7 +738,7 @@ type TaskSpec = {
   again: string;
   maxTokens: number;
   build: (source: string) => { system: string; user: string };
-  verify: (answer: string, source: string) => SummaryCheck;
+  verify: (answer: string, source: string, pages: number) => SummaryCheck;
 };
 
 const summarizeTask: TaskSpec = {
@@ -577,6 +773,28 @@ const tailorTask = (role: string): TaskSpec => ({
   }),
   verify: (answer, source) => verifyTailored(answer, source, role),
 });
+
+// The JSON tasks share the same guards: same page cap, same character cap, same refusal
+// to read part of a document. Only the shape of the answer and its verifier differ.
+const risksTask: TaskSpec = {
+  what: "risk report",
+  reads: "screening a contract for risks",
+  being: "screened",
+  again: "screen the contract again",
+  maxTokens: MAX_TASK_TOKENS,
+  build: (source) => ({ system: risksSystem, user: source }),
+  verify: verifyContractRisks,
+};
+
+const forgeryTask: TaskSpec = {
+  what: "inconsistency report",
+  reads: "scanning a document for text inconsistencies",
+  being: "scanned",
+  again: "scan the document again",
+  maxTokens: MAX_TASK_TOKENS,
+  build: (source) => ({ system: forgerySystem, user: source }),
+  verify: verifyForgerySignals,
+};
 
 const runTask = async (
   bytes: Uint8Array,
@@ -670,7 +888,7 @@ const runTask = async (
   }
 
   const answer = normalizeText(raw);
-  const check = spec.verify(answer, source);
+  const check = spec.verify(answer, source, read.total);
   if (!check.ok) {
     return {
       ok: false,
@@ -711,6 +929,19 @@ export const tailorCvDocument = async (
 ): Promise<SummarizeResult> =>
   runTask(request.bytes, tailorTask(request.role), request);
 
+export type JsonReportRequest = {
+  bytes: Uint8Array;
+  signal?: AbortSignal;
+};
+
+export const contractRisksDocument = async (
+  request: JsonReportRequest,
+): Promise<SummarizeResult> => runTask(request.bytes, risksTask, request);
+
+export const forgerySignalsDocument = async (
+  request: JsonReportRequest,
+): Promise<SummarizeResult> => runTask(request.bytes, forgeryTask, request);
+
 const singleInput = (
   order: Order,
   capabilityId: string,
@@ -732,14 +963,31 @@ const singleInput = (
   return { name: file.name ?? "document.pdf", bytes: file.bytes };
 };
 
-const SUPPORTED_OPS = new Set(["summarize", "simplifyText", "tailorCv"]);
+const SUPPORTED_OPS = new Set([
+  "summarize",
+  "simplifyText",
+  "tailorCv",
+  "contractRisks",
+  "forgerySignals",
+]);
 
-const warningFor = (op: string): string =>
-  op === "summarize"
-    ? "summarised"
-    : op === "simplifyText"
-      ? "simplified"
-      : "tailored to the role";
+// The report wording for every implemented op, checked at load: adding an op without
+// naming it fails the suite instead of shipping a mislabelled report.
+const WARNINGS: Record<string, string> = {
+  summarize: "summarised",
+  simplifyText: "simplified",
+  tailorCv: "tailored to the role",
+  contractRisks: "screened for risks",
+  forgerySignals: "scanned for text inconsistencies",
+};
+
+for (const op of SUPPORTED_OPS) {
+  if (!(op in WARNINGS)) {
+    throw new Error(`the ai engine has no report wording for the op ${op}`);
+  }
+}
+
+const warningFor = (op: string): string => WARNINGS[op] ?? op;
 
 export const aiEngine: Engine = {
   id: "ai",
@@ -802,6 +1050,10 @@ export const aiEngine: Engine = {
         role: role.trim(),
         signal,
       });
+    } else if (op === "contractRisks") {
+      result = await contractRisksDocument({ bytes: input.bytes, signal });
+    } else if (op === "forgerySignals") {
+      result = await forgerySignalsDocument({ bytes: input.bytes, signal });
     } else {
       result = await summarizeDocument({ bytes: input.bytes, signal });
     }

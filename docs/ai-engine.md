@@ -1,9 +1,10 @@
 # The ai engine
 
-Status: batch 1. Three operations are implemented — `summarize-contract`,
-`simplify-text` and `tailor-cv` — and they share one run path. The contract declares 15
-AI capabilities (`requiresAi: true`); `aiEngine.supports()` answers exactly these three,
-so the remaining 12 stay bound to `engine: "ai"` and report `unavailable`.
+Status: batch 2. Five operations are implemented — `summarize-contract`,
+`simplify-text`, `tailor-cv`, `contract-risks` and `forgery-signals` — and they share one
+run path. The contract declares 15 AI capabilities (`requiresAi: true`);
+`aiEngine.supports()` answers exactly these five, so the remaining 10 stay bound to
+`engine: "ai"` and report `unavailable`.
 
 ## Where it runs
 
@@ -65,17 +66,16 @@ loader, so vite emits it as its own chunk.
 Every refusal is a code and a sentence the user can act on, and the message names the
 operation it belongs to. No partial output is ever returned.
 
-| Code                  | When                                                                     | The message says                                                                        |
-| --------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| `invalid_files`       | the order carries no `files[0].bytes`                                    | `<capability id> needs one PDF`                                                         |
-| `invalid_param`       | `level` is not kid/teen/adult, or `role` is shorter than 3 characters    | which value is wrong and what is allowed                                                |
-| `unreadable_pdf`      | pdf.js cannot open it, it is password-protected, or it has no text layer | unlock it first, or OCR a scan first                                                    |
-| `too_many_pages`      | the PDF has more than 20 pages                                           | both numbers, and that a summary of part of a document is not a summary of the document |
-| `input_too_long`      | the text layer is longer than 12,000 characters                          | the measured length and the cap, and that the document is not cut to fit                |
-| `model_not_available` | no generator and no consent, or the weights failed to load               | why, the model id, the size, and that the document is never uploaded                    |
-| `input_mutated`       | the input buffer changed while the model was reading                     | the output was thrown away                                                              |
-| `unverified_output`   | the answer failed the checks below                                       | which sentence, and why                                                                 |
-| `unsupported_op`      | an op this engine does not implement                                     | the op's name                                                                           |
+| Code                  | When                                                                  | The message says                                                                        |
+| --------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `invalid_files`       | the order carries no `files[0].bytes`                                 | `<capability id> needs one PDF`                                                         |
+| `invalid_param`       | `level` is not kid/teen/adult, or `role` is shorter than 3 characters | which value is wrong and what is allowed                                                |     | `unreadable_pdf` | pdf.js cannot open it, it is password-protected, or it has no text layer | unlock it first, or OCR a scan first |
+| `too_many_pages`      | the PDF has more than 20 pages                                        | both numbers, and that a summary of part of a document is not a summary of the document |
+| `input_too_long`      | the text layer is longer than 12,000 characters                       | the measured length and the cap, and that the document is not cut to fit                |
+| `model_not_available` | no generator and no consent, or the weights failed to load            | why, the model id, the size, and that the document is never uploaded                    |
+| `input_mutated`       | the input buffer changed while the model was reading                  | the output was thrown away                                                              |
+| `unverified_output`   | the answer failed the checks below                                    | which sentence, and why                                                                 |
+| `unsupported_op`      | an op this engine does not implement                                  | the op's name                                                                           |
 
 `unverified_output` is an addition to the six codes the batch named: without it, a
 fabricated summary would have to be either shipped or reported as a model failure, and
@@ -120,21 +120,46 @@ Shared checks:
    refused. A claim the CV does not make cannot survive it. Judging a paraphrase would
    need a second model, and that is a known limit, not a check that was skipped.
 
+`contract-risks` adds (the answer is JSON, checked as data before it is returned):
+
+4. **Valid JSON** with a `risks` array; anything else is refused whole.
+5. **A verbatim quote per risk,** at least three words of the document's own text,
+   contiguous and case-insensitive.
+6. **A real page.** The risk's `page` must be between 1 and the document's page count.
+7. **A grounded `why`.** The same script, number and month checks run on every `why`
+   sentence, so an invented figure or date in the reasoning is refused too.
+
+`forgery-signals` adds, on top of the same JSON checks (`signals` array, a `kind` of
+date/amount/name, a verbatim quote, a real page, a grounded `note`):
+
+4. **The exact disclaimer.** The report's `disclaimer` field must equal, character for
+   character, the constant in `aiEngine.ts`: the scan reports inconsistencies in the
+   text, not a forgery judgement.
+5. **No judgement words.** A note that calls the document forged, fake, falsified or
+   fraudulent — in English or Arabic (`مزور`, `تزوير`) — is refused: a text-layer scan
+   cannot see a forged signature or an edited scan, and must not claim to.
+
 The rules are deliberately strict: they guard against fabrication, not style. A model
 that paraphrases everything without leaving a verbatim run is refused rather than
-shipped, and that is a known product limit of this version, not a bug in it.
+shipped, and that is a known product limit of this version, not a bug in it. What cannot
+be measured without a second model — whether a risk is material, whether a document is
+genuinely forged — is not checked here and is not claimed anywhere in the product; the
+forgery report says so in its own disclaimer field.
 
 ## Limits of this batch
 
 - The UI is not wired: no screen calls these capabilities yet, so in the app today a run
   fails with `model_not_available` until a host passes a consent hook and a generator.
-- Three AI operations are implemented — `summarize-contract`, `simplify-text`,
-  `tailor-cv`. The contract declares 15, so 12 are unchanged and report `unavailable`.
+- Five AI operations are implemented — `summarize-contract`, `simplify-text`,
+  `tailor-cv`, `contract-risks`, `forgery-signals`. The contract declares 15, so 10 are
+  unchanged and report `unavailable`.
 - A scanned PDF has no text layer, so it is refused; OCR it first (`ocr` is implemented).
 - The page cap (20) and the text cap (12,000 characters) are constants in
-  `aiEngine.ts`, shared by all three tasks.
+  `aiEngine.ts`, shared by all five tasks.
 - A date written only in words ("last spring") is not detectable without a second model;
   month names and digits are checked. The reading level is enforced as average words per
   sentence, not as vocabulary difficulty.
+- `forgery-signals` is a text-layer inconsistency scan by design. It cannot see image
+  tampering, and its disclaimer is enforced verbatim by the verifier.
 - Only the Node path is covered by tests. The browser path — Cache storage, the worker,
   and the progress callback — needs a UI binding before it can be exercised.

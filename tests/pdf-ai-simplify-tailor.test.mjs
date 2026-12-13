@@ -9,10 +9,15 @@ import {
 } from "../src/core/capabilities/contract.mjs";
 import { listEngines, registerEngine } from "../src/core/engines/registry.ts";
 import {
+  FORGERY_DISCLAIMER,
   MAX_PAGES,
   aiEngine,
+  contractRisksDocument,
+  forgerySignalsDocument,
   simplifyDocument,
   tailorCvDocument,
+  verifyContractRisks,
+  verifyForgerySignals,
   verifySimplified,
   verifyTailored,
 } from "../src/core/engines/aiEngine.ts";
@@ -129,7 +134,7 @@ test("simplify-text and tailor-cv each require exactly one file, measured from t
   }
 });
 
-test("the ai engine answers exactly the three implemented operations, counted from the menu", () => {
+test("the ai engine answers exactly the five implemented operations, counted from the menu", () => {
   const aiCapabilities = [...menu.values()].filter(
     (capability) => capability.requiresAi === true,
   );
@@ -142,6 +147,8 @@ test("the ai engine answers exactly the three implemented operations, counted fr
 
   assert.equal(aiCapabilities.length, 15, "AI capabilities in the contract");
   assert.deepEqual(supported.map((capability) => capability.id).sort(), [
+    "contract-risks",
+    "forgery-signals",
     "simplify-text",
     "summarize-contract",
     "tailor-cv",
@@ -151,7 +158,7 @@ test("the ai engine answers exactly the three implemented operations, counted fr
     aiCapabilities.length - supported.length,
     "every other AI capability stays unsupported",
   );
-  assert.equal(unsupported.length, 12);
+  assert.equal(unsupported.length, 10);
 });
 
 test("a kid-level simplification of the lease is accepted and returned as one text output", async () => {
@@ -401,6 +408,46 @@ test("both new capabilities are routed by runTicket and fail honestly without a 
     );
     assert.equal(run.status, "failed", `${capabilityId} needs a model`);
     assert.equal(run.results[0].result.error.code, "model_not_available");
+  }
+});
+
+test("contract-risks and forgery-signals each require exactly one file, measured from the contract", () => {
+  for (const id of ["contract-risks", "forgery-signals"]) {
+    const capability = menu.get(id);
+    assert.ok(capability, `${id} exists`);
+    assert.equal(capability.engine, "ai", `${id} engine`);
+    assert.equal(capability.output, "json", `${id} output`);
+    assert.equal(capability.requiresAi, true, `${id} requiresAi`);
+    assert.deepEqual(
+      capability.params.files,
+      { type: "files", min: 1, max: 1, required: true },
+      `${id} files`,
+    );
+    assert.equal(
+      Object.keys(capability.params).length,
+      1,
+      `${id} has no other params`,
+    );
+
+    const issues = validateTicket(
+      {
+        schemaVersion: 1,
+        goal: "no file",
+        steps: [
+          {
+            id: "s1",
+            capabilityId: id,
+            params: {},
+            provenance: "no file attached",
+          },
+        ],
+      },
+      menu,
+    );
+    assert.ok(
+      issues.some((issue) => issue.param === "files"),
+      `${id} without a file is rejected`,
+    );
   }
 });
 
