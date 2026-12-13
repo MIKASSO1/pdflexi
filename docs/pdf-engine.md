@@ -357,6 +357,19 @@ touches that margin, and a turned box (90 or 270 degrees) keeps the same place a
 width and height swap. If the page cannot hold the requested size at that place, the run is
 refused with `stamp_too_wide`; the stamp is never shrunk or clipped to fit.
 
+Limits in this version, stated so they are not discovered later:
+
+- **the colour is `#RRGGBB` only**; `#FFF`, a colour name or any other notation raises
+  `invalid_color`;
+- **the margin is a fixed 24 points** on every side, not a parameter, and a page too small
+  for the requested size is refused with `stamp_too_wide`, never shrunk or clipped;
+- **the stamp is Latin text only in this version**: the built-in font has a single-byte
+  encoding, so Arabic, Hebrew or any other script — and any character outside that
+  encoding — raises `unencodable_text` instead of writing a wrong glyph. Stamping in
+  Arabic is deferred to an independent batch and is not handled here;
+- **no image or logo stamp, and no different text or place per page** in this version:
+  those are separate capabilities, not hidden options of this one.
+
 What the output is:
 
 - the name is the input's stem plus `-stamped.pdf`; two inputs with the same stem are
