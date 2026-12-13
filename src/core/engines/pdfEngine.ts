@@ -2493,10 +2493,15 @@ const batchStamp = async (order: Order): Promise<EngineResult> => {
 // page's own unrotated space, the same space pdf-lib draws in. A rotated page is refused:
 // the caller's rectangle would be measured against a page nobody sees that way.
 
-const REDACT_RECT_LIMIT = 100;const REDACT_ASPECT = 0.75;
+const REDACT_RECT_LIMIT = 100;
+const REDACT_ASPECT = 0.75;
 const REDACT_DESCENT = -0.25;
 const REDACT_FIT_TOLERANCE = 0.01;
-const REDACT_OVERLAP_SHARE = 0.25;
+// Any text a reader can still extract from inside a rectangle is a failure. pdf.js groups a
+// line into items, so an item's box is the widest thing the check can see; the only slack
+// allowed is a hundredth of a square point, which absorbs floating-point rounding and is
+// smaller than any glyph at any size a page can hold.
+const REDACT_LEAK_AREA = 0.01;
 
 type RedactRect = { page: number; x: number; y: number; width: number; height: number };
 type Matrix = [number, number, number, number, number, number];
@@ -3037,9 +3042,15 @@ const referencesTo = (doc: PDFDocument, target: PDFRef): number => {
   return count;
 };
 
-// Read back with a text reader, not trusted from the writer: if any piece of text still has
-// a quarter of its box inside a redacted rectangle, the run reports a failure and writes
-// nothing. The black box alone is not the proof.
+// Read back with a text reader, not trusted from the writer: if any text still meets a
+// redacted rectangle, the run reports a failure and writes nothing. The black box alone is
+// not the proof.
+// The reader returns text runs — usually a word or a fragment of a line — with one box each,
+// not one box per glyph. So the check is a lower bound on what was removed: every surviving
+// run is laid out with the same baseline box model the remover used for glyphs
+// (REDACT_DESCENT..REDACT_ASPECT of the font size), and a run that meets a rectangle at all
+// means a glyph of it is still there. A per-character proof is made in the tests, where a
+// single glyph is cut out of the middle of a word and the surviving letters are extracted.
 const redactedTextLeft = async (bytes: Uint8Array, rects: RedactRect[]): Promise<string | null> => {
   let doc: PdfjsTextDocument | null = null;
   try {
@@ -3053,18 +3064,20 @@ const redactedTextLeft = async (bytes: Uint8Array, rects: RedactRect[]): Promise
         const text = item.str ?? "";
         if (text.trim().length === 0) continue;
         const transform = item.transform ?? [];
-        const x = transform[4] ?? 0;
-        const y = transform[5] ?? 0;
+        const size = Math.hypot(transform[2] ?? 0, transform[3] ?? 0);
         const width = item.width ?? 0;
-        const height = item.height ?? 0;
-        if (width <= 0 || height <= 0) continue;
-        const area = width * height;
+        if (size <= 0 || width <= 0) continue;
+        const x0 = transform[4] ?? 0;
+        const x1 = x0 + width;
+        const baseline = transform[5] ?? 0;
+        const y0 = baseline + REDACT_DESCENT * size;
+        const y1 = baseline + REDACT_ASPECT * size;
         for (const rect of rects) {
           if (rect.page !== pageNumber) continue;
-          const overlapX = Math.min(x + width, rect.x + rect.width) - Math.max(x, rect.x);
-          const overlapY = Math.min(y + height, rect.y + rect.height) - Math.max(y, rect.y);
+          const overlapX = Math.min(x1, rect.x + rect.width) - Math.max(x0, rect.x);
+          const overlapY = Math.min(y1, rect.y + rect.height) - Math.max(y0, rect.y);
           if (overlapX <= 0 || overlapY <= 0) continue;
-          if (overlapX * overlapY >= area * REDACT_OVERLAP_SHARE) {
+          if (overlapX * overlapY > REDACT_LEAK_AREA) {
             return `page ${pageNumber} still shows "${text.slice(0, 40)}" inside a redacted rectangle`;
           }
         }

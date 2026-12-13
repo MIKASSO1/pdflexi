@@ -351,3 +351,60 @@ test("the same order twice gives the same bytes and removes every glyph it cover
     "the run says what it removed",
   );
 });
+
+// pdf.js hands back runs, not glyphs, so "the word is gone" would also be true if the whole
+// line had been thrown away. Cutting one letter out of the middle of a word and getting the
+// letters on both sides back proves the removal is per character.
+test("one glyph in the middle of a word goes and the letters around it stay", async () => {
+  const measure = await measureOf();
+  const line = "Keep SECRET tail";
+  const file = at(await linePdf([line]));
+  const word = rectOf(measure, line, "SECRET");
+  const letter = "E";
+  const offset = line.indexOf("SECRET") + 2;
+  const rect = {
+    ...word,
+    x: BASE_X + measure(line.slice(0, offset)),
+    width: measure(letter),
+    height: SIZE,
+    y: BASE_Y - SIZE * 0.1,
+  };
+
+  const result = await redact(file, [rect]);
+  assert.equal(result.ok, true, result.error?.message);
+  const after = (await pageTexts(result.outputs[0].bytes))[0];
+  assert.match(
+    after,
+    /Keep S/,
+    `the letters before the cut survive: "${after}"`,
+  );
+  assert.match(
+    after,
+    /RET tail/,
+    `the letters after the cut survive: "${after}"`,
+  );
+  assert.ok(
+    !after.includes("SECRET"),
+    `the cut letter is not extractable: "${after}"`,
+  );
+});
+
+// The check reads text back with the same baseline box the remover uses for a glyph. A
+// rectangle above that box removes nothing, so it must be refused as empty — not reported
+// as text left behind because a reader's looser box happens to reach into it.
+test("a rectangle above the drawn text removes nothing and is refused as empty", async () => {
+  const measure = await measureOf();
+  const line = "Nothing here is covered";
+  const file = at(await linePdf([line]));
+  const rect = {
+    page: 1,
+    x: BASE_X,
+    y: BASE_Y + SIZE * 0.8,
+    width: measure(line),
+    height: SIZE * 0.15,
+  };
+
+  const result = await redact(file, [rect]);
+  assert.deepEqual(codesOf(result), ["nothing_to_redact"]);
+  assert.deepEqual(result.outputs, []);
+});

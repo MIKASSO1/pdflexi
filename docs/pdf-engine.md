@@ -435,9 +435,35 @@ annotations and form fields, and the bytes of the input file.
 **A black box alone is not redaction.** Drawing a rectangle over text leaves the text in the
 content stream: select it, copy it, or extract it with any reader and it is all still there.
 So the characters are taken out of the stream first, and only then is an **opaque black
-rectangle — no transparency** drawn in their place. The run also reads the result back with
-pdf.js before handing it over: any text item still overlapping a redacted rectangle by a
-quarter or more of its own area fails the run with `redaction_failed`, and nothing is written.
+rectangle — no transparency** drawn in their place.
+
+### Reading the result back
+
+The run reads its own output with pdf.js before handing it over. Any text a reader can still
+extract from inside a rectangle fails the run with `redaction_failed`, and nothing is written.
+
+The check is deliberately absolute: **any overlap counts, not a share of the item**. An earlier
+draft passed a text item whose overlap was under a quarter of the item's area, and that was
+wrong — a quarter of a long line is several whole characters, and a hidden digit or letter that
+still extracts is a failed redaction, whatever fraction of the line it is. There is no share
+that makes leftover text safe, so no share is allowed. The only slack is a hundredth of a square
+point, which absorbs floating-point rounding and is smaller than any glyph at any size a page
+can hold.
+
+pdf.js does not hand out glyph boxes: it groups a line into **runs**, usually a word or a
+fragment, with one box per run. So the read-back is a lower bound — it proves no _run_ still
+reaches a rectangle, and because a run's box covers every glyph in it, any surviving glyph inside
+a rectangle would show up. Two details keep that honest:
+
+- the run's box is laid out with the same baseline model the remover uses for a glyph —
+  `-0.25 × size` to `+0.75 × size` around the baseline, width `item.width` — rather than the
+  reader's own `0 … size` box above the baseline. Otherwise a rectangle sitting in the band
+  above the drawn glyphs would be reported as leaked text when in fact it removed nothing (that
+  case is refused as `nothing_to_redact`, and a test holds it);
+- the per-character claim is proved in `tests/pdf-redact-basic.test.mjs`, not inferred: one
+  letter is cut out of the middle of `SECRET` with a rectangle measured from the font's own
+  metrics, and the output still extracts `Keep S` and `RET tail` without the removed letter.
+  Removing the whole word, or the whole line, would fail that test.
 
 The output is one file named after the input's stem, `<stem>-redacted.pdf`.
 
