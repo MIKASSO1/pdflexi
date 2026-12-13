@@ -288,6 +288,65 @@ test("a balance that no page prints is refused", () => {
   );
 });
 
+test("an invoice with no subtotal and no tax is accepted when the items add up to the total", () => {
+  const answer = JSON.stringify({
+    invoices: [invoice({ subtotal: undefined, tax: undefined, total: 1500 })],
+  });
+  const result = invoiceCheck(answer, invoiceTexts());
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("an invoice with no subtotal and no tax is refused when the items miss the total", () => {
+  const answer = JSON.stringify({
+    invoices: [invoice({ subtotal: undefined, tax: undefined, total: 1575 })],
+  });
+  const result = invoiceCheck(answer, invoiceTexts());
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.reasons.some(
+      (reason) =>
+        reason.includes("add up to 1500.00") && reason.includes("1575.00"),
+    ),
+    JSON.stringify(result.reasons),
+  );
+});
+
+test("an invoice with a subtotal and no tax is accepted when subtotal, items and total agree", () => {
+  const answer = JSON.stringify({
+    invoices: [invoice({ subtotal: 1500, tax: undefined, total: 1500 })],
+  });
+  const result = invoiceCheck(answer, invoiceTexts());
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("an invoice with a subtotal and no tax is refused when the subtotal is not the total", () => {
+  const answer = JSON.stringify({
+    invoices: [invoice({ subtotal: 1500, tax: undefined, total: 1575 })],
+  });
+  const result = invoiceCheck(answer, invoiceTexts());
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.reasons.some((reason) =>
+      reason.includes("subtotal plus tax is 1500.00"),
+    ),
+    JSON.stringify(result.reasons),
+  );
+});
+
+test("a tax with no subtotal is refused, never added to a missing subtotal of zero", () => {
+  const answer = JSON.stringify({
+    invoices: [invoice({ subtotal: undefined, tax: 75, total: 1575 })],
+  });
+  const result = invoiceCheck(answer, invoiceTexts());
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.reasons.some((reason) =>
+      reason.includes("states a tax but no subtotal"),
+    ),
+    JSON.stringify(result.reasons),
+  );
+});
+
 // --- the row cap, on both capabilities ----------------------------------
 
 test(`${MAX_ROWS + 1} item rows are refused with row_limit_exceeded, not trimmed`, async () => {

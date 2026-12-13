@@ -994,23 +994,29 @@ export const verifyInvoiceRows = (
       total !== undefined
     ) {
       const sum = amounts.reduce((left, right) => left + right, 0);
-      const declared = tax === undefined ? total : subtotal;
-      if (declared === undefined) {
+      // The rule, case by case:
+      //   a subtotal is printed  -> the items add up to the subtotal, and subtotal plus
+      //                             the printed tax (zero when none) is the total;
+      //   no subtotal, no tax    -> the items add up to the total;
+      //   a tax but no subtotal  -> nothing to add the tax to, so it cannot be followed.
+      if (subtotal !== undefined) {
+        if (!near(sum, subtotal)) {
+          reasons.push(
+            `${where} item amounts add up to ${sum.toFixed(2)}, but the invoice states a subtotal of ${subtotal.toFixed(2)}`,
+          );
+        }
+        if (!near(subtotal + (tax ?? 0), total)) {
+          reasons.push(
+            `${where} subtotal plus tax is ${(subtotal + (tax ?? 0)).toFixed(2)}, but the invoice states ${total.toFixed(2)}`,
+          );
+        }
+      } else if (tax !== undefined) {
         reasons.push(
           `${where} states a tax but no subtotal, so the printed arithmetic cannot be followed`,
         );
-      } else if (!near(sum, declared)) {
+      } else if (!near(sum, total)) {
         reasons.push(
-          `${where} item amounts add up to ${sum.toFixed(2)}, but the invoice states ${declared.toFixed(2)}`,
-        );
-      }
-      if (
-        tax !== undefined &&
-        subtotal !== undefined &&
-        !near(subtotal + tax, total)
-      ) {
-        reasons.push(
-          `${where} subtotal plus tax is ${(subtotal + tax).toFixed(2)}, but the invoice states ${total.toFixed(2)}`,
+          `${where} item amounts add up to ${sum.toFixed(2)}, but the invoice states ${total.toFixed(2)}`,
         );
       }
     }

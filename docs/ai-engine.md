@@ -153,8 +153,12 @@ date/amount/name, a verbatim quote, a real page, a grounded `note`):
    separators cannot be told apart (`1.234`) is refused rather than read two ways. A date
    is accepted as ISO, as a numeric day/month pair in either order, or as a month name
    beside the day and the year.
-6. **The printed arithmetic.** Item amounts must add up to the stated subtotal, or to the
-   total when no subtotal is stated, and subtotal plus tax must equal the total, to 0.01.
+6. **The printed arithmetic**, stated case by case and checked to 0.01:
+   - a subtotal is printed: the item amounts add up to the subtotal, and
+     `subtotal + tax` (the printed tax, or zero when none is printed) equals the total;
+   - no subtotal and no tax: the item amounts add up to the total;
+   - a tax and no subtotal: refused, because there is nothing to add the tax to and the
+     arithmetic the document prints cannot be followed.
 7. **At most 40 item rows.** More is `row_limit_exceeded`; a partial table is never
    handed on as the document.
 
