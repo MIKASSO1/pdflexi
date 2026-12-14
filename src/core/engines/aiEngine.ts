@@ -734,6 +734,42 @@ const splitSystem = (count: number) =>
     "Use only facts written in the document: no outside knowledge, no invented part.",
   ].join(" ");
 
+// --- filling a form and translating with layout (batch 7) -------------------
+
+export const MIN_FORM_FIELDS = 1;
+export const MAX_FORM_FIELDS = 40;
+export const MAX_FIELD_NAME_CHARS = 100;
+export const MAX_FIELD_VALUE_CHARS = 200;
+export const MAX_TRANSLATION_BLOCKS = 200;
+const MAX_FORM_TOKENS = 2000;
+const MAX_TRANSLATE_TOKENS = 6000;
+
+// The model never writes a field value: the person supplies values, and the model
+// only finds where each named field is printed. A name it cannot place is refused,
+// because a value written against a guessed field is worse than no form at all.
+const formSystem = (count: number) =>
+  [
+    "You find where the named fields are printed on one form so they can be filled.",
+    `The request names ${count} field${count === 1 ? "" : "s"}; every one must be placed.`,
+    'Reply with only a JSON object of this shape: {"fields":[{"name":"...","page":1,"label":"..."}]}.',
+    "name is copied exactly from the request.",
+    "page is the 1-based number of the page the field is printed on.",
+    "label is the words printed next to that field, copied word for word from that page and at least one word long; a label not printed there is refused.",
+    "If a named field is not printed anywhere in the form, leave it out rather than guessing; the run will say it could not be placed.",
+    "You never write a value into the form and you invent nothing.",
+  ].join(" ");
+
+const translateSystem = (language: string) =>
+  [
+    `You translate the printed text of one document into the language with the tag ${language}, keeping its layout.`,
+    'Reply with only a JSON object of this shape: {"blocks":[{"page":1,"quote":"...","translation":"..."}]}.',
+    "quote is a run of words copied word for word from the page it names, at least three words long; a quote not printed on that page is refused.",
+    "translation is that run in the target language, with the layout's line breaks kept.",
+    "Every number, date, amount, name and reference in the translation is the same one the source run prints; translating a number is refused.",
+    "Name at least one block on every page that has text, so no page is dropped from the translation.",
+    "Use only what the document prints: no outside knowledge, no added sentence.",
+  ].join(" ");
+
 // What a number token on a page states. A single separator before three digits ("1.234",
 // "1,000") has two readings, so it is marked ambiguous instead of being guessed: a row
 // that needs it is refused, which is the column-separator limit the docs describe.
@@ -2248,6 +2284,19 @@ export type SplitPart = {
 };
 export type SplitPlan = { parts: SplitPart[] };
 
+// One place for the two facts every local run shares: the model comes from the
+// host's consent hook or from this machine, and the refusal message names it once.
+const modelForRun = async (request: {
+  signal?: AbortSignal;
+  generator?: AiGenerator;
+}) =>
+  request.generator !== undefined
+    ? ({ ok: true, generator: request.generator } as const)
+    : await loadLocalGenerator(request.signal);
+
+const modelUnavailable = (reason: string): string =>
+  `${reason}. Lixy Mini is ${LIXY_MINI.id} (${LIXY_MINI.parameters}, ${LIXY_MINI.license}, about ${modelSize}), loaded once and then kept on this machine. The documents are never uploaded`;
+
 export type CompareRequest = {
   files: { name?: string; bytes: Uint8Array }[];
   signal?: AbortSignal;
@@ -2529,15 +2578,12 @@ export const compareContractsDocument = async (
   if (signal?.aborted) {
     return { ok: false, code: "aborted", message: "the run was cancelled" };
   }
-  const model =
-    request.generator !== undefined
-      ? ({ ok: true, generator: request.generator } as const)
-      : await loadLocalGenerator(signal);
+  const model = await modelForRun(request);
   if (!model.ok) {
     return {
       ok: false,
       code: "model_not_available",
-      message: `${model.reason}. Lixy Mini is ${LIXY_MINI.id} (${LIXY_MINI.parameters}, ${LIXY_MINI.license}, about ${modelSize}), loaded once and then kept on this machine. The documents are never uploaded`,
+      message: modelUnavailable(model.reason),
     };
   }
   const user = parts
@@ -2590,6 +2636,462 @@ export const compareContractsDocument = async (
     text: answer,
     pages: parts.reduce((total, part) => total + part.pages, 0),
     characters: combined,
+    model: LIXY_MINI.id,
+  };
+};
+
+// --- batch 7: filling a form and translating with layout --------------------
+
+export type FormPlacement = { name: string; page: number; label: string };
+export type FormPlan = { fields: FormPlacement[] };
+export type FilledField = {
+  name: string;
+  value: string;
+  page: number;
+  label: string;
+};
+export type FillFormReport = { fields: FilledField[] };
+export type TranslationBlock = {
+  page: number;
+  quote: string;
+  translation: string;
+};
+export type TranslationPlan = { blocks: TranslationBlock[] };
+
+export type FormRequest = {
+  bytes: Uint8Array;
+  fields: { name: string; value: string }[];
+  signal?: AbortSignal;
+  generator?: AiGenerator;
+};
+
+export type TranslateRequest = {
+  bytes: Uint8Array;
+  targetLanguage: string;
+  signal?: AbortSignal;
+  generator?: AiGenerator;
+};
+
+export const LANGUAGE_TAG = /^[a-z]{2}(-[A-Za-z]{2,4})?$/;
+
+// The requested fields, read the same way the engine will hand them to the model:
+// plain names of bounded length and values the person supplied, never the model's.
+export const readFieldValues = (
+  value: unknown,
+):
+  | { ok: true; fields: { name: string; value: string }[] }
+  | { ok: false; message: string } => {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    return {
+      ok: false,
+      message: "fields must be an object of field names and values",
+    };
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  if (entries.length < MIN_FORM_FIELDS || entries.length > MAX_FORM_FIELDS) {
+    return {
+      ok: false,
+      message: `fields must carry ${MIN_FORM_FIELDS}-${MAX_FORM_FIELDS} entries`,
+    };
+  }
+  const fields: { name: string; value: string }[] = [];
+  for (const [name, raw] of entries) {
+    const trimmed = name.trim();
+    if (trimmed.length === 0 || name.length > MAX_FIELD_NAME_CHARS) {
+      return {
+        ok: false,
+        message: `a field name must be 1-${MAX_FIELD_NAME_CHARS} characters`,
+      };
+    }
+    if (typeof raw !== "string" && typeof raw !== "number") {
+      return {
+        ok: false,
+        message: `the value of ${trimmed} must be text or a number`,
+      };
+    }
+    const text = String(raw);
+    if (text.length > MAX_FIELD_VALUE_CHARS) {
+      return {
+        ok: false,
+        message: `the value of ${trimmed} is ${text.length} characters; at most ${MAX_FIELD_VALUE_CHARS} are accepted`,
+      };
+    }
+    fields.push({ name: trimmed, value: text });
+  }
+  return { ok: true, fields };
+};
+
+// A form label is one or two printed words, so it is checked with its own rule
+// rather than the three-word quote rule the report tasks use.
+const labelIsPrinted = (label: string, source: string): boolean => {
+  const wanted = normalizeText(label).toLowerCase();
+  return (
+    wordsOf(wanted).length >= 1 &&
+    normalizeText(source).toLowerCase().includes(wanted)
+  );
+};
+
+// Every named field must be placed exactly once, and the label it points at must
+// be printed on the page it names. The values in the report are the caller's own.
+export const verifyFormPlan = (
+  answer: string,
+  names: string[],
+  textByPage: string[],
+): SummaryCheck => {
+  const parsed = parseJsonObject(answer);
+  if (
+    parsed === undefined ||
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !Array.isArray((parsed as FormPlan).fields)
+  ) {
+    return { ok: false, reasons: ["the answer is not a form plan"] };
+  }
+  const placements = (parsed as FormPlan).fields;
+  const reasons: string[] = [];
+  if (placements.length > MAX_FORM_FIELDS) {
+    reasons.push(
+      `the plan places ${placements.length} fields; at most ${MAX_FORM_FIELDS} are allowed`,
+    );
+  }
+  const wanted = new Map(
+    names.map((name) => [normalizeText(name).toLowerCase(), name]),
+  );
+  const placed = new Map<string, number>();
+  placements.forEach((entry, index) => {
+    const position = `placement ${index + 1}`;
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      !hasExactKeys(entry as Record<string, unknown>, ["name", "page", "label"])
+    ) {
+      reasons.push(
+        `${position} carries fields other than name, page and label`,
+      );
+      return;
+    }
+    const { name, page, label } = entry as FormPlacement;
+    if (
+      typeof name !== "string" ||
+      !wanted.has(normalizeText(name).toLowerCase())
+    ) {
+      reasons.push(
+        `${position} places ${String(name)}, which was not a requested field`,
+      );
+      return;
+    }
+    const key = normalizeText(name).toLowerCase();
+    placed.set(key, (placed.get(key) ?? 0) + 1);
+    if (
+      typeof page !== "number" ||
+      !Number.isInteger(page) ||
+      page < 1 ||
+      page > textByPage.length
+    ) {
+      reasons.push(
+        `${position} names page ${String(page)}, and the form has ${textByPage.length} page${textByPage.length === 1 ? "" : "s"}`,
+      );
+      return;
+    }
+    if (
+      typeof label !== "string" ||
+      !labelIsPrinted(label, textByPage[page - 1])
+    ) {
+      reasons.push(
+        `${position} labels ${wanted.get(key)} with words page ${page} does not print`,
+      );
+    }
+  });
+  for (const [key, name] of wanted) {
+    const count = placed.get(key) ?? 0;
+    if (count === 0) reasons.push(`${name} is printed nowhere the plan found`);
+    if (count > 1) reasons.push(`${name} is placed ${count} times`);
+  }
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+// Every block must quote the page it names, the translation must keep every
+// number the page prints, and every page with text must appear: a translation
+// that quietly drops a page is refused.
+const numberTokens = (text: string): string[] =>
+  text.match(/\d[\d.,]*\d|\d/g) ?? [];
+export const verifyTranslationPlan = (
+  answer: string,
+  textByPage: string[],
+): SummaryCheck => {
+  const parsed = parseJsonObject(answer);
+  if (
+    parsed === undefined ||
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !Array.isArray((parsed as TranslationPlan).blocks)
+  ) {
+    return { ok: false, reasons: ["the answer is not a translation plan"] };
+  }
+  const blocks = (parsed as TranslationPlan).blocks;
+  const reasons: string[] = [];
+  if (blocks.length === 0) {
+    reasons.push("the plan translates nothing");
+  }
+  if (blocks.length > MAX_TRANSLATION_BLOCKS) {
+    reasons.push(
+      `the plan carries ${blocks.length} blocks; at most ${MAX_TRANSLATION_BLOCKS} are allowed`,
+    );
+  }
+  const seenPages = new Set<number>();
+  blocks.forEach((entry, index) => {
+    const position = `block ${index + 1}`;
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      !hasExactKeys(entry as Record<string, unknown>, [
+        "page",
+        "quote",
+        "translation",
+      ])
+    ) {
+      reasons.push(
+        `${position} carries fields other than page, quote and translation`,
+      );
+      return;
+    }
+    const { page, quote, translation } = entry as TranslationBlock;
+    if (
+      typeof page !== "number" ||
+      !Number.isInteger(page) ||
+      page < 1 ||
+      page > textByPage.length
+    ) {
+      reasons.push(
+        `${position} names page ${String(page)}, and the document has ${textByPage.length} pages`,
+      );
+      return;
+    }
+    const pageText = textByPage[page - 1];
+    if (typeof quote !== "string" || !quoteIsVerbatim(quote, pageText)) {
+      reasons.push(`${position} quotes words page ${page} does not print`);
+    }
+    seenPages.add(page);
+    if (typeof translation !== "string" || translation.trim().length === 0) {
+      reasons.push(`${position} has no translation`);
+      return;
+    }
+    // A translation changes the language, so the sentence checks that guard a
+    // summary do not fit; what must survive is every number and amount.
+    const printed = new Set(numberTokens(pageText));
+    for (const number of numberTokens(translation)) {
+      if (!printed.has(number)) {
+        reasons.push(
+          `${position}: the translation states ${number}, which page ${page} does not print`,
+        );
+      }
+    }
+  });
+  textByPage.forEach((pageText, index) => {
+    if (pageText.trim().length > 0 && !seenPages.has(index + 1)) {
+      reasons.push(`page ${index + 1} is printed and left untranslated`);
+    }
+  });
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+export const fillFormDocument = async (
+  request: FormRequest,
+): Promise<SummarizeResult> => {
+  const { signal } = request;
+  const read = await readPdfText(request.bytes.slice(), {
+    limit: MAX_PAGES,
+    what: "a form",
+  });
+  if (!read.ok) return { ok: false, code: read.code, message: read.message };
+  if (read.truncated) {
+    return {
+      ok: false,
+      code: "too_many_pages",
+      message: `the form has ${read.total} pages; this build reads at most ${MAX_PAGES}, and filling part of a form would be passed off as the whole form`,
+    };
+  }
+  const texts = read.pages.map((page) => page.text);
+  const joined = texts.join("\n").trim();
+  if (joined.length === 0) {
+    return {
+      ok: false,
+      code: "unreadable_pdf",
+      message:
+        "the form has no readable text layer (a scan has none); OCR it first, then fill it",
+    };
+  }
+  if (joined.length > MAX_SOURCE_CHARS) {
+    return {
+      ok: false,
+      code: "input_too_long",
+      message: `the form's text is ${joined.length} characters; this build accepts at most ${MAX_SOURCE_CHARS}, and it does not cut a form to fit`,
+    };
+  }
+  if (signal?.aborted) {
+    return { ok: false, code: "aborted", message: "the run was cancelled" };
+  }
+  const model = await modelForRun(request);
+  if (!model.ok) {
+    return {
+      ok: false,
+      code: "model_not_available",
+      message: modelUnavailable(model.reason),
+    };
+  }
+  const source = texts
+    .map((text, index) => `Page ${index + 1}:\n${text}`)
+    .join("\n\n");
+  const requested = request.fields
+    .map((field) => `- ${field.name}: ${field.value}`)
+    .join("\n");
+  let raw: string;
+  try {
+    raw = await model.generator(
+      {
+        model: { id: LIXY_MINI.id },
+        system: formSystem(request.fields.length),
+        user: `${source}\n\nFields to fill (values supplied by the person):\n${requested}`,
+        maxTokens: MAX_FORM_TOKENS,
+      },
+      signal,
+    );
+  } catch (cause) {
+    if (signal?.aborted)
+      return { ok: false, code: "aborted", message: "the run was cancelled" };
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    return {
+      ok: false,
+      code: "model_not_available",
+      message: `the local model stopped before it answered (${detail}), so no form was filled`,
+    };
+  }
+  const answer = normalizeText(raw);
+  const check = verifyFormPlan(
+    answer,
+    request.fields.map((field) => field.name),
+    texts,
+  );
+  if (!check.ok) {
+    return {
+      ok: false,
+      code: check.code ?? "unverified_output",
+      message: `the form was not filled: ${check.reasons.join("; ")}`,
+    };
+  }
+  const placements = JSON.parse(answer) as FormPlan;
+  const byName = new Map(
+    request.fields.map((field) => [
+      normalizeText(field.name).toLowerCase(),
+      field.value,
+    ]),
+  );
+  const report: FillFormReport = {
+    fields: placements.fields.map((placement) => ({
+      name: placement.name,
+      value: byName.get(normalizeText(placement.name).toLowerCase()) ?? "",
+      page: placement.page,
+      label: placement.label,
+    })),
+  };
+  return {
+    ok: true,
+    text: JSON.stringify(report),
+    pages: read.total,
+    characters: joined.length,
+    model: LIXY_MINI.id,
+  };
+};
+
+export const translateLayoutDocument = async (
+  request: TranslateRequest,
+): Promise<SummarizeResult> => {
+  const { signal } = request;
+  if (!LANGUAGE_TAG.test(request.targetLanguage)) {
+    return {
+      ok: false,
+      code: "invalid_param",
+      message: "targetLanguage must be a language tag such as ar or en-GB",
+    };
+  }
+  const read = await readPdfText(request.bytes.slice(), {
+    limit: MAX_PAGES,
+    what: "a translation",
+  });
+  if (!read.ok) return { ok: false, code: read.code, message: read.message };
+  if (read.truncated) {
+    return {
+      ok: false,
+      code: "too_many_pages",
+      message: `the document has ${read.total} pages; this build translates at most ${MAX_PAGES}, and a translation of part of a document would be passed off as a translation of the document`,
+    };
+  }
+  const texts = read.pages.map((page) => page.text);
+  const joined = texts.join("\n").trim();
+  if (joined.length === 0) {
+    return {
+      ok: false,
+      code: "unreadable_pdf",
+      message:
+        "the document has no readable text layer (a scan has none); OCR it first, then translate",
+    };
+  }
+  if (joined.length > MAX_SOURCE_CHARS) {
+    return {
+      ok: false,
+      code: "input_too_long",
+      message: `the document's text is ${joined.length} characters; this build accepts at most ${MAX_SOURCE_CHARS}, and it does not cut a document to fit`,
+    };
+  }
+  if (signal?.aborted) {
+    return { ok: false, code: "aborted", message: "the run was cancelled" };
+  }
+  const model = await modelForRun(request);
+  if (!model.ok) {
+    return {
+      ok: false,
+      code: "model_not_available",
+      message: modelUnavailable(model.reason),
+    };
+  }
+  const source = texts
+    .map((text, index) => `Page ${index + 1}:\n${text}`)
+    .join("\n\n");
+  let raw: string;
+  try {
+    raw = await model.generator(
+      {
+        model: { id: LIXY_MINI.id },
+        system: translateSystem(request.targetLanguage),
+        user: source,
+        maxTokens: MAX_TRANSLATE_TOKENS,
+      },
+      signal,
+    );
+  } catch (cause) {
+    if (signal?.aborted)
+      return { ok: false, code: "aborted", message: "the run was cancelled" };
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    return {
+      ok: false,
+      code: "model_not_available",
+      message: `the local model stopped before it answered (${detail}), so no translation was written`,
+    };
+  }
+  const answer = normalizeText(raw);
+  const check = verifyTranslationPlan(answer, texts);
+  if (!check.ok) {
+    return {
+      ok: false,
+      code: check.code ?? "unverified_output",
+      message: `the translation failed verification: ${check.reasons.join("; ")}`,
+    };
+  }
+  return {
+    ok: true,
+    text: answer,
+    pages: read.total,
+    characters: joined.length,
     model: LIXY_MINI.id,
   };
 };
@@ -2808,6 +3310,8 @@ const SUPPORTED_OPS = new Set([
   "generateQuiz",
   "compareContracts",
   "smartSplitContent",
+  "fillForm",
+  "translateLayout",
 ]);
 
 // The report wording for every implemented op, checked at load: adding an op without
@@ -2826,6 +3330,8 @@ const WARNINGS: Record<string, string> = {
   generateQuiz: "read into a quiz",
   compareContracts: "compared document against document",
   smartSplitContent: "read into a split plan",
+  fillForm: "placed on the form",
+  translateLayout: "translated layout run against run",
 };
 
 for (const op of SUPPORTED_OPS) {
@@ -3000,6 +3506,40 @@ export const aiEngine: Engine = {
       });
     } else if (op === "smartSplitContent") {
       result = await smartSplitDocument({ bytes: input.bytes, signal });
+    } else if (op === "fillForm") {
+      const fields = readFieldValues(order.params?.fields);
+      if (!fields.ok) {
+        return {
+          ok: false,
+          verified: false,
+          outputs: [],
+          error: { code: "invalid_param", message: fields.message },
+        };
+      }
+      result = await fillFormDocument({
+        bytes: input.bytes,
+        fields: fields.fields,
+        signal,
+      });
+    } else if (op === "translateLayout") {
+      const targetLanguage = order.params?.targetLanguage;
+      if (typeof targetLanguage !== "string") {
+        return {
+          ok: false,
+          verified: false,
+          outputs: [],
+          error: {
+            code: "invalid_param",
+            message:
+              "targetLanguage must be a language tag such as ar or en-GB",
+          },
+        };
+      }
+      result = await translateLayoutDocument({
+        bytes: input.bytes,
+        targetLanguage,
+        signal,
+      });
     } else {
       result = await summarizeDocument({ bytes: input.bytes, signal });
     }

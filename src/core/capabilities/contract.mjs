@@ -30,8 +30,11 @@ const BINDINGS = {
   "forgery-signals": { engine: "ai", op: "forgerySignals", output: "json", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true } } },
   "compare-contracts": { engine: "ai", op: "compareContracts", output: "json", requiresAi: true, params: { files: { type: "files", min: 2, max: 5, required: true } } },
   "invoice-excel": { engine: "ai", op: "invoicesToRows", output: "json", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true } } },
-  "fill-form": { engine: "ai", op: "fillForm", output: "json", requiresAi: true, params: { fields: { type: "record", required: true } } },
-  "translate-layout": { engine: "ai", op: "translateLayout", output: "pdf", requiresAi: true, params: { targetLanguage: { type: "language", required: true } } },
+  "fill-form": { engine: "ai", op: "fillForm", output: "json", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, fields: { type: "record", required: true } } },
+  // No layout-preserving PDF renderer is built, so this build delivers the verified
+  // per-block translation and leaves rendering the PDF to a later step rather than
+  // declaring a pdf output nothing can produce.
+  "translate-layout": { engine: "ai", op: "translateLayout", output: "json", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, targetLanguage: { type: "language", required: true } } },
   "tailor-cv": { engine: "ai", op: "tailorCv", output: "text", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, role: { type: "text", min: 3, max: 200, required: true } } },
   "batch-stamp": { engine: "pdf", op: "batchStamp", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 10, required: true }, text: { type: "text", min: 1, max: 120, required: true }, position: { type: "enum", values: ["top-left", "top-center", "top-right", "middle-left", "center", "middle-right", "bottom-left", "bottom-center", "bottom-right"], required: true }, size: { type: "integer", min: 6, max: 144, required: true }, opacity: { type: "number", min: 0.05, max: 1, required: true }, color: { type: "text", min: 7, max: 7, required: true }, rotation: { type: "enum", values: [0, 90, 180, 270], required: true } } },
   "extract-images": { engine: "pdf", op: "extractImages", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },
