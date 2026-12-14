@@ -1,6 +1,6 @@
 // The architecture after the refactor, asserted instead of described: import
 // edges, the size of the composition root, catalogue completeness, and the two
-// facts the product rests on (41 capabilities, 25 of them free without an account).
+// facts the product rests on (42 capabilities, 25 of them free without an account).
 
 import assert from "node:assert/strict";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
@@ -111,12 +111,12 @@ test("every English key has an Arabic and a French translation", async () => {
   }
 });
 
-test("capabilities.json still carries exactly 41 capabilities", () => {
+test("capabilities.json still carries exactly 42 capabilities", () => {
   const registry = JSON.parse(
     readFileSync(join(srcDir, "data/capabilities.json"), "utf8"),
   );
   assert.ok(Array.isArray(registry), "the registry is not an array");
-  assert.equal(registry.length, 41);
+  assert.equal(registry.length, 42);
 });
 
 test("the security-scope files carry no `as any`", () => {
@@ -181,19 +181,19 @@ test("the workspace feature has no circular import", () => {
   assert.deepEqual(cyclesWithin(join(srcDir, "features/workspace")), []);
 });
 
-test("the catalog builds 41 tools and one More item", async () => {
+test("the catalog builds 42 tools and one More item", async () => {
   const catalog = await import(
     pathToFileURL(join(srcDir, "data/toolCatalog.ts")).href
   );
-  assert.equal(catalog.toolCatalog.length, 41);
-  // 16 Pro tools plus the one "More AI Tools" row, so the Plans list shows 17 rows.
-  assert.equal(catalog.proTools.length, 17);
-  assert.equal(catalog.toolCatalog.length + 1, 42);
+  assert.equal(catalog.toolCatalog.length, 42);
+  // 17 Pro tools plus the one "More AI Tools" row, so the Plans list shows 18 rows.
+  assert.equal(catalog.proTools.length, 18);
+  assert.equal(catalog.toolCatalog.length + 1, 43);
   assert.equal(catalog.moreAiToolsItem.more, true);
   assert.equal(catalog.moreAiToolsItem.capabilityId, undefined);
   assert.equal(
     new Set(catalog.toolCatalog.map((t) => t.capabilityId)).size,
-    41,
+    42,
   );
 });
 
@@ -204,7 +204,7 @@ test("the 25 free tools stay available without signing in", async () => {
   assert.equal(catalog.freeTools.length, 25);
   assert.ok(catalog.freeTools.every((tool) => tool.tier === "free"));
   assert.ok(
-    catalog.toolCatalog.filter((tool) => tool.tier === "pro").length === 16,
+    catalog.toolCatalog.filter((tool) => tool.tier === "pro").length === 17,
   );
 
   // The sign-in sheet is only reachable inside the Pro branch of the tool click.

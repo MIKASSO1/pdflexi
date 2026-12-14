@@ -859,5 +859,26 @@
       "ar": "احجب كل ما هو حسّاس في ملف PDF هذا.",
       "fr": "Masque tout ce qui est sensible dans ce PDF."
     }
+  },
+  {
+    "id": "edit-text-ai",
+    "legacyId": 42,
+    "tier": "pro",
+    "icon": "text",
+    "name": {
+      "en": "Edit PDF Text (AI)",
+      "ar": "تعديل نص داخل PDF (AI)",
+      "fr": "Modifier le texte du PDF (IA)"
+    },
+    "description": {
+      "en": "Describe your text changes in words",
+      "ar": "صِف تعديلات النص بكلماتك.",
+      "fr": "Décrivez vos modifications en mots."
+    },
+    "prompt": {
+      "en": "Help me replace text in my PDF while preserving its layout where possible.",
+      "ar": "ساعدني في استبدال النص داخل ملف PDF مع الحفاظ على التصميم قدر الإمكان.",
+      "fr": "Aidez-moi à remplacer du texte dans mon PDF en préservant sa mise en page."
+    }
   }
 ]

@@ -12,11 +12,11 @@ import {
 const registry = JSON.parse(
   await readFile(new URL("../src/data/capabilities.json", import.meta.url)),
 );
-test("exactly 41 unique capabilities: 25 free, 16 Pro", () => {
-  assert.equal(registry.length, 41);
-  assert.equal(new Set(registry.map((c) => c.id)).size, 41);
+test("exactly 42 unique capabilities: 25 free, 17 Pro", () => {
+  assert.equal(registry.length, 42);
+  assert.equal(new Set(registry.map((c) => c.id)).size, 42);
   assert.equal(registry.filter((c) => c.tier === "free").length, 25);
-  assert.equal(registry.filter((c) => c.tier === "pro").length, 16);
+  assert.equal(registry.filter((c) => c.tier === "pro").length, 17);
 });
 test("every capability has English, Arabic, French names, prompts and descriptions", () => {
   for (const c of registry)

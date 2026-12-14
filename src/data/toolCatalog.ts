@@ -89,6 +89,7 @@ const TOOL_LOOKS: readonly ToolLook[] = [
   { id: "invoice-excel", icon: "🧾", color: "#059669" },
   { id: "fill-form", icon: "📋", color: "#0891B2" },
   { id: "translate-layout", icon: "🌍", color: "#059669" },
+  { id: "edit-text-ai", icon: "🖊️", color: "#4F46E5" },
   { id: "tailor-cv", icon: "🚀", color: "#DB2777" },
   { id: "batch-stamp", icon: "📦", color: "#D97706" },
   { id: "bank-statement-excel", icon: "🏦", color: "#059669" },

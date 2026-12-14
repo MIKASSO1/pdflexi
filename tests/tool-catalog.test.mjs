@@ -18,12 +18,12 @@ import {
 
 const officialIds = registryJson.map((capability) => capability.id);
 
-test("the official registry carries 41 capabilities", () => {
-  assert.equal(registryJson.length, 41);
+test("the official registry carries 42 capabilities", () => {
+  assert.equal(registryJson.length, 42);
 });
 
 test("the catalog carries one item per official capability", () => {
-  assert.equal(toolCatalog.length, 41);
+  assert.equal(toolCatalog.length, 42);
 });
 
 test("freeTools holds the 25 free capabilities", () => {
@@ -31,9 +31,9 @@ test("freeTools holds the 25 free capabilities", () => {
   assert.ok(freeTools.every((tool) => tool.tier === "free"));
 });
 
-test("proTools holds the 16 pro capabilities plus the More navigation item", () => {
-  assert.equal(proTools.length, 17);
-  assert.equal(proTools.filter((tool) => "capabilityId" in tool).length, 16);
+test("proTools holds the 17 pro capabilities plus the More navigation item", () => {
+  assert.equal(proTools.length, 18);
+  assert.equal(proTools.filter((tool) => "capabilityId" in tool).length, 17);
   assert.equal(proTools.at(-1), moreAiToolsItem);
 });
 
@@ -63,8 +63,8 @@ test("every catalog item carries the full identity and binding shape", () => {
 });
 
 test("capabilityId and legacyId are unique", () => {
-  assert.equal(new Set(toolCatalog.map((tool) => tool.capabilityId)).size, 41);
-  assert.equal(new Set(toolCatalog.map((tool) => tool.legacyId)).size, 41);
+  assert.equal(new Set(toolCatalog.map((tool) => tool.capabilityId)).size, 42);
+  assert.equal(new Set(toolCatalog.map((tool) => tool.legacyId)).size, 42);
 });
 
 test("the catalog ids match capabilities.json exactly", () => {
@@ -77,7 +77,7 @@ test("the catalog ids match capabilities.json exactly", () => {
 test("the catalog is ordered by legacyId and the lookups resolve every item", () => {
   assert.deepEqual(
     toolCatalog.map((tool) => tool.legacyId),
-    Array.from({ length: 41 }, (_, index) => index + 1),
+    Array.from({ length: 42 }, (_, index) => index + 1),
   );
   for (const tool of toolCatalog) {
     assert.equal(toolByCapabilityId.get(tool.capabilityId), tool);
@@ -86,7 +86,7 @@ test("the catalog is ordered by legacyId and the lookups resolve every item", ()
 });
 
 test("no presentation data exists for an unknown capability", () => {
-  assert.equal(Object.keys(toolPresentation).length, 41);
+  assert.equal(Object.keys(toolPresentation).length, 42);
   for (const capabilityId of Object.keys(toolPresentation)) {
     assert.ok(
       officialIds.includes(capabilityId),
