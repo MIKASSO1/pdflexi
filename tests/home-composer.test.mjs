@@ -12,19 +12,19 @@ const modeSelect = read("src/features/chat/ChatModeSelect.tsx");
 const workspaceComposer = read("src/features/workspace/WorkspaceComposer.tsx");
 const mobileCss = read("src/styles/mobile-homepage.css");
 
-// Regression: the Free menu on the home chat must sit centred inside the chat box.
-// It used to hang off the chevron and overflow the card on a phone. Only the home
-// chat is centred — the workspace composer keeps its upward menu.
-test("home chat centres the Free menu inside the chat box", () => {
-  assert.match(homePage, /<ChatModeSelect[^>]*menuPlacement="center"/);
-  assert.match(modeSelect, /menuPlacement === "center"/);
-  assert.match(modeSelect, /closest\(".chatCard"\)/);
-  assert.match(modeSelect, /cardRect\.left \+ cardRect\.width \/ 2 - wrapRect\.left - width \/ 2/);
-  assert.match(modeSelect, /top: "calc\(100% \+ 8px\)"/);
-  assert.match(modeSelect, /bottom: "calc\(100% \+ 8px\)"/);
+// The mode picker used to be a chevron that opened a menu holding one other
+// option; on a phone that meant two taps and a menu that overflowed the card.
+// Both modes are now on screen together — one selected, the other one tap away.
+test("home chat shows both modes together, one selected", () => {
+  assert.match(homePage, /<ChatModeSelect/);
+  assert.match(modeSelect, /role="group"/);
+  assert.match(modeSelect, /aria-pressed=\{isSelected\}/);
+  assert.match(modeSelect, /label: "Server"/);
+  assert.match(modeSelect, /label: "Local"/);
+  assert.doesNotMatch(modeSelect, /aria-haspopup|role="listbox"/);
 });
 
-test("workspace chat keeps the Free menu opening above", () => {
+test("workspace chat renders the same two-mode control", () => {
   const usage = workspaceComposer.match(/<ChatModeSelect[^>]*\/>/)?.[0] ?? "";
   assert.ok(usage, "workspace composer renders ChatModeSelect");
   assert.doesNotMatch(usage, /menuPlacement/);
@@ -55,7 +55,7 @@ test("the home chat renders text without an HTML injection sink", () => {
 });
 
 test("chat mode stays a closed set of modes", () => {
-  assert.match(modeSelect, /export type ChatMode = "free" \| "local"/);
+  assert.match(modeSelect, /export type ChatMode = "server" \| "local"/);
   assert.doesNotMatch(modeSelect, /"cloud"/);
 });
 
