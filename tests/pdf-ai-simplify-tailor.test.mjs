@@ -134,7 +134,7 @@ test("simplify-text and tailor-cv each require exactly one file, measured from t
   }
 });
 
-test("the ai engine answers exactly the seven implemented operations, counted from the menu", () => {
+test("the ai engine answers exactly the nine implemented operations, counted from the menu", () => {
   const aiCapabilities = [...menu.values()].filter(
     (capability) => capability.requiresAi === true,
   );
@@ -149,8 +149,10 @@ test("the ai engine answers exactly the seven implemented operations, counted fr
   assert.deepEqual(supported.map((capability) => capability.id).sort(), [
     "bank-statement-excel",
     "contract-risks",
+    "extract-tables-ai",
     "forgery-signals",
     "invoice-excel",
+    "redact-ai",
     "simplify-text",
     "summarize-contract",
     "tailor-cv",
@@ -160,9 +162,9 @@ test("the ai engine answers exactly the seven implemented operations, counted fr
     aiCapabilities.length - supported.length,
     "every other AI capability stays unsupported",
   );
-  // Batch 3 read invoices and statements into rows, so the two ids that were counted
-  // here as unsupported are answered now; nothing else about this count changed.
-  assert.equal(unsupported.length, 8);
+  // Batch 4 answers extract-tables-ai and redact-ai, so two more of the ids that were
+  // counted here as unsupported are answered now; nothing else about this count changed.
+  assert.equal(unsupported.length, 6);
 });
 
 test("a kid-level simplification of the lease is accepted and returned as one text output", async () => {

@@ -43,8 +43,8 @@ const BINDINGS = {
   "smart-split-content": { engine: "ai", op: "smartSplitContent", output: "files", requiresAi: true, params: {} },
   "generate-quiz": { engine: "ai", op: "generateQuiz", output: "json", requiresAi: true, params: { count: { type: "integer", min: 3, max: 50 } } },
   "simplify-text": { engine: "ai", op: "simplifyText", output: "text", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, level: { type: "enum", values: ["kid", "teen", "adult"] } } },
-  "extract-tables-ai": { engine: "ai", op: "extractTablesAi", output: "json", requiresAi: true, params: { pages: { type: "pages" } } },
-  "redact-ai": { engine: "ai", op: "redactAi", output: "pdf", requiresAi: true, params: { instructions: { type: "text", min: 3, max: 500, required: true } } },
+  "extract-tables-ai": { engine: "ai", op: "extractTablesAi", output: "json", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },
+  "redact-ai": { engine: "ai", op: "redactAi", output: "pdf", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, instructions: { type: "text", min: 3, max: 500, required: true } } },
 };
 
 const issue = (code, message, extra) => ({ code, message, ...extra });

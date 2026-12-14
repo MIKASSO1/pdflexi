@@ -5,7 +5,7 @@
 // weights, and only after the host asks the user and gets a yes.
 
 import type { Engine, EngineResult, Order } from "../capabilities/contract.mjs";
-import { readPdfText } from "./pdfEngine.ts";
+import { readPdfText, redactPhrasesInPdf } from "./pdfEngine.ts";
 
 export const LIXY_MINI = {
   label: "Lixy Mini",
@@ -33,6 +33,14 @@ const MAX_TASK_TOKENS = 300;
 // capped separately: a budget alone would let a long answer be cut off without saying so.
 const MAX_ROWS_TOKENS = 3000;
 export const MAX_ROWS = 40;
+// Table extraction prints the cells it read; redaction prints the phrases it found. Each
+// gets its own output budget and its own per-run cap, and neither writes part of a result.
+const MAX_TABLES_TOKENS = 4000;
+export const MAX_TABLE_ROWS = 25;
+export const MAX_TABLE_COLUMNS = 8;
+const MAX_REDACTIONS_TOKENS = 800;
+export const MAX_REDACTIONS = 100;
+export const MIN_REDACTION_CHARS = 3;
 const MIN_SENTENCES = 3;
 const MAX_SENTENCES = 8;
 
@@ -58,11 +66,15 @@ const LEVEL_HINT: Record<SimplifyLevel, string> = {
 
 export type AiFailureCode =
   | "aborted"
+  | "column_limit_exceeded"
   | "input_mutated"
   | "input_too_long"
   | "invalid_files"
+  | "invalid_pages"
   | "invalid_param"
   | "model_not_available"
+  | "redact_limit_exceeded"
+  | "redaction_failed"
   | "row_limit_exceeded"
   | "too_many_pages"
   | "unreadable_pdf"
@@ -630,6 +642,30 @@ const bankStatementSystem = [
   `At most ${MAX_ROWS} transactions in one answer. If the statement carries more, reply with {} rather than with part of it: a partial table would be handed on as the document.`,
   "Use only facts written in the document: no outside knowledge, no invented date, amount or balance.",
 ].join(" ");
+
+const tablesSystem = [
+  "You read one document and copy out the tables it prints.",
+  'Reply with only a JSON object of this shape: {"tables":[{"page":1,"title":"...","columns":["Description","Qty","Amount"],"rows":[["Widget","2","25.00"]],"totals":[null,null,"25.00"]}]}.',
+  "A cell is the text printed in it, copied as printed: keep the document's own thousands separator and decimal mark, and add no currency symbol.",
+  "Every cell is looked for on the page the table names, and a cell that is not printed there is refused, so nothing may be paraphrased, rounded or re-typed in another notation.",
+  "page is the 1-based page the table is printed on.",
+  "columns are the printed headings, left to right. Do not merge cells, reorder columns, or join a value that is printed apart from the rest of the table.",
+  "totals is left out, or is one entry per column: the printed total, or null for a column with no printed total. When a column's cells are all numbers they must add up to its printed total.",
+  `At most ${MAX_TABLE_COLUMNS} columns and ${MAX_TABLE_ROWS} rows in one answer. If the document carries more, reply with {} rather than with part of it: a partial table would be handed on as the document.`,
+  "Use only facts written in the document: no outside knowledge, no invented cell.",
+].join(" ");
+
+const redactSystem = (instructions: string) =>
+  [
+    "You find the phrases an owner wants blacked out in one document, following the owner's instruction.",
+    `The instruction: ${instructions}`,
+    'Reply with only a JSON object of this shape: {"redactions":[{"text":"...","page":1}]}.',
+    "text is one phrase copied exactly as it is printed, at least three characters long, and it must be printed on the page it names; anything not printed there is refused.",
+    "page is the 1-based page the phrase is printed on. Name a phrase once per page even when it is printed there more than once: the run removes every occurrence it finds.",
+    "Name each phrase as one printed run. A phrase that is only part of a longer printed line is refused, because removing it would remove that line too: name the whole printed run, or leave the phrase out.",
+    `At most ${MAX_REDACTIONS} phrases in one answer. If more are needed, reply with {} rather than with part of the list.`,
+    "Use only text written in the document: no invented phrase, and no page that does not carry it.",
+  ].join(" ");
 
 // What a number token on a page states. A single separator before three digits ("1.234",
 // "1,000") has two readings, so it is marked ambiguous instead of being guessed: a row
@@ -1215,6 +1251,303 @@ export const verifyBankStatementRows = (
   return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
 };
 
+// A table answer is proved cell by cell: each cell must be printed on the page its table
+// names, and a printed total must be the sum of the numeric cells above it. The order of the
+// columns and whether two cells were printed as one are not proved: the reader hands back
+// text without its column lines, so neither claim is made by this build.
+const TABLE_KEYS = new Set(["page", "title", "columns", "rows", "totals"]);
+
+export const verifyTableReport = (
+  answer: string,
+  _source: string,
+  pages: number,
+  texts: string[],
+): SummaryCheck => {
+  const parsed = parseJsonObject(answer);
+  if (parsed === undefined || typeof parsed !== "object" || parsed === null) {
+    return { ok: false, reasons: ["the answer is not one JSON object"] };
+  }
+  const tables = (parsed as Record<string, unknown>).tables;
+  if (!Array.isArray(tables) || tables.length === 0) {
+    return {
+      ok: false,
+      reasons: ["the answer carries no tables array with at least one table"],
+    };
+  }
+  if (texts.length === 0) {
+    return {
+      ok: false,
+      reasons: [
+        "the pages were not handed to the verifier, so no cell could be checked",
+      ],
+    };
+  }
+
+  const reasons: string[] = [];
+  let rowsRead = 0;
+  let columnsRead = 0;
+
+  tables.forEach((value, index) => {
+    const where = `table ${index + 1}`;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      reasons.push(`${where} is not an object`);
+      return;
+    }
+    const table = value as Record<string, unknown>;
+    for (const key of Object.keys(table)) {
+      if (!TABLE_KEYS.has(key)) {
+        reasons.push(`${where} has a key this schema does not define: ${key}`);
+      }
+    }
+    for (const key of ["page", "columns", "rows"]) {
+      if (!(key in table)) reasons.push(`${where} is missing ${key}`);
+    }
+    const page = table.page;
+    const pageIsNumber =
+      typeof page === "number" && Number.isInteger(page) && page >= 1;
+    if (!pageIsNumber || (pageIsNumber && page > pages)) {
+      reasons.push(
+        `${where} page must be a whole page number from 1 to ${pages}`,
+      );
+    }
+    const onPage = pageIsNumber ? (page as number) : 0;
+    if (onPage > 0 && texts[onPage - 1] === undefined) {
+      reasons.push(
+        `${where} names page ${onPage}, which was not read in this run`,
+      );
+      return;
+    }
+
+    const columns = table.columns;
+    if (!Array.isArray(columns) || columns.length === 0) {
+      reasons.push(`${where} columns must be a non-empty array`);
+      return;
+    }
+    columnsRead = Math.max(columnsRead, columns.length);
+    if (columns.length > MAX_TABLE_COLUMNS) {
+      reasons.push(
+        `${where} carries ${columns.length} columns; one run accepts at most ${MAX_TABLE_COLUMNS}`,
+      );
+      return;
+    }
+    const headings: string[] = [];
+    columns.forEach((column, at) => {
+      const heading = `column ${at + 1} of ${where}`;
+      if (typeof column !== "string" || column.trim().length === 0) {
+        reasons.push(`${heading} must be a non-empty string`);
+        return;
+      }
+      headings.push(column);
+      if (onPage > 0) {
+        reasons.push(
+          ...fieldReasons(
+            heading,
+            "heading",
+            fieldOnPage(column, onPage, texts),
+          ),
+        );
+      }
+    });
+
+    const rows = table.rows;
+    if (!Array.isArray(rows) || rows.length === 0) {
+      reasons.push(`${where} rows must be a non-empty array`);
+      return;
+    }
+    rowsRead += rows.length;
+    if (rowsRead > MAX_TABLE_ROWS) return;
+
+    const sums: number[][] = headings.map(() => []);
+    rows.forEach((row, at) => {
+      const rowWhere = `row ${at + 1} of ${where}`;
+      if (!Array.isArray(row)) {
+        reasons.push(`${rowWhere} is not an array of cells`);
+        return;
+      }
+      if (row.length !== headings.length) {
+        reasons.push(
+          `${rowWhere} carries ${row.length} cells for ${headings.length} columns`,
+        );
+        return;
+      }
+      row.forEach((cell, column) => {
+        const cellWhere = `cell ${column + 1} of ${rowWhere}`;
+        if (typeof cell !== "string" && typeof cell !== "number") {
+          reasons.push(`${cellWhere} must be text or a number`);
+          return;
+        }
+        const printed = typeof cell === "number" ? String(cell) : cell;
+        if (printed.trim().length === 0) {
+          reasons.push(
+            `${cellWhere} is empty; this schema has no empty cell, so an empty one is refused rather than guessed`,
+          );
+          return;
+        }
+        if (onPage > 0) {
+          reasons.push(
+            ...fieldReasons(
+              cellWhere,
+              "cell",
+              fieldOnPage(printed, onPage, texts),
+            ),
+          );
+        }
+        if (typeof cell === "number" && Number.isFinite(cell)) {
+          sums[column].push(cell);
+        }
+      });
+    });
+
+    const totals = table.totals;
+    if (totals === undefined) return;
+    if (!Array.isArray(totals) || totals.length !== headings.length) {
+      reasons.push(`${where} totals must carry one entry per column`);
+      return;
+    }
+    totals.forEach((total, column) => {
+      if (total === null) return;
+      if (typeof total !== "number" || !Number.isFinite(total)) {
+        reasons.push(
+          `total ${column + 1} of ${where} must be a number or null`,
+        );
+        return;
+      }
+      if (onPage > 0) {
+        reasons.push(
+          ...fieldReasons(
+            where,
+            `total ${column + 1}`,
+            fieldOnPage(String(total), onPage, texts),
+          ),
+        );
+      }
+      const cells = sums[column];
+      if (cells.length !== rows.length) return;
+      const sum = cells.reduce((left, right) => left + right, 0);
+      if (!near(sum, total)) {
+        reasons.push(
+          `${where} column ${column + 1} adds up to ${sum.toFixed(2)}, but the table prints a total of ${total.toFixed(2)}`,
+        );
+      }
+    });
+  });
+
+  if (columnsRead > MAX_TABLE_COLUMNS) {
+    return {
+      ok: false,
+      code: "column_limit_exceeded",
+      reasons: [
+        `the answer carries ${columnsRead} columns in one table; one run accepts at most ${MAX_TABLE_COLUMNS}`,
+      ],
+    };
+  }
+  if (rowsRead > MAX_TABLE_ROWS) {
+    return {
+      ok: false,
+      code: "row_limit_exceeded",
+      reasons: [
+        `the answer carries ${rowsRead} rows; one run accepts at most ${MAX_TABLE_ROWS}`,
+      ],
+    };
+  }
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+// A redaction answer is proved phrase by phrase: every phrase is printed on the page it
+// names, it is long enough to be a phrase, and the list is short enough to bind. The
+// rectangles, the cut-out and the read-back check happen in the pdf engine afterwards.
+const REDACTION_KEYS = new Set(["text", "page"]);
+
+export const verifyRedactionPlan = (
+  answer: string,
+  _source: string,
+  pages: number,
+  texts: string[],
+): SummaryCheck => {
+  const parsed = parseJsonObject(answer);
+  if (parsed === undefined || typeof parsed !== "object" || parsed === null) {
+    return { ok: false, reasons: ["the answer is not one JSON object"] };
+  }
+  const redactions = (parsed as Record<string, unknown>).redactions;
+  if (!Array.isArray(redactions) || redactions.length === 0) {
+    return {
+      ok: false,
+      reasons: [
+        "the answer carries no redactions array with at least one phrase, so nothing can be blacked out",
+      ],
+    };
+  }
+  if (redactions.length > MAX_REDACTIONS) {
+    return {
+      ok: false,
+      code: "redact_limit_exceeded",
+      reasons: [
+        `the answer carries ${redactions.length} phrases; one run accepts at most ${MAX_REDACTIONS}`,
+      ],
+    };
+  }
+  const reasons: string[] = [];
+  const seen = new Set<string>();
+  redactions.forEach((value, index) => {
+    const where = `phrase ${index + 1}`;
+    if (typeof value !== "object" || value === null || Array.isArray(value)) {
+      reasons.push(`${where} is not an object`);
+      return;
+    }
+    const entry = value as Record<string, unknown>;
+    for (const key of Object.keys(entry)) {
+      if (!REDACTION_KEYS.has(key)) {
+        reasons.push(`${where} has a key this schema does not define: ${key}`);
+      }
+    }
+    if (typeof entry.text !== "string") {
+      reasons.push(`${where} text must be a string`);
+      return;
+    }
+    const text = entry.text.replace(/\s+/g, " ").trim();
+    if (text.length < MIN_REDACTION_CHARS) {
+      reasons.push(
+        `${where} "${text}" is shorter than the ${MIN_REDACTION_CHARS} characters a phrase needs`,
+      );
+      return;
+    }
+    const page = entry.page;
+    if (
+      typeof page !== "number" ||
+      !Number.isInteger(page) ||
+      page < 1 ||
+      page > pages
+    ) {
+      reasons.push(
+        `${where} page must be a whole page number from 1 to ${pages}`,
+      );
+      return;
+    }
+    if (texts[page - 1] === undefined) {
+      reasons.push(
+        `${where} names page ${page}, which was not read in this run`,
+      );
+      return;
+    }
+    const match = fieldOnPage(text, page, texts);
+    if (match === "missing") {
+      reasons.push(
+        `${where} "${text.slice(0, 60)}" is not printed on page ${page}`,
+      );
+    } else if (match === "ambiguous") {
+      reasons.push(
+        `${where} "${text.slice(0, 60)}" matches a number whose separators read two ways, so it cannot be told apart from another text`,
+      );
+    }
+    const key = `${page}\u0000${text}`;
+    if (seen.has(key)) {
+      reasons.push(`${where} repeats a phrase already named on page ${page}`);
+    }
+    seen.add(key);
+  });
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
 // --- local model ----------------------------------------------------------
 
 const modelSize = `${Math.round(LIXY_MINI.approxBytes / 1e8) / 10} GB`;
@@ -1336,6 +1669,7 @@ type TaskSpec = {
   // Imperative for "OCR it first, then summarise".
   again: string;
   maxTokens: number;
+  pages?: number[];
   build: (source: string) => { system: string; user: string };
   verify: (
     answer: string,
@@ -1422,6 +1756,34 @@ const bankStatementRowsTask: TaskSpec = {
   verify: verifyBankStatementRows,
 };
 
+// Tables and redaction name pages in their answers, so they can be asked to read a chosen
+// set of pages. Reading a chosen set is not reading part of a document: the answer is only
+// about those pages, and every page it names must be one of them.
+const tablesTask = (pages?: number[]): TaskSpec => ({
+  what: "table report",
+  reads: "reading tables",
+  being: "read into tables",
+  again: "read the tables",
+  maxTokens: MAX_TABLES_TOKENS,
+  pages,
+  build: (source) => ({ system: tablesSystem, user: source }),
+  verify: verifyTableReport,
+});
+
+const redactionTask = (instructions: string, pages?: number[]): TaskSpec => ({
+  what: "redaction plan",
+  reads: "finding phrases to redact",
+  being: "searched for phrases to redact",
+  again: "look for the phrases to redact",
+  maxTokens: MAX_REDACTIONS_TOKENS,
+  pages,
+  build: (source) => ({
+    system: redactSystem(instructions),
+    user: `Document text:\n${source}`,
+  }),
+  verify: verifyRedactionPlan,
+});
+
 const runTask = async (
   bytes: Uint8Array,
   spec: TaskSpec,
@@ -1434,6 +1796,7 @@ const runTask = async (
   // must come out of a run untouched whatever the reader does with them.
   const read = await readPdfText(bytes.slice(), {
     limit: MAX_PAGES,
+    pages: spec.pages,
     what: spec.what,
   });
   if (!read.ok) return { ok: false, code: read.code, message: read.message };
@@ -1514,12 +1877,11 @@ const runTask = async (
   }
 
   const answer = normalizeText(raw);
-  const check = spec.verify(
-    answer,
-    source,
-    read.total,
-    read.pages.map((page) => page.text),
-  );
+  // The verifier indexes by page number, so a chosen page set is handed over page-aligned:
+  // a page that was not read stays undefined and a phrase that names it is refused.
+  const textByPage: string[] = new Array(read.total).fill(undefined);
+  for (const page of read.pages) textByPage[page.number - 1] = page.text;
+  const check = spec.verify(answer, source, read.total, textByPage);
   if (!check.ok) {
     return {
       ok: false,
@@ -1582,6 +1944,130 @@ export const bankStatementRowsDocument = async (
 ): Promise<SummarizeResult> =>
   runTask(request.bytes, bankStatementRowsTask, request);
 
+// A chosen page set is resolved before anything is read: a list, or a closed {from,to}
+// range. An open range would need the page count first, so it is refused instead of being
+// guessed at.
+export const resolvePageChoice = (
+  value: unknown,
+): { ok: true; pages?: number[] } | { ok: false; message: string } => {
+  if (value === undefined) return { ok: true };
+  if (Array.isArray(value)) {
+    if (
+      value.length === 0 ||
+      !value.every((number) => Number.isInteger(number) && number > 0)
+    ) {
+      return {
+        ok: false,
+        message:
+          "pages must be a non-empty list of whole page numbers, or a {from,to} range",
+      };
+    }
+    return { ok: true, pages: value as number[] };
+  }
+  if (typeof value === "object" && value !== null) {
+    const { from, to } = value as { from?: unknown; to?: unknown };
+    if (typeof from !== "number" || !Number.isInteger(from) || from < 1) {
+      return {
+        ok: false,
+        message: "a page range needs a whole first page, from 1",
+      };
+    }
+    if (to === undefined) {
+      return {
+        ok: false,
+        message:
+          "a page range needs its last page: pass {from,to}, or a list of the pages to read",
+      };
+    }
+    if (typeof to !== "number" || !Number.isInteger(to) || to < from) {
+      return {
+        ok: false,
+        message:
+          "a page range needs a whole last page that is not before its first",
+      };
+    }
+    return {
+      ok: true,
+      pages: Array.from({ length: to - from + 1 }, (_, index) => from + index),
+    };
+  }
+  return {
+    ok: false,
+    message: "pages must be a list of page numbers or a {from,to} range",
+  };
+};
+
+export type TablesRequest = JsonReportRequest & { pages?: unknown };
+
+export const tablesDocument = async (
+  request: TablesRequest,
+): Promise<SummarizeResult> => {
+  const choice = resolvePageChoice(request.pages);
+  if (!choice.ok) {
+    return { ok: false, code: "invalid_param", message: choice.message };
+  }
+  return runTask(request.bytes, tablesTask(choice.pages), request);
+};
+
+export type RedactRequest = {
+  bytes: Uint8Array;
+  instructions: string;
+  signal?: AbortSignal;
+};
+
+// Redaction is two runs with one proof between them: the model names phrases, those names
+// are checked against the pages, and only then does the pdf engine bind each phrase to its
+// printed runs, cut it out and read the page back. If either half refuses, no PDF is written.
+export const redactDocument = async (
+  request: RedactRequest,
+): Promise<EngineResult> => {
+  const plan = await runTask(
+    request.bytes,
+    redactionTask(request.instructions),
+    request,
+  );
+  if (!plan.ok) {
+    return {
+      ok: false,
+      verified: false,
+      outputs: [],
+      error: { code: plan.code, message: plan.message },
+    };
+  }
+  const parsed = parseJsonObject(plan.text) as
+    { redactions?: { text?: unknown; page?: unknown }[] } | undefined;
+  const spans = (parsed?.redactions ?? [])
+    .filter(
+      (entry): entry is { text: string; page: number } =>
+        typeof entry.text === "string" && typeof entry.page === "number",
+    )
+    .map((entry) => ({
+      text: entry.text.replace(/\s+/g, " ").trim(),
+      page: entry.page,
+    }));
+  if (spans.length === 0) {
+    return {
+      ok: false,
+      verified: false,
+      outputs: [],
+      error: {
+        code: "unverified_output",
+        message:
+          "the answer passed its checks but named no phrase that could be bound, so nothing was written",
+      },
+    };
+  }
+  const applied = await redactPhrasesInPdf({ bytes: request.bytes, spans });
+  if (!applied.ok) return applied;
+  return {
+    ...applied,
+    warnings: [
+      `${spans.length} phrase${spans.length === 1 ? "" : "s"} named by ${plan.model} were checked on their pages before anything was cut`,
+      ...(applied.warnings ?? []),
+    ],
+  };
+};
+
 const singleInput = (
   order: Order,
   capabilityId: string,
@@ -1611,6 +2097,8 @@ const SUPPORTED_OPS = new Set([
   "forgerySignals",
   "invoicesToRows",
   "bankStatementToRows",
+  "extractTablesAi",
+  "redactAi",
 ]);
 
 // The report wording for every implemented op, checked at load: adding an op without
@@ -1623,6 +2111,8 @@ const WARNINGS: Record<string, string> = {
   forgerySignals: "scanned for text inconsistencies",
   invoicesToRows: "read into invoice rows",
   bankStatementToRows: "read into statement rows",
+  extractTablesAi: "read into tables",
+  redactAi: "searched for the phrases to redact, then redacted them",
 };
 
 for (const op of SUPPORTED_OPS) {
@@ -1656,6 +2146,28 @@ export const aiEngine: Engine = {
     }
     const input = singleInput(order, capability.id);
     if ("ok" in input) return input;
+
+    // Redaction ends in a PDF, not a report: its result is the pdf engine's, with the
+    // phrases the model named added to its wording.
+    if (op === "redactAi") {
+      const instructions = order.params?.instructions;
+      if (typeof instructions !== "string" || instructions.trim().length < 3) {
+        return {
+          ok: false,
+          verified: false,
+          outputs: [],
+          error: {
+            code: "invalid_param",
+            message: "redacting needs an instruction of 3 to 500 characters",
+          },
+        };
+      }
+      return redactDocument({
+        bytes: input.bytes,
+        instructions: instructions.trim(),
+        signal,
+      });
+    }
 
     let result: SummarizeResult;
     if (op === "simplifyText") {
@@ -1702,6 +2214,12 @@ export const aiEngine: Engine = {
       result = await invoiceRowsDocument({ bytes: input.bytes, signal });
     } else if (op === "bankStatementToRows") {
       result = await bankStatementRowsDocument({ bytes: input.bytes, signal });
+    } else if (op === "extractTablesAi") {
+      result = await tablesDocument({
+        bytes: input.bytes,
+        pages: order.params?.pages,
+        signal,
+      });
     } else {
       result = await summarizeDocument({ bytes: input.bytes, signal });
     }

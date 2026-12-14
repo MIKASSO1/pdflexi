@@ -1,10 +1,11 @@
 # The ai engine
 
-Status: batch 3. Seven operations are implemented — `summarize-contract`,
-`simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals`, `invoice-excel` and
-`bank-statement-excel` — and they share one run path. The contract declares 15 AI
-capabilities (`requiresAi: true`); `aiEngine.supports()` answers exactly these seven, so
-the remaining 8 stay bound to `engine: "ai"` and report `unavailable`.
+Status: batch 4. Nine operations are implemented — `summarize-contract`,
+`simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals`, `invoice-excel`,
+`bank-statement-excel`, `extract-tables-ai` and `redact-ai` — and they share one run path.
+The contract declares 15 AI capabilities (`requiresAi: true`); `aiEngine.supports()`
+answers exactly these nine, so the remaining 6 stay bound to `engine: "ai"` and report
+`unavailable`.
 
 ## Where it runs
 
@@ -66,17 +67,22 @@ loader, so vite emits it as its own chunk.
 Every refusal is a code and a sentence the user can act on, and the message names the
 operation it belongs to. No partial output is ever returned.
 
-| Code                  | When                                                                  | The message says                                                                        |
-| --------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| `invalid_files`       | the order carries no `files[0].bytes`                                 | `<capability id> needs one PDF`                                                         |
-| `invalid_param`       | `level` is not kid/teen/adult, or `role` is shorter than 3 characters | which value is wrong and what is allowed                                                |     | `unreadable_pdf` | pdf.js cannot open it, it is password-protected, or it has no text layer | unlock it first, or OCR a scan first |
-| `too_many_pages`      | the PDF has more than 20 pages                                        | both numbers, and that a summary of part of a document is not a summary of the document |
-| `input_too_long`      | the text layer is longer than 12,000 characters                       | the measured length and the cap, and that the document is not cut to fit                |
-| `model_not_available` | no generator and no consent, or the weights failed to load            | why, the model id, the size, and that the document is never uploaded                    |
-| `input_mutated`       | the input buffer changed while the model was reading                  | the output was thrown away                                                              |
-| `unverified_output`   | the answer failed the checks below                                    | which sentence, and why                                                                 |
-| `row_limit_exceeded`  | an invoice or statement answer carries more than 40 rows              | the row count and the cap, and that a partial table is never handed on                  |
-| `unsupported_op`      | an op this engine does not implement                                  | the op's name                                                                           |
+| Code                    | When                                                                  | The message says                                                                        |
+| ----------------------- | --------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| `invalid_files`         | the order carries no `files[0].bytes`                                 | `<capability id> needs one PDF`                                                         |
+| `invalid_param`         | `level` is not kid/teen/adult, or `role` is shorter than 3 characters | which value is wrong and what is allowed                                                |     | `unreadable_pdf` | pdf.js cannot open it, it is password-protected, or it has no text layer | unlock it first, or OCR a scan first |
+| `too_many_pages`        | the PDF has more than 20 pages                                        | both numbers, and that a summary of part of a document is not a summary of the document |
+| `input_too_long`        | the text layer is longer than 12,000 characters                       | the measured length and the cap, and that the document is not cut to fit                |
+| `model_not_available`   | no generator and no consent, or the weights failed to load            | why, the model id, the size, and that the document is never uploaded                    |
+| `input_mutated`         | the input buffer changed while the model was reading                  | the output was thrown away                                                              |
+| `unverified_output`     | the answer failed the checks below                                    | which sentence or cell, and why                                                         |
+| `row_limit_exceeded`    | an invoice, statement or table answer carries more rows than one run  | the row count and the cap, and that a partial table is never handed on                  |
+| `column_limit_exceeded` | a table names more than 8 columns                                     | the column count and the cap                                                            |
+| `redact_limit_exceeded` | a redaction answer names more than 100 phrases                        | the phrase count and the cap                                                            |
+| `invalid_pages`         | a page number that does not exist in the PDF                          | the page number and the page count                                                      |
+| `nothing_to_redact`     | a named phrase is not printed on the page it names (pdf engine)       | the phrase and the page, and that no phrase is searched for across pages                |
+| `redaction_failed`      | the read-back found text still inside a rectangle (pdf engine)        | what survived, and that nothing was written                                             |
+| `unsupported_op`        | an op this engine does not implement                                  | the op's name                                                                           |
 
 `unverified_output` is an addition to the six codes the batch named: without it, a
 fabricated summary would have to be either shipped or reported as a model failure, and
@@ -86,8 +92,8 @@ contract's validation.
 ## What "verified" means here
 
 Every answer is checked against the document's own text, with no second model. The five
-report tasks share three checks and each adds its own rules; the two row tasks check the
-answer as data, field by field against the page a row names, as described below.
+report tasks share three checks and each adds its own rules; the two row tasks and the two
+batch-4 tasks check the answer as data against the page an entry names, as described below.
 
 Shared checks:
 
@@ -173,6 +179,39 @@ date/amount/name, a verbatim quote, a real page, a grounded `note`):
    `closingBalance - openingBalance`, to 0.01.
 7. **At most 40 transactions.**
 
+`extract-tables-ai` adds (the answer is JSON, checked as data):
+
+4. **The schema, exactly.** A `tables` array with at least one table; `page`, `columns`
+   and `rows` are required, `title` and `totals` are optional, and a key the schema does
+   not define fails the answer. A row carries exactly one cell per column.
+5. **Every cell is printed on the page its table names** — headings included — with the
+   same one-field-at-a-time lookup the row tasks use: another notation of a number is
+   accepted, a token whose separators read two ways is refused. A page that was not read
+   in this run is refused by name rather than reported as missing text.
+6. **A printed total is the sum of its column.** When `totals` carries a number, that
+   number must be printed on the page and, if every cell in its column is numeric, the
+   cells must add up to it to 0.01; a column with text cells only has its total checked as
+   printed text.
+7. **At most 8 columns and 25 rows** in one answer — `column_limit_exceeded` and
+   `row_limit_exceeded` — with no partial table written.
+
+`redact-ai` is two runs with one proof between them, because its output is a PDF:
+
+4. **The schema, exactly.** A `redactions` array with at least one `{text, page}`, at most
+   100 phrases (`redact_limit_exceeded`), each text at least three characters after
+   whitespace is normalised, each page a whole page in the document.
+5. **Every phrase is printed on the page it names,** by the same lookup rule as a cell. A
+   phrase that is not printed there is refused before anything is cut.
+6. **Each phrase is bound to whole printed runs.** The pdf engine reads the page's own text
+   runs with their boxes and accepts a phrase only when the runs it covers hold nothing but
+   that phrase; a phrase that shares a run with other text is refused, because cutting it
+   out would cut that text too. Every occurrence of a phrase on its page is bound.
+7. **The read-back proof is the pdf engine's own.** The glyphs inside each bound rectangle
+   are removed from the content stream, a black rectangle is drawn where they were, and a
+   text reader re-reads the saved file: any text still meeting a rectangle with
+   `REDACT_LEAK_AREA = 0.01` fails the run with `redaction_failed` and writes nothing.
+   The original bytes are hashed before and after and compared (`input_mutated`).
+
 The rules are deliberately strict: they guard against fabrication, not style. A model
 that paraphrases everything without leaving a verbatim run is refused rather than
 shipped, and that is a known product limit of this version, not a bug in it. What cannot
@@ -185,14 +224,30 @@ forgery report says so in its own disclaimer field.
 - The UI is not wired: no screen calls these capabilities yet, so in the app today a run
   fails with `model_not_available` until a host passes a consent hook and a generator.
 - Five AI operations are implemented as reports — `summarize-contract`,
-  `simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals` — and two as row
-  readers, `invoice-excel` and `bank-statement-excel`. The contract declares 15, so 8
-  remain and report `unavailable`.
+  `simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals` — two as row readers,
+  `invoice-excel` and `bank-statement-excel`, and two as table/redaction tasks,
+  `extract-tables-ai` and `redact-ai`. The contract declares 15, so 6 remain and report
+  `unavailable`.
 - A scanned PDF has no text layer, so it is refused; OCR it first (`ocr` is implemented).
 - The page cap (20) and the text cap (12,000 characters) are constants in
-  `aiEngine.ts`, shared by all seven tasks. The row tasks add two of their own: at most
+  `aiEngine.ts`, shared by all nine tasks. The row tasks add two of their own: at most
   40 rows (`row_limit_exceeded`) and a 3,000-token output budget (`MAX_ROWS_TOKENS`);
-  the five report tasks keep 300.
+  `extract-tables-ai` keeps 4,000 (`MAX_TABLES_TOKENS`) with 25 rows and 8 columns;
+  `redact-ai` keeps 800 (`MAX_REDACTIONS_TOKENS`) with 100 phrases. The five report tasks
+  keep 300. A `pages` list or a closed `{from,to}` range makes a table run read exactly
+  those pages; an open range is refused rather than guessed at.
+- The column order of an extracted table is the model's reading of the page, not proved:
+  the reader hands back text without its column lines, so a swapped or merged column cannot
+  be detected here. What is proved is that every cell and every printed total exists on the
+  named page and that a printed total equals its column's sum. Writing `.xlsx` is deferred;
+  the result stays `json`, as for the row tasks.
+- A redacted phrase must be a whole printed run. A phrase that shares one run with other
+  text — for example a surname inside "Employee: Jordan Haddad" — is refused rather than
+  widened, because widening would remove text nobody asked to remove. The same reason
+  leaves repeated text in another run of the same page safe only when the model names it.
+- Redaction covers the text layer and images that meet a rectangle. It cannot prove the
+  rendered pixels are clean of every copy — an embedded image's own pixels, metadata or an
+  annotation outside the rectangles are not examined — and it does not claim to.
 - A row is matched field by field, not as one contiguous quote: a table's text layer comes
   out column by column, so a contiguous-quote rule would refuse correct rows. The cost is
   that a row is not proved to be one printed line.
