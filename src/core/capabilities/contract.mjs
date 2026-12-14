@@ -40,7 +40,7 @@ const BINDINGS = {
   "auto-rename": { engine: "pdf", op: "autoRename", output: "files", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true } } },
   "pdf-to-json": { engine: "pdf", op: "pdfToJson", output: "json", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },
   "bank-statement-excel": { engine: "ai", op: "bankStatementToRows", output: "json", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true } } },
-  "smart-split-content": { engine: "ai", op: "smartSplitContent", output: "files", requiresAi: true, params: {} },
+  "smart-split-content": { engine: "ai", op: "smartSplitContent", output: "files", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true } } },
   "generate-quiz": { engine: "ai", op: "generateQuiz", output: "json", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, count: { type: "integer", min: 3, max: 50 } } },
   "simplify-text": { engine: "ai", op: "simplifyText", output: "text", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, level: { type: "enum", values: ["kid", "teen", "adult"] } } },
   "extract-tables-ai": { engine: "ai", op: "extractTablesAi", output: "json", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" } } },

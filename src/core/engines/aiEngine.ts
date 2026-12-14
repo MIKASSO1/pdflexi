@@ -700,6 +700,40 @@ const quizSystem = (count: number) =>
     "Use only text written in the document: no invented card, no outside knowledge.",
   ].join(" ");
 
+// --- comparing contracts and splitting by content (batch 6) ----------------
+
+export const MIN_COMPARE_DIFFERENCES = 1;
+export const MAX_COMPARE_DIFFERENCES = 40;
+export const MIN_SPLIT_PARTS = 2;
+export const MAX_SPLIT_PARTS = 20;
+// One comparison prompt carries up to five documents, so the cap is on the text
+// taken together; a document is never cut to fit, the run is refused instead.
+export const MAX_COMPARE_CHARS = 24_000;
+const MAX_COMPARE_TOKENS = 6000;
+const MAX_SPLIT_TOKENS = 4000;
+
+const compareSystem = (count: number) =>
+  [
+    "You compare the printed terms of two to five documents for the person whose documents they are.",
+    `Name at least one difference, and at most ${count}: a clause one document has and another does not, or a term the documents print differently.`,
+    'Reply with only a JSON object of this shape: {"differences":[{"document":1,"quote":"...","topic":"..."}]}.',
+    "document is the 1-based number of the file the quote is printed in, under the labels the request gives.",
+    "quote is the clause copied word for word from that file, at least three words long; a quote not printed in the file it names is refused.",
+    "topic is one short sentence naming what differs, and it states no number or date the documents do not contain.",
+    "Use only facts written in the documents: no outside knowledge, no invented clause.",
+  ].join(" ");
+
+const splitSystem = (count: number) =>
+  [
+    "You mark out where one document should be split so that each part holds one topic.",
+    `Name ${MIN_SPLIT_PARTS} to ${count} parts, in the order the document prints them.`,
+    'Reply with only a JSON object of this shape: {"parts":[{"title":"...","from":1,"to":3,"quote":"..."}]}.',
+    "from and to are the 1-based first and last page of the part; the parts must cover the document from its first page to its last, with no page in two parts and no page skipped.",
+    "quote is a run of words printed on the part's first page that shows what the part is about, copied word for word and at least three words long; a quote not printed on that page is refused.",
+    "title is one short sentence naming the part's topic, and it states no number or date the document does not contain.",
+    "Use only facts written in the document: no outside knowledge, no invented part.",
+  ].join(" ");
+
 // What a number token on a page states. A single separator before three digits ("1.234",
 // "1,000") has two readings, so it is marked ambiguous instead of being guessed: a row
 // that needs it is refused, which is the column-separator limit the docs describe.
@@ -2198,6 +2232,368 @@ export const generateQuizDocument = async (
   return runTask(request.bytes, quizTask(count), request);
 };
 
+// --- Batch 6: comparing contracts and splitting by content -----------------
+
+export type CompareDifference = {
+  document: number;
+  quote: string;
+  topic: string;
+};
+export type CompareReport = { differences: CompareDifference[] };
+export type SplitPart = {
+  title: string;
+  from: number;
+  to: number;
+  quote: string;
+};
+export type SplitPlan = { parts: SplitPart[] };
+
+export type CompareRequest = {
+  files: { name?: string; bytes: Uint8Array }[];
+  signal?: AbortSignal;
+  generator?: AiGenerator;
+};
+
+const hasExactKeys = (
+  entry: Record<string, unknown>,
+  keys: string[],
+): boolean => {
+  const present = Object.keys(entry).sort();
+  const wanted = [...keys].sort();
+  return (
+    present.length === wanted.length &&
+    wanted.every((key, index) => present[index] === key)
+  );
+};
+
+// Every difference must quote the document it names, the quote must be printed
+// there, and the topic must be built from the documents' own words. A report the
+// documents do not support is refused whole, not trimmed.
+export const verifyCompareDifferences = (
+  answer: string,
+  sources: string[],
+): SummaryCheck => {
+  const parsed = parseJsonObject(answer);
+  if (
+    parsed === undefined ||
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !Array.isArray((parsed as CompareReport).differences)
+  ) {
+    return { ok: false, reasons: ["the answer is not a differences report"] };
+  }
+  const differences = (parsed as CompareReport).differences;
+  const reasons: string[] = [];
+  if (differences.length < MIN_COMPARE_DIFFERENCES) {
+    reasons.push(
+      `the report names no difference, and at least ${MIN_COMPARE_DIFFERENCES} ${MIN_COMPARE_DIFFERENCES === 1 ? "is" : "are"} required`,
+    );
+  }
+  if (differences.length > MAX_COMPARE_DIFFERENCES) {
+    reasons.push(
+      `the report names ${differences.length} differences; at most ${MAX_COMPARE_DIFFERENCES} are allowed`,
+    );
+  }
+  const combined = sources.join("\n");
+  const seen = new Set<string>();
+  differences.forEach((entry, index) => {
+    const position = `difference ${index + 1}`;
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      !hasExactKeys(entry as Record<string, unknown>, [
+        "document",
+        "quote",
+        "topic",
+      ])
+    ) {
+      reasons.push(
+        `${position} carries fields other than document, quote and topic`,
+      );
+      return;
+    }
+    const { document, quote, topic } = entry as CompareDifference;
+    if (
+      typeof document !== "number" ||
+      !Number.isInteger(document) ||
+      document < 1 ||
+      document > sources.length
+    ) {
+      reasons.push(
+        `${position} names document ${String(document)}, and the run compared ${sources.length}`,
+      );
+      return;
+    }
+    if (
+      typeof quote !== "string" ||
+      !quoteIsVerbatim(quote, sources[document - 1])
+    ) {
+      reasons.push(
+        `${position} quotes words document ${document} does not print`,
+      );
+    }
+    if (typeof topic !== "string" || topic.trim().length === 0) {
+      reasons.push(`${position} has no topic`);
+    } else {
+      for (const reason of sentenceReasons([topic], combined, {
+        quote: false,
+        months: true,
+      })) {
+        reasons.push(`${position}: ${reason}`);
+      }
+      const key = `${document}|${normalizeText(topic).toLowerCase()}`;
+      if (seen.has(key)) {
+        reasons.push(`${position} repeats a difference already named`);
+      }
+      seen.add(key);
+    }
+  });
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+export const verifySplitPlan = (
+  answer: string,
+  source: string,
+  pages: number,
+  textByPage: string[],
+): SummaryCheck => {
+  const parsed = parseJsonObject(answer);
+  if (
+    parsed === undefined ||
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !Array.isArray((parsed as SplitPlan).parts)
+  ) {
+    return { ok: false, reasons: ["the answer is not a split plan"] };
+  }
+  const parts = (parsed as SplitPlan).parts;
+  const reasons: string[] = [];
+  if (parts.length < MIN_SPLIT_PARTS) {
+    reasons.push(
+      `the plan names ${parts.length} part${parts.length === 1 ? "" : "s"}; at least ${MIN_SPLIT_PARTS} are required`,
+    );
+  }
+  if (parts.length > MAX_SPLIT_PARTS) {
+    reasons.push(
+      `the plan names ${parts.length} parts; at most ${MAX_SPLIT_PARTS} are allowed`,
+    );
+  }
+  let previousTo = 0;
+  parts.forEach((entry, index) => {
+    const position = `part ${index + 1}`;
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      !hasExactKeys(entry as Record<string, unknown>, [
+        "from",
+        "quote",
+        "title",
+        "to",
+      ])
+    ) {
+      reasons.push(
+        `${position} carries fields other than title, from, to and quote`,
+      );
+      return;
+    }
+    const { from, to, quote, title } = entry as SplitPart;
+    let pagesValid = true;
+    for (const [name, value] of [
+      ["from", from],
+      ["to", to],
+    ] as const) {
+      if (typeof value !== "number" || !Number.isInteger(value)) {
+        reasons.push(
+          `${position} has a ${name} that is not a whole page number`,
+        );
+        pagesValid = false;
+      }
+    }
+    if (!pagesValid) {
+      return;
+    }
+    if (
+      typeof from !== "number" ||
+      typeof to !== "number" ||
+      from < 1 ||
+      to > pages ||
+      from > to
+    ) {
+      reasons.push(
+        `${position} runs from ${String(from)} to ${String(to)}, and the document has ${pages} pages`,
+      );
+      return;
+    }
+    if (from <= previousTo) {
+      reasons.push(
+        `${position} starts on page ${from}, which an earlier part already covers`,
+      );
+    } else if (from !== previousTo + 1) {
+      reasons.push(`${position} skips page ${previousTo + 1}`);
+    }
+    previousTo = to;
+    const pageText = textByPage[from - 1];
+    if (pageText === undefined) {
+      reasons.push(`${position} names page ${from}, which was not read`);
+    } else if (typeof quote !== "string" || !quoteIsVerbatim(quote, pageText)) {
+      reasons.push(`${position} quotes words page ${from} does not print`);
+    }
+    if (typeof title !== "string" || title.trim().length === 0) {
+      reasons.push(`${position} has no title`);
+    } else {
+      for (const reason of sentenceReasons([title], source, {
+        quote: false,
+        months: true,
+      })) {
+        reasons.push(`${position}: ${reason}`);
+      }
+    }
+  });
+  if (previousTo !== pages && previousTo > 0) {
+    reasons.push(
+      `the plan stops on page ${previousTo}; the document has ${pages} pages, and a split that drops pages would pass off part of the document as the whole`,
+    );
+  }
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+const splitTask = (count: number): TaskSpec => ({
+  what: "split plan",
+  reads: "splitting",
+  being: "split",
+  again: "split it",
+  maxTokens: MAX_SPLIT_TOKENS,
+  build: (source) => ({ system: splitSystem(count), user: source }),
+  verify: (answer, source, pages, textByPage) =>
+    verifySplitPlan(answer, source, pages, textByPage),
+});
+
+export const smartSplitDocument = async (
+  request: JsonReportRequest,
+): Promise<SummarizeResult> =>
+  runTask(request.bytes, splitTask(MAX_SPLIT_PARTS), request);
+
+// One prompt carries every document, labelled Document 1..N, and one answer is
+// verified against each named file. The per-file checks mirror runTask: read from
+// a copy, refuse a truncated read, refuse an empty text layer, and refuse any
+// document whose text would not fit.
+export const compareContractsDocument = async (
+  request: CompareRequest,
+): Promise<SummarizeResult> => {
+  const { signal } = request;
+  const files = request.files;
+  const parts: { name: string; text: string; pages: number }[] = [];
+  const before = files.map((file) => fnv1a(file.bytes));
+  for (const file of files) {
+    const read = await readPdfText(file.bytes.slice(), {
+      limit: MAX_PAGES,
+      what: "comparison",
+    });
+    if (!read.ok) return { ok: false, code: read.code, message: read.message };
+    if (read.truncated) {
+      return {
+        ok: false,
+        code: "too_many_pages",
+        message: `${file.name ?? "a document"} has ${read.total} pages; a comparison reads at most ${MAX_PAGES}, and a comparison of part of a document would be passed off as a comparison of the document`,
+      };
+    }
+    const text = read.pages
+      .map((page) => page.text)
+      .filter((pageText) => pageText.length > 0)
+      .join("\n")
+      .trim();
+    if (text.length === 0) {
+      return {
+        ok: false,
+        code: "unreadable_pdf",
+        message: `${file.name ?? "one document"} has no readable text layer (a scan has none); OCR it first, then compare again`,
+      };
+    }
+    if (text.length > MAX_SOURCE_CHARS) {
+      return {
+        ok: false,
+        code: "input_too_long",
+        message: `the text of ${file.name ?? "one document"} is ${text.length} characters; this build accepts at most ${MAX_SOURCE_CHARS} per document, and it does not cut a document to fit`,
+      };
+    }
+    parts.push({ name: file.name ?? "document.pdf", text, pages: read.total });
+  }
+  const combined = parts.reduce((total, part) => total + part.text.length, 0);
+  if (combined > MAX_COMPARE_CHARS) {
+    return {
+      ok: false,
+      code: "input_too_long",
+      message: `the documents' text together is ${combined} characters; a comparison carries at most ${MAX_COMPARE_CHARS} in one prompt, and it does not cut a document to fit`,
+    };
+  }
+  if (signal?.aborted) {
+    return { ok: false, code: "aborted", message: "the run was cancelled" };
+  }
+  const model =
+    request.generator !== undefined
+      ? ({ ok: true, generator: request.generator } as const)
+      : await loadLocalGenerator(signal);
+  if (!model.ok) {
+    return {
+      ok: false,
+      code: "model_not_available",
+      message: `${model.reason}. Lixy Mini is ${LIXY_MINI.id} (${LIXY_MINI.parameters}, ${LIXY_MINI.license}, about ${modelSize}), loaded once and then kept on this machine. The documents are never uploaded`,
+    };
+  }
+  const user = parts
+    .map((part, index) => `Document ${index + 1} — ${part.name}:\n${part.text}`)
+    .join("\n\n");
+  let raw: string;
+  try {
+    raw = await model.generator(
+      {
+        model: { id: LIXY_MINI.id },
+        system: compareSystem(MAX_COMPARE_DIFFERENCES),
+        user,
+        maxTokens: MAX_COMPARE_TOKENS,
+      },
+      signal,
+    );
+  } catch (cause) {
+    if (signal?.aborted)
+      return { ok: false, code: "aborted", message: "the run was cancelled" };
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    return {
+      ok: false,
+      code: "model_not_available",
+      message: `the local model stopped before it answered (${detail}), so no comparison was written`,
+    };
+  }
+  for (const [index, file] of files.entries()) {
+    if (fnv1a(file.bytes) !== before[index]) {
+      return {
+        ok: false,
+        code: "input_mutated",
+        message: `an input file changed while it was being compared, so the comparison was thrown away`,
+      };
+    }
+  }
+  const answer = normalizeText(raw);
+  const check = verifyCompareDifferences(
+    answer,
+    parts.map((part) => part.text),
+  );
+  if (!check.ok) {
+    return {
+      ok: false,
+      code: check.code ?? "unverified_output",
+      message: `the comparison failed verification: ${check.reasons.join("; ")}`,
+    };
+  }
+  return {
+    ok: true,
+    text: answer,
+    pages: parts.reduce((total, part) => total + part.pages, 0),
+    characters: combined,
+    model: LIXY_MINI.id,
+  };
+};
+
 export type JsonReportRequest = {
   bytes: Uint8Array;
   signal?: AbortSignal;
@@ -2365,6 +2761,39 @@ const singleInput = (
   return { name: file.name ?? "document.pdf", bytes: file.bytes };
 };
 
+const multiInput = (
+  order: Order,
+  capabilityId: string,
+): { name: string; bytes: Uint8Array }[] | EngineResult => {
+  const raw = order.params?.files;
+  const files = Array.isArray(raw) ? raw : [];
+  const picked: { name: string; bytes: Uint8Array }[] = [];
+  for (const file of Array.isArray(raw) ? raw : []) {
+    if (file && file.bytes instanceof Uint8Array) {
+      picked.push({ name: file.name ?? "document.pdf", bytes: file.bytes });
+    }
+  }
+  if (
+    picked.length !== files.length ||
+    picked.length < 2 ||
+    picked.length > 5
+  ) {
+    return {
+      ok: false,
+      verified: false,
+      outputs: [],
+      error: {
+        code: "invalid_files",
+        message: `${capabilityId} needs two to five PDFs`,
+      },
+    };
+  }
+  return picked.map((file) => ({
+    name: file.name ?? "document.pdf",
+    bytes: file.bytes,
+  }));
+};
+
 const SUPPORTED_OPS = new Set([
   "summarize",
   "simplifyText",
@@ -2377,6 +2806,8 @@ const SUPPORTED_OPS = new Set([
   "redactAi",
   "chat",
   "generateQuiz",
+  "compareContracts",
+  "smartSplitContent",
 ]);
 
 // The report wording for every implemented op, checked at load: adding an op without
@@ -2393,6 +2824,8 @@ const WARNINGS: Record<string, string> = {
   redactAi: "searched for the phrases to redact, then redacted them",
   chat: "answered from",
   generateQuiz: "read into a quiz",
+  compareContracts: "compared document against document",
+  smartSplitContent: "read into a split plan",
 };
 
 for (const op of SUPPORTED_OPS) {
@@ -2424,6 +2857,28 @@ export const aiEngine: Engine = {
         },
       };
     }
+    if (op === "compareContracts") {
+      const files = multiInput(order, capability.id);
+      if ("ok" in files) return files;
+      const compared = await compareContractsDocument({ files, signal });
+      if (!compared.ok) {
+        return {
+          ok: false,
+          verified: false,
+          outputs: [],
+          error: { code: compared.code, message: compared.message },
+        };
+      }
+      return {
+        ok: true,
+        verified: true,
+        outputs: [compared.text],
+        warnings: [
+          `${warningFor(op)} by ${compared.model}; every quote was checked against the document it names`,
+        ],
+      };
+    }
+
     const input = singleInput(order, capability.id);
     if ("ok" in input) return input;
 
@@ -2543,6 +2998,8 @@ export const aiEngine: Engine = {
         count: count as number | undefined,
         signal,
       });
+    } else if (op === "smartSplitContent") {
+      result = await smartSplitDocument({ bytes: input.bytes, signal });
     } else {
       result = await summarizeDocument({ bytes: input.bytes, signal });
     }
