@@ -1148,20 +1148,37 @@ export type PdfTextPage = { number: number; text: string };
 // being used as if it were the whole document.
 export const readPdfText = async (
   bytes: Uint8Array,
-  options?: { limit?: number; what?: string },
+  options?: { limit?: number; pages?: number[]; what?: string },
 ): Promise<
   | { ok: true; total: number; truncated: boolean; pages: PdfTextPage[] }
-  | { ok: false; code: "unreadable_pdf"; message: string }
+  | { ok: false; code: "unreadable_pdf" | "invalid_pages"; message: string }
 > => {
   const limit = options?.limit ?? Infinity;
+  const chosen = options?.pages;
   let doc: PdfjsTextDocument | null = null;
   try {
     const pdfjs = await loadTextPdfjs();
     doc = await pdfjs.getDocument(pdfjsTextOptions(bytes)).promise;
     const total = doc.numPages;
     const pages: PdfTextPage[] = [];
-    for (let index = 0; index < Math.min(total, limit); index += 1) {
-      const page = await doc.getPage(index + 1);
+    // A named page list is read exactly as named: the caller asked for those pages, so a
+    // page that does not exist is refused instead of being dropped from the list.
+    const indexes =
+      chosen === undefined
+        ? Array.from({ length: Math.min(total, limit) }, (_, index) => index + 1)
+        : [...new Set(chosen)].sort((left, right) => left - right);
+    if (chosen !== undefined) {
+      const outside = indexes.filter((number) => number < 1 || number > total);
+      if (outside.length > 0) {
+        return {
+          ok: false,
+          code: "invalid_pages",
+          message: `page ${outside.join(", ")} does not exist in a ${total}-page PDF`,
+        };
+      }
+    }
+    for (const pageNumber of indexes) {
+      const page = await doc.getPage(pageNumber);
       const content = await page.getTextContent();
       const text = content.items
         .map((item) => (item.str ?? "").trim())
@@ -1169,9 +1186,9 @@ export const readPdfText = async (
         .join(" ")
         .replace(/\s+/g, " ")
         .trim();
-      pages.push({ number: index + 1, text });
+      pages.push({ number: pageNumber, text });
     }
-    return { ok: true, total, truncated: total > limit, pages };
+    return { ok: true, total, truncated: chosen === undefined && total > limit, pages };
   } catch (cause) {
     if (cause instanceof Error && cause.name === "PasswordException") {
       return {
@@ -2556,7 +2573,9 @@ const REDACT_FIT_TOLERANCE = 0.01;
 // smaller than any glyph at any size a page can hold.
 const REDACT_LEAK_AREA = 0.01;
 
-type RedactRect = { page: number; x: number; y: number; width: number; height: number };
+export type RedactRect = { page: number; x: number; y: number; width: number; height: number };
+
+export type RedactSpan = { text: string; page: number };
 type Matrix = [number, number, number, number, number, number];
 type GlyphBox = { x0: number; y0: number; x1: number; y1: number };
 type FontMetrics = { twoByte: boolean; widthOf: (code: number) => number };
@@ -3147,15 +3166,15 @@ const redactedTextLeft = async (bytes: Uint8Array, rects: RedactRect[]): Promise
   }
 };
 
-const redactBasic = async (order: Order): Promise<EngineResult> => {
-  const files = inputsOf(order);
-  if (files.length !== 1) {
-    return failed("invalid_files", "redact-basic takes exactly one PDF and nothing was written");
-  }
-  const file = files[0];
-  const rects = redactRectsOf(order.params?.rects);
-  if (typeof rects === "string") return failed("invalid_rect", rects);
-
+// Both redaction entry points share this body: one is handed rectangles, the other is handed
+// phrases that are first bound to rectangles. From the rectangle list on, the proof is the
+// same — the glyphs are cut out of the stream, the boxes are drawn, and a reader checks that
+// nothing survived inside them.
+const redactRectangles = async (
+  file: PdfInput,
+  rects: RedactRect[],
+  wording: { removed: string },
+): Promise<EngineResult> => {
   // The input is read from a copy and compared with a snapshot at the end: the original file
   // is never written, and a run that would change it writes nothing.
   const before = file.bytes.slice();
@@ -3273,9 +3292,159 @@ const redactBasic = async (order: Order): Promise<EngineResult> => {
   const name = `${isNameStem(stem) ? stem : "document"}-redacted.pdf`;
   warnings.unshift(
     `${perRect.reduce((sum, count) => sum + count, 0)} piece${perRect.reduce((sum, count) => sum + count, 0) === 1 ? "" : "s"} of text or image removed by ${rects.length} rectangle${rects.length === 1 ? "" : "s"} on page ${redactedPages.join(", ")}, then covered with black`,
-    "only the rectangles named in the order were touched: no text was searched for, no page was re-flowed and nothing else on the page was changed",
+    wording.removed,
   );
   return { ok: true, verified: true, outputs: [{ name, bytes }], warnings };
+};
+
+const redactBasic = async (order: Order): Promise<EngineResult> => {
+  const files = inputsOf(order);
+  if (files.length !== 1) {
+    return failed("invalid_files", "redact-basic takes exactly one PDF and nothing was written");
+  }
+  const rects = redactRectsOf(order.params?.rects);
+  if (typeof rects === "string") return failed("invalid_rect", rects);
+  return redactRectangles(files[0], rects, {
+    removed:
+      "only the rectangles named in the order were touched: no text was searched for, no page was re-flowed and nothing else on the page was changed",
+  });
+};
+
+// Binding a phrase to a rectangle is done on the reader's own runs, not on a guess: a phrase
+// is accepted only when it covers whole printed runs, so the rectangle it produces holds the
+// phrase and nothing else. A phrase that shares a run with other text cannot be cut out
+// without cutting that text too, so it is refused instead of being widened.
+type SpanRun = { index: number; start: number; end: number; x0: number; x1: number; baseline: number; size: number };
+
+const runsOfPage = async (
+  doc: PdfjsTextDocument,
+  pageNumber: number,
+): Promise<{ text: string; runs: SpanRun[] }> => {
+  const page = await doc.getPage(pageNumber);
+  const content = await page.getTextContent();
+  const runs: SpanRun[] = [];
+  let text = "";
+  for (const [index, item] of content.items.entries()) {
+    const str = (item.str ?? "").replace(/\s+/g, " ").trim();
+    if (str.length === 0) continue;
+    const transform = item.transform ?? [];
+    const size = Math.hypot(transform[2] ?? 0, transform[3] ?? 0);
+    const width = item.width ?? 0;
+    if (size <= 0 || width <= 0) continue;
+    const x0 = transform[4] ?? 0;
+    if (text.length > 0) text += " ";
+    runs.push({ index, start: text.length, end: text.length + str.length, x0, x1: x0 + width, baseline: transform[5] ?? 0, size });
+    text += str;
+  }
+  return { text, runs };
+};
+
+const bindRedactSpans = async (
+  bytes: Uint8Array,
+  spans: RedactSpan[],
+): Promise<{ ok: true; rects: RedactRect[] } | { ok: false; code: string; message: string }> => {
+  let doc: PdfjsTextDocument | null = null;
+  try {
+    const pdfjs = await loadTextPdfjs();
+    doc = await pdfjs.getDocument(pdfjsTextOptions(bytes)).promise;
+    const total = doc.numPages;
+    for (const span of spans) {
+      if (span.page > total) {
+        return {
+          ok: false,
+          code: "invalid_pages",
+          message: `"${span.text.slice(0, 40)}" names page ${span.page} in a ${total}-page PDF; nothing was written`,
+        };
+      }
+    }
+    const rects: RedactRect[] = [];
+    for (const pageNumber of [...new Set(spans.map((span) => span.page))].sort((left, right) => left - right)) {
+      const { text, runs } = await runsOfPage(doc, pageNumber);
+      for (const span of spans.filter((entry) => entry.page === pageNumber)) {
+        const needle = span.text.replace(/\s+/g, " ").trim();
+        let from = text.indexOf(needle);
+        if (from < 0) {
+          return {
+            ok: false,
+            code: "nothing_to_redact",
+            message: `"${needle.slice(0, 40)}" is not printed on page ${pageNumber}, so nothing was written; no phrase is searched for across pages`,
+          };
+        }
+        while (from >= 0) {
+          const to = from + needle.length;
+          const touched = runs.filter((run) => run.end > from && run.start < to);
+          if (touched.length === 0) {
+            return { ok: false, code: "nothing_to_redact", message: `"${needle.slice(0, 40)}" could not be tied to printed text on page ${pageNumber}; nothing was written` };
+          }
+          for (const run of touched) {
+            const before = run.start < from ? text.slice(run.start, from) : "";
+            const after = run.end > to ? text.slice(to, run.end) : "";
+            if (`${before}${after}`.trim().length > 0) {
+              return {
+                ok: false,
+                code: "invalid_param",
+                message: `"${needle.slice(0, 40)}" shares one printed run with "${`${before}${after}`.trim().slice(0, 40)}" on page ${pageNumber}; removing it would remove that text too, so nothing was written`,
+              };
+            }
+          }
+          const baselines = touched.map((run) => run.baseline);
+          if (Math.max(...baselines) - Math.min(...baselines) > 0.5) {
+            return {
+              ok: false,
+              code: "invalid_param",
+              message: `"${needle.slice(0, 40)}" runs across more than one line on page ${pageNumber}, so one rectangle cannot cover it; nothing was written`,
+            };
+          }
+          const size = Math.max(...touched.map((run) => run.size));
+          const x = Math.min(...touched.map((run) => run.x0));
+          const width = Math.max(...touched.map((run) => run.x1)) - x;
+          const baseline = Math.max(...baselines);
+          rects.push({
+            page: pageNumber,
+            x,
+            y: baseline + REDACT_DESCENT * size,
+            width,
+            height: (REDACT_ASPECT - REDACT_DESCENT) * size,
+          });
+          from = text.indexOf(needle, to);
+        }
+      }
+    }
+    return { ok: true, rects };
+  } catch {
+    return { ok: false, code: "unreadable_pdf", message: "this PDF's text cannot be read back to place the rectangles, so nothing was written" };
+  } finally {
+    await doc?.destroy().catch(() => undefined);
+  }
+};
+
+// The AI engine names phrases and pages; this turns them into rectangles on the reader's runs
+// and runs the same cut-out, black-box and read-back proof the rectangle order uses. Every
+// occurrence of a phrase on its page is bound, so a repeated name is redacted everywhere it
+// is named.
+export const redactPhrasesInPdf = async (request: {
+  bytes: Uint8Array;
+  name?: string;
+  spans: RedactSpan[];
+}): Promise<EngineResult> => {
+  if (request.spans.length === 0) {
+    return failed("invalid_param", "no phrase was named to redact, so nothing was written");
+  }
+  if (request.spans.length > REDACT_RECT_LIMIT) {
+    return failed(
+      "invalid_param",
+      `${request.spans.length} phrases were named and one run redacts at most ${REDACT_RECT_LIMIT}; nothing was written`,
+    );
+  }
+  const bound = await bindRedactSpans(request.bytes, request.spans);
+  if (!bound.ok) return failed(bound.code, bound.message);
+  return redactRectangles(
+    { name: request.name, bytes: request.bytes },
+    bound.rects,
+    {
+      removed: `the ${request.spans.length} phrase${request.spans.length === 1 ? "" : "s"} the model named were bound to their printed runs, removed from the text layer and covered with black; nothing was searched for beyond those phrases and no page was re-flowed`,
+    },
+  );
 };
 
 const RUN = {

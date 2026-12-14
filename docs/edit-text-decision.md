@@ -52,10 +52,12 @@ Whichever side is right, `edit-text` is the single entry that breaks it.
 
 The same convention shows what the pdf engine's own capabilities look like: each
 one takes a parameter it can act on deterministically — `redact-basic` takes
-`patterns`, `watermark` takes `text`, `rotate` takes `angle`. Its AI twin,
-`redact-ai`, takes `instructions` with `min: 3, max: 500` — exactly the shape
-`edit-text` declares. So the capability as written is an AI capability wearing a
-`pdf` engine binding.
+`rects`, `watermark` takes `text`, `rotate` takes `angle`. Its AI twin,
+`redact-ai`, takes `files` (1..1) plus `instructions` with `min: 3, max: 500` —
+the same `instructions` shape `edit-text` declares. So the capability as written
+is an AI capability wearing a `pdf` engine binding. (`redact-ai` gained its
+`files` field in batch 4, when it was implemented; `edit-text` still declares
+none.)
 
 ## Decision
 
