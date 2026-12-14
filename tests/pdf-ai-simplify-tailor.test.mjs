@@ -134,7 +134,7 @@ test("simplify-text and tailor-cv each require exactly one file, measured from t
   }
 });
 
-test("the ai engine answers exactly the fifteen implemented operations, counted from the menu", () => {
+test("the ai engine answers exactly the sixteen implemented operations, counted from the menu", () => {
   const aiCapabilities = [...menu.values()].filter(
     (capability) => capability.requiresAi === true,
   );
@@ -145,12 +145,13 @@ test("the ai engine answers exactly the fifteen implemented operations, counted 
     (capability) => !aiEngine.supports(capability),
   );
 
-  assert.equal(aiCapabilities.length, 15, "AI capabilities in the contract");
+  assert.equal(aiCapabilities.length, 16, "AI capabilities in the contract");
   assert.deepEqual(supported.map((capability) => capability.id).sort(), [
     "bank-statement-excel",
     "chat-pdf",
     "compare-contracts",
     "contract-risks",
+    "edit-text-ai",
     "extract-tables-ai",
     "fill-form",
     "forgery-signals",
@@ -168,8 +169,8 @@ test("the ai engine answers exactly the fifteen implemented operations, counted 
     aiCapabilities.length - supported.length,
     "every other AI capability stays unsupported",
   );
-  // Batch 7 answers fill-form and translate-layout, so every AI capability the
-  // contract declares now has an implementation behind the same run path.
+  // The edit-text-ai batch answers the last AI capability the contract declares, so
+  // every one of them now has an implementation behind the same run path.
   assert.equal(unsupported.length, 0);
 });
 

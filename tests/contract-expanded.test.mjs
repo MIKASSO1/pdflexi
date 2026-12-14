@@ -72,6 +72,7 @@ const LEGACY_IDS = {
   "simplify-text": 39,
   "extract-tables-ai": 40,
   "redact-ai": 41,
+  "edit-text-ai": 42,
 };
 
 const sample = (overrides) => ({
@@ -81,8 +82,8 @@ const sample = (overrides) => ({
   ...overrides,
 });
 
-test("the menu covers all 41 capabilities with no binding problems", () => {
-  assert.equal(menu.size, 41);
+test("the menu covers all 42 capabilities with no binding problems", () => {
+  assert.equal(menu.size, 42);
   assert.deepEqual(menuIssues, []);
 });
 
@@ -105,8 +106,8 @@ test("the eleven new capabilities declare engine, op, output and params", () => 
 
 test("every capability has a unique numeric legacyId matching the showcase ids", () => {
   const legacy = capabilities.map((c) => c.legacyId);
-  assert.equal(legacy.length, 41);
-  assert.equal(new Set(legacy).size, 41);
+  assert.equal(legacy.length, 42);
+  assert.equal(new Set(legacy).size, 42);
   for (const capability of capabilities) {
     assert.equal(
       capability.legacyId,

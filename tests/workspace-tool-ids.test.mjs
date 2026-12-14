@@ -60,8 +60,8 @@ const displayName = new Map(
 );
 const fullName = displayName;
 
-test("the tool catalog still carries 41 capabilities with a stable id each", () => {
-  assert.equal(runtime.toolCatalog.length, 41);
+test("the tool catalog still carries 42 capabilities with a stable id each", () => {
+  assert.equal(runtime.toolCatalog.length, 42);
   assert.deepEqual(
     [...runtime.toolCatalog.map((t) => t.capabilityId)].sort(),
     [...capabilityIds].sort(),

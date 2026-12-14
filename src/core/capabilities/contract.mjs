@@ -22,6 +22,10 @@ const BINDINGS = {
   unlock: { engine: "pdf", op: "unlock", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, password: { type: "secret", required: true } } },
   sign: { engine: "pdf", op: "sign", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, signature: { type: "text", min: 1, max: 64, required: true }, page: { type: "integer", min: 1 }, x: { type: "number", min: 0, max: 1 }, y: { type: "number", min: 0, max: 1 } } },
   "edit-text": { engine: "pdf", op: "editText", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, find: { type: "text", min: 1, max: 200, required: true }, replace: { type: "text", min: 1, max: 200, required: true }, pages: { type: "pages" } } },
+  // The described-in-words twin of edit-text, as docs/edit-text-decision.md decided:
+  // the free tool does exact find-and-replace, this one understands a sentence. No text
+  // renderer is built, so it delivers a verified edit plan (json), not an edited PDF.
+  "edit-text-ai": { engine: "ai", op: "editTextAi", output: "json", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, instructions: { type: "text", min: 3, max: 500, required: true } } },
   repair: { engine: "pdf", op: "repair", output: "pdf", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true } } },
   ocr: { engine: "ocr", op: "extractText", output: "text", requiresAi: false, params: { files: { type: "files", min: 1, max: 1, required: true }, pages: { type: "pages" }, language: { type: "language" } } },
   "chat-pdf": { engine: "ai", op: "chat", output: "text", requiresAi: true, params: { files: { type: "files", min: 1, max: 1, required: true }, question: { type: "text", min: 2, max: 500, required: true } } },

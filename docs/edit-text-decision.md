@@ -1,12 +1,12 @@
 # Decision: where `edit-text` belongs
 
-Status: decided and half implemented. `edit-text` is now the deterministic
-find-and-replace tool described below and runs in the pdf engine.
-`edit-text-ai` is designed here but **not implemented and not in
-`capabilities.json`**: the capability count stays 41. It is the next AI capability
-after `summarize-contract`, which this branch built first: `setup.ts` now registers
-`pdf`, `convert`, `ocr` and `ai` (see `docs/ai-engine.md`), and the `ai` engine
-answers summarising only.
+Status: decided and implemented. `edit-text` is the deterministic find-and-replace
+tool described below and runs in the pdf engine. `edit-text-ai` is now built to this
+decision: it is in `capabilities.json` as legacy id 42 and in the contract as
+`engine: "ai"`, `tier: "pro"`, one file plus an `instructions` string of 3-500
+characters. The capability count is 42. Because no text renderer is built, it
+delivers a verified edit plan (`output: "json"`), not an edited PDF; rendering the
+edited PDF is a later step.
 
 ## What each place says today
 

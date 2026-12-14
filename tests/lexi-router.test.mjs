@@ -206,9 +206,9 @@ test("only a Pro run on a Pro account is billable", () => {
   assert.equal(billable.length, proServiceIds.length * 2);
 });
 
-test("the catalogue still splits into 25 free and 16 paid services", () => {
+test("the catalogue still splits into 25 free and 17 paid services", () => {
   assert.equal(freeServiceIds.length, 25);
-  assert.equal(proServiceIds.length, 16);
+  assert.equal(proServiceIds.length, 17);
   assert.equal(tierOf(freeId), "free");
   assert.equal(tierOf(proId), "pro");
   assert.equal(tierOf("not-a-tool"), null);

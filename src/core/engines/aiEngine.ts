@@ -3096,6 +3096,225 @@ export const translateLayoutDocument = async (
   };
 };
 
+// --- batch 8: editing text from a sentence ---------------------------------
+
+export const MIN_EDITS = 1;
+export const MAX_EDITS = 40;
+export const MIN_INSTRUCTIONS = 3;
+export const MAX_INSTRUCTIONS = 500;
+export const MAX_REPLACEMENT_CHARS = 200;
+const MAX_EDIT_TOKENS = 4000;
+
+// The instruction is the person's own sentence, and the only thing the model may
+// do with it is name the printed runs it would change and what they become. A run
+// not printed on the page it names is not an edit, it is a guess.
+const editSystem = (instructions: string) =>
+  [
+    "You turn one person's instruction into text edits on one document.",
+    `The instruction is: "${instructions}".`,
+    'Reply with only a JSON object of this shape: {"edits":[{"page":1,"quote":"...","replacement":"..."}]}.',
+    "page is the 1-based page the edit lands on.",
+    "quote is the run the instruction points at, copied word for word from that page, at least three words long; a quote not printed there is refused.",
+    "replacement is what that run becomes, and it must differ from the quote.",
+    "Change only what the instruction asks for: no extra edit, no rewritten sentence, no fact the instruction does not supply.",
+  ].join(" ");
+
+export type EditPlanEntry = {
+  page: number;
+  quote: string;
+  replacement: string;
+};
+export type EditPlan = { edits: EditPlanEntry[] };
+export type EditRequest = {
+  bytes: Uint8Array;
+  instructions: string;
+  signal?: AbortSignal;
+  generator?: AiGenerator;
+};
+
+// Every edit must quote its page, say what the quote becomes, and change
+// something. An edit that quotes words the page does not print, or that replaces
+// a run with itself, is refused rather than passed on as a change.
+export const verifyEditPlan = (
+  answer: string,
+  textByPage: string[],
+): SummaryCheck => {
+  const parsed = parseJsonObject(answer);
+  if (
+    parsed === undefined ||
+    typeof parsed !== "object" ||
+    parsed === null ||
+    !Array.isArray((parsed as EditPlan).edits)
+  ) {
+    return { ok: false, reasons: ["the answer is not an edit plan"] };
+  }
+  const edits = (parsed as EditPlan).edits;
+  const reasons: string[] = [];
+  if (edits.length < MIN_EDITS) {
+    reasons.push(
+      "the plan makes no edit, so the instruction was not carried out",
+    );
+  }
+  if (edits.length > MAX_EDITS) {
+    reasons.push(
+      `the plan makes ${edits.length} edits; at most ${MAX_EDITS} are allowed`,
+    );
+  }
+  const seen = new Set<string>();
+  edits.forEach((entry, index) => {
+    const position = `edit ${index + 1}`;
+    if (
+      typeof entry !== "object" ||
+      entry === null ||
+      !hasExactKeys(entry as Record<string, unknown>, [
+        "page",
+        "quote",
+        "replacement",
+      ])
+    ) {
+      reasons.push(
+        `${position} carries fields other than page, quote and replacement`,
+      );
+      return;
+    }
+    const { page, quote, replacement } = entry as EditPlanEntry;
+    if (
+      typeof page !== "number" ||
+      !Number.isInteger(page) ||
+      page < 1 ||
+      page > textByPage.length
+    ) {
+      reasons.push(
+        `${position} names page ${String(page)}, and the document has ${textByPage.length} page${textByPage.length === 1 ? "" : "s"}`,
+      );
+      return;
+    }
+    if (
+      typeof quote !== "string" ||
+      !quoteIsVerbatim(quote, textByPage[page - 1])
+    ) {
+      reasons.push(`${position} quotes words page ${page} does not print`);
+    }
+    if (typeof replacement !== "string" || replacement.trim().length === 0) {
+      reasons.push(`${position} has no replacement`);
+    } else if (replacement.length > MAX_REPLACEMENT_CHARS) {
+      reasons.push(
+        `${position} replaces with ${replacement.length} characters; at most ${MAX_REPLACEMENT_CHARS} are accepted`,
+      );
+    } else if (
+      normalizeText(replacement).toLowerCase() ===
+      normalizeText(quote).toLowerCase()
+    ) {
+      reasons.push(
+        `${position} replaces the run with itself, which changes nothing`,
+      );
+    }
+    const key = `${page}|${normalizeText(quote).toLowerCase()}`;
+    if (seen.has(key)) {
+      reasons.push(`${position} edits the same run on the same page twice`);
+    }
+    seen.add(key);
+  });
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+export const editTextDocument = async (
+  request: EditRequest,
+): Promise<SummarizeResult> => {
+  const { signal } = request;
+  const instructions = request.instructions.trim();
+  if (
+    instructions.length < MIN_INSTRUCTIONS ||
+    instructions.length > MAX_INSTRUCTIONS
+  ) {
+    return {
+      ok: false,
+      code: "invalid_param",
+      message: `instructions must be ${MIN_INSTRUCTIONS}-${MAX_INSTRUCTIONS} characters`,
+    };
+  }
+  const read = await readPdfText(request.bytes.slice(), {
+    limit: MAX_PAGES,
+    what: "a text edit",
+  });
+  if (!read.ok) return { ok: false, code: read.code, message: read.message };
+  if (read.truncated) {
+    return {
+      ok: false,
+      code: "too_many_pages",
+      message: `the document has ${read.total} pages; this build edits at most ${MAX_PAGES}, and an edit of part of a document would be passed off as an edit of the document`,
+    };
+  }
+  const texts = read.pages.map((page) => page.text);
+  const joined = texts.join("\n").trim();
+  if (joined.length === 0) {
+    return {
+      ok: false,
+      code: "unreadable_pdf",
+      message:
+        "the document has no readable text layer (a scan has none); OCR it first, then edit",
+    };
+  }
+  if (joined.length > MAX_SOURCE_CHARS) {
+    return {
+      ok: false,
+      code: "input_too_long",
+      message: `the document's text is ${joined.length} characters; this build accepts at most ${MAX_SOURCE_CHARS}, and it does not cut a document to fit`,
+    };
+  }
+  if (signal?.aborted) {
+    return { ok: false, code: "aborted", message: "the run was cancelled" };
+  }
+  const model = await modelForRun(request);
+  if (!model.ok) {
+    return {
+      ok: false,
+      code: "model_not_available",
+      message: modelUnavailable(model.reason),
+    };
+  }
+  const source = texts
+    .map((text, index) => `Page ${index + 1}:\n${text}`)
+    .join("\n\n");
+  let raw: string;
+  try {
+    raw = await model.generator(
+      {
+        model: { id: LIXY_MINI.id },
+        system: editSystem(instructions),
+        user: source,
+        maxTokens: MAX_EDIT_TOKENS,
+      },
+      signal,
+    );
+  } catch (cause) {
+    if (signal?.aborted)
+      return { ok: false, code: "aborted", message: "the run was cancelled" };
+    const detail = cause instanceof Error ? cause.message : String(cause);
+    return {
+      ok: false,
+      code: "model_not_available",
+      message: `the local model stopped before it answered (${detail}), so no edit was made`,
+    };
+  }
+  const answer = normalizeText(raw);
+  const check = verifyEditPlan(answer, texts);
+  if (!check.ok) {
+    return {
+      ok: false,
+      code: check.code ?? "unverified_output",
+      message: `the text was not edited: ${check.reasons.join("; ")}`,
+    };
+  }
+  return {
+    ok: true,
+    text: answer,
+    pages: read.total,
+    characters: joined.length,
+    model: LIXY_MINI.id,
+  };
+};
+
 export type JsonReportRequest = {
   bytes: Uint8Array;
   signal?: AbortSignal;
@@ -3312,6 +3531,7 @@ const SUPPORTED_OPS = new Set([
   "smartSplitContent",
   "fillForm",
   "translateLayout",
+  "editTextAi",
 ]);
 
 // The report wording for every implemented op, checked at load: adding an op without
@@ -3332,6 +3552,7 @@ const WARNINGS: Record<string, string> = {
   smartSplitContent: "read into a split plan",
   fillForm: "placed on the form",
   translateLayout: "translated layout run against run",
+  editTextAi: "edited run against run",
 };
 
 for (const op of SUPPORTED_OPS) {
@@ -3538,6 +3759,24 @@ export const aiEngine: Engine = {
       result = await translateLayoutDocument({
         bytes: input.bytes,
         targetLanguage,
+        signal,
+      });
+    } else if (op === "editTextAi") {
+      const instructions = order.params?.instructions;
+      if (typeof instructions !== "string") {
+        return {
+          ok: false,
+          verified: false,
+          outputs: [],
+          error: {
+            code: "invalid_param",
+            message: `instructions must be ${MIN_INSTRUCTIONS}-${MAX_INSTRUCTIONS} characters`,
+          },
+        };
+      }
+      result = await editTextDocument({
+        bytes: input.bytes,
+        instructions,
         signal,
       });
     } else {
