@@ -1,6 +1,6 @@
 import registryJson from "../../data/capabilities.json" with { type: "json" };
 import { CONTRACT_VERSION, buildMenu, runTicket } from "../capabilities/contract.mjs";
-import type { RunStatus } from "../capabilities/contract.mjs";
+import type { Capability, Engine, RunStatus } from "../capabilities/contract.mjs";
 import { getRouteContext } from "../router/routeContext.ts";
 import { beginRequest, endRequest, gate, splitMixed } from "../router/runGate.ts";
 import type { GateRefusalReason } from "../router/runGate.ts";
@@ -30,6 +30,17 @@ export const ensureEngine = (): Promise<void> =>
     }),
   ]).then(() => undefined);
 
+/**
+ * The resolver the browser run path uses. Paid capabilities belong to the Pro
+ * pool, so the local engines never claim one: even if a caller reached a run
+ * without the gate, a paid service ends as unavailable instead of being
+ * answered by Mini.
+ */
+export const localResolveEngine = (
+  capability: Capability,
+): Engine | undefined =>
+  capability.tier === "pro" ? undefined : resolveEngine(capability);
+
 export type CapabilityOutcome = {
   status: RunStatus;
   ok: boolean;
@@ -47,6 +58,7 @@ export async function runCapability(
   capabilityId: string,
   params: Record<string, unknown>,
   provenance: string,
+  signal?: AbortSignal,
 ): Promise<CapabilityOutcome> {
   // The router is consulted before any work, with the plan and mode the app
   // holds. A refusal starts nothing and charges nothing.
@@ -60,6 +72,12 @@ export async function runCapability(
     };
   }
 
+  // Closing the request before the engine was even loaded means no work at all:
+  // nothing delivered, nothing charged.
+  if (signal?.aborted) {
+    return { status: "aborted", ok: false, outputs: [] };
+  }
+
   beginRequest(capabilityId);
   try {
     await ensureEngine();
@@ -68,11 +86,19 @@ export async function runCapability(
       goal: provenance,
       steps: [{ id: "s1", capabilityId, params, provenance }],
     };
-    const run = await runTicket(ticket, { menu: capabilityMenu, resolveEngine });
+    const run = await runTicket(ticket, {
+      menu: capabilityMenu,
+      resolveEngine: localResolveEngine,
+      signal,
+    });
+    // A run that failed, was cancelled or did not verify delivers nothing: the
+    // engine may still have produced bytes, and they are dropped here.
     const first = run.results[0]?.result;
-    const outputs = (first?.outputs ?? []).filter(
-      (item: unknown): item is Uint8Array => item instanceof Uint8Array,
-    );
+    const outputs = run.ok
+      ? (first?.outputs ?? []).filter(
+          (item: unknown): item is Uint8Array => item instanceof Uint8Array,
+        )
+      : [];
     const message =
       run.issues.length > 0
         ? run.issues.map((item: { message: string }) => item.message).join("; ")
@@ -85,7 +111,7 @@ export async function runCapability(
 
 export type MixedOutcome = {
   outcomes: { capabilityId: string; outcome: CapabilityOutcome }[];
-  /** The free work ran; the paid work was refused and nothing was charged. */
+  /** The free work ran; any paid part that did not verify is named. */
   message?: string;
 };
 
@@ -97,6 +123,7 @@ export type MixedOutcome = {
 export async function runMixedCapabilities(
   steps: { capabilityId: string; params: Record<string, unknown> }[],
   provenance: string,
+  signal?: AbortSignal,
 ): Promise<MixedOutcome> {
   const plan = splitMixed(
     steps.map((step) => step.capabilityId),
@@ -109,7 +136,10 @@ export async function runMixedCapabilities(
       .map(async (part) => {
         const step = steps.find((item) => item.capabilityId === part.capabilityId);
         if (!step) return;
-        ran.set(part.capabilityId, await runCapability(step.capabilityId, step.params, provenance));
+        ran.set(
+          part.capabilityId,
+          await runCapability(step.capabilityId, step.params, provenance, signal),
+        );
       }),
   );
 
@@ -141,11 +171,33 @@ export async function runMixedCapabilities(
     };
   });
 
-  const refusedPaid = plan.paid.filter((part) => part.decision.action === "refuse");
+  // Every paid part that did not come back verified is named, whether it was
+  // refused before it started or failed after: the free part is still delivered
+  // and the paid part is not charged.
+  const undeliveredPaid = plan.paid.filter((part) => {
+    const outcome = outcomes.find(
+      (item) => item.capabilityId === part.capabilityId,
+    )?.outcome;
+    return !outcome?.ok;
+  });
+  const freeDelivered = outcomes.filter(
+    (item) =>
+      item.outcome.ok &&
+      plan.free.some((part) => part.capabilityId === item.capabilityId),
+  ).length;
   const message =
-    refusedPaid.length > 0
-      ? `The paid part was not delivered and not charged: ${refusedPaid
-          .map((part) => part.capabilityId)
+    undeliveredPaid.length > 0
+      ? `The free part was delivered (${freeDelivered} of ${plan.free.length}). The paid part was not delivered and not charged: ${undeliveredPaid
+          .map((part) => {
+            const outcome = outcomes.find(
+              (item) => item.capabilityId === part.capabilityId,
+            )?.outcome;
+            const reason =
+              part.decision.action === "refuse"
+                ? part.decision.reason
+                : (outcome?.message ?? "no verified result");
+            return `${part.capabilityId} (${reason})`;
+          })
           .join(", ")}.`
       : undefined;
 

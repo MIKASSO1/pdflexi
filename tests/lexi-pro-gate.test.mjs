@@ -3,7 +3,14 @@
 // pin that no paid service is ever answered by Mini.
 import test from "node:test";
 import assert from "node:assert/strict";
-import { runCapability } from "../src/core/engines/setup.ts";
+import { PDFDocument } from "pdf-lib";
+import {
+  capabilityMenu,
+  ensureEngine,
+  localResolveEngine,
+  runCapability,
+  runMixedCapabilities,
+} from "../src/core/engines/setup.ts";
 import {
   PRO_UNAVAILABLE_MESSAGE,
   configurePro,
@@ -14,6 +21,7 @@ import {
 import {
   DUPLICATE_MESSAGE,
   beginRequest,
+  cancelRequest,
   endRequest,
   gate,
   resetInFlight,
@@ -24,9 +32,19 @@ import {
   resetRouteContext,
   setRouteContext,
 } from "../src/core/router/routeContext.ts";
+import {
+  registerEngine,
+  unregisterEngine,
+} from "../src/core/engines/registry.ts";
 
 const freeId = "merge";
 const proId = "summarize-contract";
+
+const makePdf = async (pages) => {
+  const doc = await PDFDocument.create();
+  for (let index = 0; index < pages; index += 1) doc.addPage([595, 842]);
+  return new Uint8Array(await doc.save());
+};
 
 const proOnServer = () => {
   resetRouteContext();
@@ -132,4 +150,132 @@ test("Pro metadata carries no file content and no document text", () => {
     "pageCount",
     "startedAt",
   ]);
+});
+
+test("no local engine claims a paid capability, even with an endpoint configured", async () => {
+  proOnServer();
+  configurePro("https://pro.invalid");
+  await ensureEngine();
+  assert.equal(
+    localResolveEngine(capabilityMenu.get(proId)),
+    undefined,
+    "the browser resolver must not hand a paid capability to Mini",
+  );
+  assert.equal(localResolveEngine(capabilityMenu.get(freeId))?.id, "pdf");
+
+  const outcome = await runCapability(
+    proId,
+    { files: [{ name: "a.pdf", bytes: await makePdf(1) }] },
+    "gate test",
+  );
+  assert.equal(outcome.ok, false);
+  assert.equal(
+    outcome.status,
+    "unavailable",
+    "with no Pro transport a paid capability cannot be answered at all",
+  );
+  assert.deepEqual(outcome.outputs, []);
+});
+
+test("a cancelled request stops being in flight and is never charged", () => {
+  resetRouteContext();
+  assert.equal(beginRequest(freeId), true);
+  assert.equal(gate(freeId, getRouteContext()).action, "refuse");
+
+  const cancelled = cancelRequest(freeId);
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(cancelled.charge, false);
+  assert.equal(gate(freeId, getRouteContext()).action, "run");
+  assert.equal(cancelRequest(freeId).cancelled, false);
+  endRequest(freeId);
+});
+
+test("closing a request before it starts delivers nothing", async () => {
+  resetRouteContext();
+  const controller = new AbortController();
+  controller.abort();
+
+  const outcome = await runCapability(
+    freeId,
+    { files: [{ name: "a.pdf", bytes: await makePdf(1) }] },
+    "gate test",
+    controller.signal,
+  );
+  assert.equal(outcome.status, "aborted");
+  assert.equal(outcome.ok, false);
+  assert.deepEqual(outcome.outputs, []);
+  assert.equal(
+    gate(freeId, getRouteContext()).action,
+    "run",
+    "a cancelled run leaves nothing behind that blocks the next one",
+  );
+});
+
+test("a mixed request delivers the free part and names the paid part it did not", async () => {
+  resetRouteContext();
+  const result = await runMixedCapabilities(
+    [
+      {
+        capabilityId: freeId,
+        params: {
+          files: [
+            { name: "a.pdf", bytes: await makePdf(1) },
+            { name: "b.pdf", bytes: await makePdf(1) },
+          ],
+        },
+      },
+      {
+        capabilityId: proId,
+        params: { files: [{ name: "a.pdf", bytes: await makePdf(1) }] },
+      },
+    ],
+    "gate test",
+  );
+
+  const free = result.outcomes.find((item) => item.capabilityId === freeId);
+  const paid = result.outcomes.find((item) => item.capabilityId === proId);
+  assert.equal(free?.outcome.ok, true);
+  assert.ok((free?.outcome.outputs.length ?? 0) > 0);
+  assert.equal(paid?.outcome.ok, false);
+  assert.deepEqual(paid?.outcome.outputs, []);
+  assert.match(result.message ?? "", /free part was delivered \(1 of 1\)/);
+  assert.match(result.message ?? "", new RegExp(proId));
+  assert.match(result.message ?? "", /upgrade_required/);
+});
+
+test("a run that does not verify delivers no bytes", async () => {
+  resetRouteContext();
+  const { pdfEngine } = await import("../src/core/engines/pdfEngine.ts");
+  unregisterEngine("pdf");
+  registerEngine({
+    id: "pdf",
+    supports: (capability) => capability.id === freeId,
+    execute: async () => ({
+      ok: true,
+      verified: false,
+      outputs: [new Uint8Array([1, 2, 3])],
+    }),
+  });
+  try {
+    const outcome = await runCapability(
+      freeId,
+      {
+        files: [
+          { name: "a.pdf", bytes: await makePdf(1) },
+          { name: "b.pdf", bytes: await makePdf(1) },
+        ],
+      },
+      "gate test",
+    );
+    assert.equal(outcome.ok, false);
+    assert.equal(outcome.status, "unverified");
+    assert.deepEqual(
+      outcome.outputs,
+      [],
+      "an unverified result is never handed to the caller",
+    );
+  } finally {
+    unregisterEngine("pdf");
+    registerEngine(pdfEngine);
+  }
 });

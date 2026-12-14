@@ -39,6 +39,23 @@ export function resetInFlight(): void {
   inFlight.clear();
 }
 
+export type CancelOutcome = {
+  /** True when a request was actually running and is now cancelled. */
+  cancelled: boolean;
+  /** A cancelled request is never billed. */
+  charge: false;
+};
+
+/**
+ * Cancelling happens before delivery, so it is the same as never starting: the
+ * request stops being in flight and nothing is charged. Callers also abort the
+ * signal they handed to `runCapability`; this clears the duplicate guard even
+ * when the run path has already unwound.
+ */
+export function cancelRequest(capabilityId: string): CancelOutcome {
+  return { cancelled: inFlight.delete(capabilityId), charge: false };
+}
+
 /**
  * The single door to a run. A paid service is never answered by Mini: when the
  * Pro pool is not configured, the refusal says so and nothing is delivered.

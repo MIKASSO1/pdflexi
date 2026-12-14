@@ -63,19 +63,34 @@ the browser tab; 8 GB is only the floor at which it starts at all.
 
 `src/core/router/runGate.ts` is the only door to a run, and
 `runCapability()` in `src/core/engines/setup.ts` goes through it before any
-engine is loaded. It adds the two facts the router cannot know:
+engine is loaded. It adds the facts the router cannot know:
 
 - **Pro availability.** `src/core/engines/proEngine.ts` holds the endpoint. No
   endpoint is configured in this build, so every paid request is refused as
-  `pro_unavailable`, delivered nothing, charged nothing. Mini never answers a
-  paid service, even though the local engine still contains those
-  implementations for the future Pro runtime.
+  `pro_unavailable`, delivered nothing, charged nothing.
+- **No local answer for a paid service.** The browser run path resolves engines
+  through `localResolveEngine()`, which returns `undefined` for every
+  `tier: "pro"` capability. The Pro implementations still sit in the local
+  engine for the future runtime, but no browser path can claim one: a paid
+  request that somehow reached a run without the gate ends `unavailable` with
+  no output rather than being answered by Mini.
 - **Duplicates.** A second identical request while one is in flight is refused;
   the id is added on start and removed in `finally`.
+- **Cancel.** `cancelRequest(id)` clears the in-flight entry and reports
+  `charge: false`; the caller also aborts the `AbortSignal` handed to
+  `runCapability()`, which returns `aborted` with no output and charges nothing.
+  A signal already aborted before the engine loads does no work at all.
+
+A run that ends `failed`, `unverified` or `aborted` delivers no bytes even when
+the engine produced some: `runCapability()` returns `outputs: []` unless the run
+is `ok`, so a result that failed its verifier is never handed to the caller.
 
 `runMixedCapabilities()` splits one message into its free and paid parts before
-anything runs. The free part is delivered whatever happens to the paid part; a
-refused or failed paid part is named in the message and is not charged.
+anything runs. The free part is delivered whatever happens to the paid part; the
+message says how many free parts were delivered and names every paid part that
+was not, with its reason — `upgrade_required`, `pro_unavailable`,
+`verification_failed` or the engine's own error. Nothing is charged for a paid
+part that was not delivered.
 
 ## Privacy
 
