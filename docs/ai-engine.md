@@ -1,11 +1,12 @@
 # The ai engine
 
-Status: batch 5. Eleven operations are implemented — `summarize-contract`,
+Status: batch 6. Thirteen operations are implemented — `summarize-contract`,
 `simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals`, `invoice-excel`,
-`bank-statement-excel`, `extract-tables-ai`, `redact-ai`, `chat-pdf` and `generate-quiz` —
+`bank-statement-excel`, `extract-tables-ai`, `redact-ai`, `chat-pdf`, `generate-quiz`,
+`compare-contracts` and `smart-split-content` —
 and they share one run path.
 The contract declares 15 AI capabilities (`requiresAi: true`); `aiEngine.supports()`
-answers exactly these eleven, so the remaining 4 stay bound to `engine: "ai"` and report
+answers exactly these thirteen, so the remaining 2 stay bound to `engine: "ai"` and report
 `unavailable`.
 
 ## Where it runs
@@ -251,6 +252,28 @@ be measured without a second model — whether a risk is material, whether a doc
 genuinely forged — is not checked here and is not claimed anywhere in the product; the
 forgery report says so in its own disclaimer field.
 
+`compare-contracts` and `smart-split-content` (batch 6) are paid work the same way: the
+contract marks both `tier: "pro"`, no browser resolver hands either to a local engine, and
+with no Pro endpoint configured the gate refuses them as `pro_unavailable` before any page
+is read. The engine code exists so the Pro pool has one implementation to call.
+
+- `compare-contracts` takes two to five files, carries all of them in one labelled prompt
+  (`Document 1 — name`, `Document 2 — name`, …), and answers in one JSON report:
+  `{"differences":[{"document","quote","topic"}]}`. Each difference must quote the
+  document it names, the quote must be printed there word for word, the topic must state
+  no number or date the documents lack, and at least one difference is required — a
+  comparison that names nothing is refused, not shipped as "identical".
+- `smart-split-content` takes one file and answers in one JSON plan:
+  `{"parts":[{"title","from","to","quote"}]}`, 2 to 20 parts. The parts must cover the
+  document from page 1 to the last page with no page in two parts and none skipped; each
+  part quotes a run printed on its first page, and the title states no number or date the
+  document lacks. A plan that drops pages is refused whole, because a split that passes
+  off part of a document as the whole is worse than no split.
+- A comparison caps the documents' combined text at 24,000 characters
+  (`MAX_COMPARE_CHARS`) and 12,000 per document; a document is never cut to fit, the run
+  is refused. The split keeps the shared caps (20 pages, 12,000 characters) with a
+  4,000-token output budget (`MAX_SPLIT_TOKENS`).
+
 ## Limits of this batch
 
 - The UI is not wired: no screen calls these capabilities yet, so in the app today a run
@@ -260,8 +283,9 @@ forgery report says so in its own disclaimer field.
 - Five AI operations are implemented as reports — `summarize-contract`,
   `simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals` — two as row readers,
   `invoice-excel` and `bank-statement-excel`, two as table/redaction tasks,
-  `extract-tables-ai` and `redact-ai`, and two as paid answer/quiz tasks, `chat-pdf` and
-  `generate-quiz`. The contract declares 15, so 4 remain and report `unavailable`.
+  `extract-tables-ai` and `redact-ai`, two as paid answer/quiz tasks, `chat-pdf` and
+  `generate-quiz`, and two as paid comparison/split tasks, `compare-contracts` and
+  `smart-split-content`. The contract declares 15, so 2 remain and report `unavailable`.
 - A scanned PDF has no text layer, so it is refused; OCR it first (`ocr` is implemented).
 - The page cap (20) and the text cap (12,000 characters) are constants in
   `aiEngine.ts`, shared by all eleven tasks. The row tasks add two of their own: at most
