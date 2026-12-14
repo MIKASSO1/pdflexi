@@ -111,8 +111,26 @@ HF Inference Endpoints running Qwen 7B quantised behind a single HTTPS endpoint.
 - Local mode is not a fallback for a sleeping server: both are Pro, and the
   router picks neither behind the user's back.
 
-No provider account was opened and no endpoint exists yet. The router models the
-wake budget; the deployment is a later step.
+No provider account was opened by the agent and no key is stored anywhere. The
+Modal Starter seam is now wired, and pointing it at a deployment is the owner's
+one paste:
+
+## The Modal Starter seam (wired, awaiting the owner's URL)
+
+- Env var: `VITE_MODAL_ENDPOINT_URL` (Vite build), or `MODAL_ENDPOINT_URL` for a
+  non-Vite runner. Set it to the Modal web-endpoint URL at build time, or call
+  `configurePro(url)` at runtime.
+- What goes in it: only the public endpoint URL Modal gives you, such as
+  `https://<workspace>--<app-name>-serve.modal.run`. That URL is not a secret.
+- What never goes in code, the repo or chat: the Modal token. It stays
+  server-side of that endpoint (Modal authenticates it); the app only ever
+  speaks HTTPS to the URL.
+- Until a valid `https://` URL is set, `proEndpoint()` returns null,
+  `proAvailability()` is `unavailable`, and every paid request is refused with
+  `pro_unavailable` — no charge, no delivery. A placeholder like
+  `{{vault.NAME}}`, a non-https URL or junk is treated as unset.
+- The gate test in `tests/modal-starter-seam.test.mjs` proves both sides: refused
+  while unset, allowed through to the `pro` engine once configured.
 
 ## Pricing proposal — not applied
 
