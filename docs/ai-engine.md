@@ -1,13 +1,14 @@
 # The ai engine
 
-Status: batch 6. Thirteen operations are implemented — `summarize-contract`,
-`simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals`, `invoice-excel`,
-`bank-statement-excel`, `extract-tables-ai`, `redact-ai`, `chat-pdf`, `generate-quiz`,
-`compare-contracts` and `smart-split-content` —
+Status: batch 7. All fifteen operations the contract declares are implemented —
+`summarize-contract`, `simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals`,
+`invoice-excel`, `bank-statement-excel`, `extract-tables-ai`, `redact-ai`, `chat-pdf`,
+`generate-quiz`, `compare-contracts`, `smart-split-content`, `fill-form` and
+`translate-layout` —
 and they share one run path.
 The contract declares 15 AI capabilities (`requiresAi: true`); `aiEngine.supports()`
-answers exactly these thirteen, so the remaining 2 stay bound to `engine: "ai"` and report
-`unavailable`.
+answers exactly these fifteen, so none stay bound to `engine: "ai"` without an
+implementation.
 
 ## Where it runs
 
@@ -274,21 +275,44 @@ is read. The engine code exists so the Pro pool has one implementation to call.
   is refused. The split keeps the shared caps (20 pages, 12,000 characters) with a
   4,000-token output budget (`MAX_SPLIT_TOKENS`).
 
+`fill-form` and `translate-layout` (batch 7) are the last two paid capabilities, and with
+them every AI capability the contract declares has an implementation:
+
+- `fill-form` takes one form and a `fields` record of names and values. The model never
+  writes a value: its one job is to place each field the person named, returning
+  `{"fields":[{"name","page","label"}]}` where `label` is the printed words next to the
+  field. Every requested name must be placed exactly once, a label must be printed on the
+  page it names (a one- or two-word rule of its own, since form labels are short), and a
+  field the plan could not place is refused rather than filled blind. The report carries
+  the person's own values against verified labels.
+- `translate-layout` takes one document and a `targetLanguage` tag. The model returns
+  `{"blocks":[{"page","quote","translation"}]}`; every block quotes a run printed on the
+  page it names, every page with text must carry at least one block, and every number in a
+  translation must be printed on that page. The sentence checks that guard a summary do not
+  fit a translation (another script, translated month names), so numbers are the rule kept.
+  No layout-preserving PDF renderer is built, so the contract declares `json` output for
+  this capability; rendering the translated PDF is a later step, not a claim made here.
+- `fill-form` keeps a 2,000-token output budget (`MAX_FORM_TOKENS`) with 1-40 fields,
+  names up to 100 characters and values up to 200; `translate-layout` keeps 6,000
+  (`MAX_TRANSLATE_TOKENS`) with at most 200 blocks.
+
 ## Limits of this batch
 
 - The UI is not wired: no screen calls these capabilities yet, so in the app today a run
   fails with `model_not_available` until a host passes a consent hook and a generator.
-- `chat-pdf` and `generate-quiz` run through the same path but are paid: with no Pro
-  endpoint they never start. Their tests prove the engine and the gate, not a live model.
+- `chat-pdf`, `generate-quiz`, `compare-contracts`, `smart-split-content`, `fill-form`
+  and `translate-layout` run through the same path but are paid: with no Pro endpoint
+  they never start. Their tests prove the engine and the gate, not a live model.
 - Five AI operations are implemented as reports — `summarize-contract`,
   `simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals` — two as row readers,
   `invoice-excel` and `bank-statement-excel`, two as table/redaction tasks,
   `extract-tables-ai` and `redact-ai`, two as paid answer/quiz tasks, `chat-pdf` and
   `generate-quiz`, and two as paid comparison/split tasks, `compare-contracts` and
-  `smart-split-content`. The contract declares 15, so 2 remain and report `unavailable`.
+  `smart-split-content`. The contract declares 15, so none remain without an
+  implementation.
 - A scanned PDF has no text layer, so it is refused; OCR it first (`ocr` is implemented).
 - The page cap (20) and the text cap (12,000 characters) are constants in
-  `aiEngine.ts`, shared by all eleven tasks. The row tasks add two of their own: at most
+  `aiEngine.ts`, shared by all fifteen tasks. The row tasks add two of their own: at most
   40 rows (`row_limit_exceeded`) and a 3,000-token output budget (`MAX_ROWS_TOKENS`);
   `extract-tables-ai` keeps 4,000 (`MAX_TABLES_TOKENS`) with 25 rows and 8 columns;
   `redact-ai` keeps 800 (`MAX_REDACTIONS_TOKENS`) with 100 phrases; `chat-pdf` keeps 400

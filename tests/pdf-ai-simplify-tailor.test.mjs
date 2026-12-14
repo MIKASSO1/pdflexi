@@ -134,7 +134,7 @@ test("simplify-text and tailor-cv each require exactly one file, measured from t
   }
 });
 
-test("the ai engine answers exactly the thirteen implemented operations, counted from the menu", () => {
+test("the ai engine answers exactly the fifteen implemented operations, counted from the menu", () => {
   const aiCapabilities = [...menu.values()].filter(
     (capability) => capability.requiresAi === true,
   );
@@ -152,6 +152,7 @@ test("the ai engine answers exactly the thirteen implemented operations, counted
     "compare-contracts",
     "contract-risks",
     "extract-tables-ai",
+    "fill-form",
     "forgery-signals",
     "generate-quiz",
     "invoice-excel",
@@ -160,15 +161,16 @@ test("the ai engine answers exactly the thirteen implemented operations, counted
     "smart-split-content",
     "summarize-contract",
     "tailor-cv",
+    "translate-layout",
   ]);
   assert.equal(
     unsupported.length,
     aiCapabilities.length - supported.length,
     "every other AI capability stays unsupported",
   );
-  // Batch 6 answers compare-contracts and smart-split-content as well, so the two ids that
-  // were counted here as unsupported are answered now; nothing else about this count changed.
-  assert.equal(unsupported.length, 2);
+  // Batch 7 answers fill-form and translate-layout, so every AI capability the
+  // contract declares now has an implementation behind the same run path.
+  assert.equal(unsupported.length, 0);
 });
 
 test("a kid-level simplification of the lease is accepted and returned as one text output", async () => {

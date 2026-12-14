@@ -318,6 +318,7 @@ test("the ai engine answers the operations it implements, and no others", () => 
   assert.equal(aiEngine.supports(menu.get("tailor-cv")), true);
   assert.equal(aiEngine.supports(menu.get("chat-pdf")), true);
   assert.equal(aiEngine.supports(menu.get("generate-quiz")), true);
-  assert.equal(aiEngine.supports(menu.get("translate-layout")), false);
+  assert.equal(aiEngine.supports(menu.get("translate-layout")), true);
+  assert.equal(aiEngine.supports(menu.get("fill-form")), true);
   assert.equal(aiEngine.supports(menu.get("merge")), false);
 });
