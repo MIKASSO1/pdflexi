@@ -45,10 +45,44 @@ costs the user nothing.
 ## Modes
 
 `server` = the serverless Pro pool, for any device. `local` = Pro on the user's
-own machine, file never leaves the device, and only offered when the device
-measures strong (8 GB memory and 8 cores, the floor Qwen 7B quantised needs).
-A device that cannot be measured is left on the choice it made rather than being
-downgraded on a guess.
+own machine, file never leaves the device.
+
+Device tiers, measured from `navigator.deviceMemory` and `hardwareConcurrency`:
+
+| Tier       | Measured as                 | Local mode                                                                    |
+| ---------- | --------------------------- | ----------------------------------------------------------------------------- |
+| strong     | 16 GB and 8 cores, or more  | runs on the device                                                            |
+| borderline | 8-16 GB with 8 cores        | runs, warns it may be slow, offers Switch to Server                           |
+| weak       | under 8 GB or under 8 cores | refused `device_too_weak`, Switch to Server only                              |
+| unknown    | browser hides the value     | never strong, picker starts on Server; Local is allowed with the same warning |
+
+16 GB is the strong floor because Qwen 7B quantised needs the headroom next to
+the browser tab; 8 GB is only the floor at which it starts at all.
+
+## The run gate
+
+`src/core/router/runGate.ts` is the only door to a run, and
+`runCapability()` in `src/core/engines/setup.ts` goes through it before any
+engine is loaded. It adds the two facts the router cannot know:
+
+- **Pro availability.** `src/core/engines/proEngine.ts` holds the endpoint. No
+  endpoint is configured in this build, so every paid request is refused as
+  `pro_unavailable`, delivered nothing, charged nothing. Mini never answers a
+  paid service, even though the local engine still contains those
+  implementations for the future Pro runtime.
+- **Duplicates.** A second identical request while one is in flight is refused;
+  the id is added on start and removed in `finally`.
+
+`runMixedCapabilities()` splits one message into its free and paid parts before
+anything runs. The free part is delivered whatever happens to the paid part; a
+refused or failed paid part is named in the message and is not charged.
+
+## Privacy
+
+What may leave the machine for a Pro run, and what may be logged, is exactly
+`ProRunMetadata`: service id, page count, start time. Never file content, never
+extracted text. The caller hands a copy of the bytes; the original is never
+modified.
 
 ## Serverless, not a fixed server
 

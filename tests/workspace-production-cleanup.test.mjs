@@ -154,7 +154,10 @@ test("local and free modes are untouched", () => {
   const composer = read("src/features/workspace/WorkspaceComposer.tsx");
   assert.match(composer, /<ChatModeSelect/);
   const picker = read("src/features/chat/ChatModeSelect.tsx");
-  assert.match(picker, /next === "local" \? LOCAL_NOTICE : null/);
+  assert.match(
+    picker,
+    /setNotice\(tier === "strong" \? LOCAL_NOTICE : SLOW_DEVICE_MESSAGE\)/,
+  );
 });
 
 test("the free guest path gained no sign-in requirement", () => {
