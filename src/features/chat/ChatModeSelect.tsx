@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
-import { WEAK_DEVICE_MESSAGE, deviceTierOf } from "../../core/router/lexiRouter";
+import { SLOW_DEVICE_MESSAGE, WEAK_DEVICE_MESSAGE, deviceTierOf } from "../../core/router/lexiRouter";
 import type { DeviceTier } from "../../core/router/lexiRouter";
+import { setRouteContext } from "../../core/router/routeContext";
 
 // Both modes are always on screen: one is selected, the other is one tap away.
 // The picker never starts work itself — it hands the chosen mode to the router,
@@ -52,6 +53,12 @@ export function ChatModeSelect({
   const selected = mode ?? ownMode;
   const tier = device ?? measureDevice();
 
+  // The router reads this context; the picker is the only thing that writes the
+  // mode and the measured device, so both stay in step with what is on screen.
+  useEffect(() => {
+    setRouteContext({ plan: isProPlan ? "pro" : "free", mode: selected, device: tier });
+  }, [isProPlan, selected, tier]);
+
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(null), 7000);
@@ -61,7 +68,8 @@ export function ChatModeSelect({
   const commit = (next: ChatMode) => {
     setOwnMode(next);
     onModeChange?.(next);
-    setNotice(next === "local" ? LOCAL_NOTICE : null);
+    if (next !== "local") setNotice(null);
+    else setNotice(tier === "strong" ? LOCAL_NOTICE : SLOW_DEVICE_MESSAGE);
   };
 
   const pick = (next: ChatMode) => {
@@ -164,7 +172,7 @@ export function ChatModeSelect({
           }}
         >
           {notice}
-          {notice === WEAK_DEVICE_MESSAGE && (
+          {(notice === WEAK_DEVICE_MESSAGE || notice === SLOW_DEVICE_MESSAGE) && (
             <button
               type="button"
               onClick={() => commit("server")}

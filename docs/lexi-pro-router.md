@@ -45,10 +45,59 @@ costs the user nothing.
 ## Modes
 
 `server` = the serverless Pro pool, for any device. `local` = Pro on the user's
-own machine, file never leaves the device, and only offered when the device
-measures strong (8 GB memory and 8 cores, the floor Qwen 7B quantised needs).
-A device that cannot be measured is left on the choice it made rather than being
-downgraded on a guess.
+own machine, file never leaves the device.
+
+Device tiers, measured from `navigator.deviceMemory` and `hardwareConcurrency`:
+
+| Tier       | Measured as                 | Local mode                                                                    |
+| ---------- | --------------------------- | ----------------------------------------------------------------------------- |
+| strong     | 16 GB and 8 cores, or more  | runs on the device                                                            |
+| borderline | 8-16 GB with 8 cores        | runs, warns it may be slow, offers Switch to Server                           |
+| weak       | under 8 GB or under 8 cores | refused `device_too_weak`, Switch to Server only                              |
+| unknown    | browser hides the value     | never strong, picker starts on Server; Local is allowed with the same warning |
+
+16 GB is the strong floor because Qwen 7B quantised needs the headroom next to
+the browser tab; 8 GB is only the floor at which it starts at all.
+
+## The run gate
+
+`src/core/router/runGate.ts` is the only door to a run, and
+`runCapability()` in `src/core/engines/setup.ts` goes through it before any
+engine is loaded. It adds the facts the router cannot know:
+
+- **Pro availability.** `src/core/engines/proEngine.ts` holds the endpoint. No
+  endpoint is configured in this build, so every paid request is refused as
+  `pro_unavailable`, delivered nothing, charged nothing.
+- **No local answer for a paid service.** The browser run path resolves engines
+  through `localResolveEngine()`, which returns `undefined` for every
+  `tier: "pro"` capability. The Pro implementations still sit in the local
+  engine for the future runtime, but no browser path can claim one: a paid
+  request that somehow reached a run without the gate ends `unavailable` with
+  no output rather than being answered by Mini.
+- **Duplicates.** A second identical request while one is in flight is refused;
+  the id is added on start and removed in `finally`.
+- **Cancel.** `cancelRequest(id)` clears the in-flight entry and reports
+  `charge: false`; the caller also aborts the `AbortSignal` handed to
+  `runCapability()`, which returns `aborted` with no output and charges nothing.
+  A signal already aborted before the engine loads does no work at all.
+
+A run that ends `failed`, `unverified` or `aborted` delivers no bytes even when
+the engine produced some: `runCapability()` returns `outputs: []` unless the run
+is `ok`, so a result that failed its verifier is never handed to the caller.
+
+`runMixedCapabilities()` splits one message into its free and paid parts before
+anything runs. The free part is delivered whatever happens to the paid part; the
+message says how many free parts were delivered and names every paid part that
+was not, with its reason — `upgrade_required`, `pro_unavailable`,
+`verification_failed` or the engine's own error. Nothing is charged for a paid
+part that was not delivered.
+
+## Privacy
+
+What may leave the machine for a Pro run, and what may be logged, is exactly
+`ProRunMetadata`: service id, page count, start time. Never file content, never
+extracted text. The caller hands a copy of the bytes; the original is never
+modified.
 
 ## Serverless, not a fixed server
 

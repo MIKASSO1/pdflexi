@@ -4,6 +4,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  SLOW_DEVICE_MESSAGE,
   WEAK_DEVICE_MESSAGE,
   WAKE_MESSAGE,
   freeServiceIds,
@@ -26,6 +27,7 @@ test("a free service runs on Mini in the browser for a free account", () => {
     location: "browser",
     charge: false,
     wake: false,
+    slow: false,
     message: null,
   });
 });
@@ -212,9 +214,43 @@ test("the catalogue still splits into 25 free and 16 paid services", () => {
   assert.equal(tierOf("not-a-tool"), null);
 });
 
-test("a weak device is measured, and an unmeasurable one is left alone", () => {
-  assert.equal(deviceTierOf({ memoryGB: 8, cores: 8 }), "strong");
+test("a device is strong only at 16 GB and 8 cores, and unmeasured is never strong", () => {
+  assert.equal(deviceTierOf({ memoryGB: 16, cores: 8 }), "strong");
+  assert.equal(deviceTierOf({ memoryGB: 32, cores: 12 }), "strong");
+  assert.equal(deviceTierOf({ memoryGB: 8, cores: 8 }), "borderline");
+  assert.equal(deviceTierOf({ memoryGB: 15, cores: 8 }), "borderline");
   assert.equal(deviceTierOf({ memoryGB: 4, cores: 8 }), "weak");
-  assert.equal(deviceTierOf({ memoryGB: 8, cores: 4 }), "weak");
-  assert.equal(deviceTierOf({}), "strong");
+  assert.equal(deviceTierOf({ memoryGB: 16, cores: 4 }), "weak");
+  assert.equal(deviceTierOf({}), "unknown");
+  assert.equal(deviceTierOf({ memoryGB: 32 }), "unknown");
+});
+
+test("a borderline device may run Local, is told it may be slow, and can switch", () => {
+  const decision = route({
+    capabilityId: proId,
+    plan: "pro",
+    mode: "local",
+    device: "borderline",
+  });
+  assert.equal(decision.action, "run");
+  assert.equal(decision.location, "device");
+  assert.equal(decision.slow, true);
+  assert.equal(decision.message, SLOW_DEVICE_MESSAGE);
+});
+
+test("an unmeasured device is offered Server by default and warned if it insists on Local", () => {
+  const asChosen = route({ capabilityId: proId, plan: "pro", mode: "local" });
+  assert.equal(asChosen.action, "run");
+  assert.equal(asChosen.slow, true);
+
+  // The picker's own default is Server, so an unmeasured device costs nothing.
+  const byDefault = route({
+    capabilityId: proId,
+    plan: "pro",
+    mode: "server",
+    device: "unknown",
+  });
+  assert.equal(byDefault.action, "run");
+  assert.equal(byDefault.location, "cloud");
+  assert.equal(byDefault.slow, false);
 });
