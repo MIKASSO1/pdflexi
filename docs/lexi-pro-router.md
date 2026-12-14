@@ -132,6 +132,19 @@ one paste:
 - The gate test in `tests/modal-starter-seam.test.mjs` proves both sides: refused
   while unset, allowed through to the `pro` engine once configured.
 
+## The server: `modal_app.py` (in the repo root, deploy from your machine)
+
+- `modal deploy modal_app.py` serves Qwen2.5-7B-Instruct on one A10G with vLLM,
+  behind `POST /run` with `{model:{id}, system, user, maxTokens}` and
+  `{"text": "..."}` out, plus `GET /healthz`.
+- The reply `{text}` is exactly the shape `proEngine.ts` verifies; the client
+  re-checks every quote against the pages, so a wrong answer is refused, not
+  shown.
+- No token or key is in the file: Modal authenticates the deployment to your
+  account, and the public URL is the only value the app needs.
+- `modal deploy` (not `modal serve`) gives a persistent URL that survives
+  restarts; `modal serve` is a dev tunnel that changes every run.
+
 ## Pricing proposal — not applied
 
 Review Mode is planned as Pro only. Free keeps the 25 services and the greeter.
