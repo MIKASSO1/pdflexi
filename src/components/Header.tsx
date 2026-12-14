@@ -43,7 +43,7 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
   return (
     <div className="headerFixed siteTopBar" style={{ height: "57px", boxSizing: "border-box", display: "flex", justifyContent: "space-between", alignItems: "center", gap: "12px", padding: "0 16px", background: headerBg, borderBottom: `1px solid ${headerBorder}`, position: "fixed", top: 0, left: "280px", right: "56px", zIndex: 100, fontFamily: "'Inter',sans-serif", letterSpacing: "-0.01em" }}>
       <div style={{ display: "flex", alignItems: "center", flexShrink: 0 }}>
-        <button onClick={() => setMobileMenuOpen(true)} aria-label="Menu" style={{ width: "40px", height: "40px", borderRadius: "8px", background: "transparent", border: "none", cursor: "pointer", display: "grid", placeItems: "center" }} className="hamburgerBtn">
+        <button onClick={() => { setCircleOpen(false); setMobileMenuOpen(true); }} aria-label="Menu" style={{ width: "40px", height: "40px", borderRadius: "8px", background: "transparent", border: "none", cursor: "pointer", display: "grid", placeItems: "center" }} className="hamburgerBtn">
           <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke={headerText} strokeWidth="1.5" strokeLinecap="round"><path d="M4 6h16" /><path d="M4 12h16" /><path d="M4 18h16" /></svg>
         </button>
       </div>
@@ -112,7 +112,7 @@ export default function Header({ isSun, isCanvasSun, setTheme, headerBg, headerB
         ) : null}
         {circleOpen && (<div onClick={() => setCircleOpen(false)} style={{ position: "fixed", inset: 0, zIndex: 190, background: "transparent" }} />)}
         <div className="mobileCircleWrap" style={{ position: "relative", zIndex: 192, flexShrink: 0 }}>
-          <button onClick={() => setCircleOpen(!circleOpen)} aria-label="Tools" style={{ width: "34px", height: "34px", borderRadius: "999px", background: "#FFFFFF", border: "1.5px solid #2563EB", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2.5px", flexShrink: 0, padding: 0 }}>
+          <button onClick={() => { setMobileMenuOpen(false); setCircleOpen(!circleOpen); }} aria-label="Tools" style={{ width: "34px", height: "34px", borderRadius: "999px", background: "#FFFFFF", border: "1.5px solid #2563EB", cursor: "pointer", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: "2.5px", flexShrink: 0, padding: 0 }}>
             <span style={{ width: "4px", height: "4px", borderRadius: "999px", background: "#2563EB" }} />
             <span style={{ width: "4px", height: "4px", borderRadius: "999px", background: "#2563EB" }} />
             <span style={{ width: "4px", height: "4px", borderRadius: "999px", background: "#2563EB" }} />
