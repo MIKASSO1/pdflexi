@@ -92,12 +92,15 @@ test("summarize-contract is bound to the ai engine with exactly one file", () =>
     "a summary order without a file is rejected",
   );
 
-  const other = menu.get("chat-pdf");
-  assert.equal(
-    other.params.files,
-    undefined,
-    "no other ai capability gained a file input",
-  );
+  // Batch 5: a question about a document needs the document, and so does a quiz.
+  for (const id of ["chat-pdf", "generate-quiz"]) {
+    const added = menu.get(id);
+    assert.deepEqual(
+      added.params.files,
+      menu.get("summarize-contract").params.files,
+      `${id} reads exactly one file`,
+    );
+  }
 });
 
 test("a three-sentence summary quoting the lease is accepted and returned as one text output", async () => {
@@ -309,11 +312,12 @@ test("a buffer written during summarising is reported as input_mutated", async (
   assert.equal(result.code, "input_mutated");
 });
 
-test("the ai engine answers summarising, simplifying and tailoring, and nothing else", () => {
+test("the ai engine answers the operations it implements, and no others", () => {
   assert.equal(aiEngine.supports(menu.get("summarize-contract")), true);
   assert.equal(aiEngine.supports(menu.get("simplify-text")), true);
   assert.equal(aiEngine.supports(menu.get("tailor-cv")), true);
-  assert.equal(aiEngine.supports(menu.get("chat-pdf")), false);
+  assert.equal(aiEngine.supports(menu.get("chat-pdf")), true);
+  assert.equal(aiEngine.supports(menu.get("generate-quiz")), true);
   assert.equal(aiEngine.supports(menu.get("translate-layout")), false);
   assert.equal(aiEngine.supports(menu.get("merge")), false);
 });

@@ -41,6 +41,17 @@ export const MAX_TABLE_COLUMNS = 8;
 const MAX_REDACTIONS_TOKENS = 800;
 export const MAX_REDACTIONS = 100;
 export const MIN_REDACTION_CHARS = 3;
+// A chat answer is short by contract, and a quiz is one card per fact: both get their own
+// output budget, and both are capped so a cut-off answer is refused rather than shipped.
+const MAX_ANSWER_TOKENS = 400;
+export const MAX_ANSWER_SENTENCES = 6;
+const MAX_QUIZ_TOKENS = 6000;
+export const MIN_QUIZ_CARDS = 3;
+export const MAX_QUIZ_CARDS = 50;
+export const DEFAULT_QUIZ_CARDS = 10;
+// What the model is told to reply when the document does not answer the question. A
+// refusal is a valid answer: it invents nothing, so it passes verification as it stands.
+export const NOT_IN_DOCUMENT = "The document does not say.";
 const MIN_SENTENCES = 3;
 const MAX_SENTENCES = 8;
 
@@ -665,6 +676,28 @@ const redactSystem = (instructions: string) =>
     "Name each phrase as one printed run. A phrase that is only part of a longer printed line is refused, because removing it would remove that line too: name the whole printed run, or leave the phrase out.",
     `At most ${MAX_REDACTIONS} phrases in one answer. If more are needed, reply with {} rather than with part of the list.`,
     "Use only text written in the document: no invented phrase, and no page that does not carry it.",
+  ].join(" ");
+
+const chatSystem = (question: string) =>
+  [
+    "You answer one question about one document for the person whose document it is.",
+    `The question: ${question}`,
+    `Reply with one answer of at most ${MAX_ANSWER_SENTENCES} sentences, in the same language as the document.`,
+    "Answer only from the text printed in the document: no outside knowledge, no invented name, number or date.",
+    "Quote the passage you answer from, word for word between double quotes; a passage that is not printed in the document is refused, and an answer that quotes nothing is refused.",
+    `If the document does not answer the question, reply with exactly: ${NOT_IN_DOCUMENT}`,
+  ].join(" ");
+
+const quizSystem = (count: number) =>
+  [
+    "You turn one document into study cards for the person whose document it is.",
+    `Write up to ${count} cards, and no fewer than ${MIN_QUIZ_CARDS}.`,
+    'Reply with only a JSON object of this shape: {"cards":[{"question":"...","answer":"...","page":1,"quote":"..."}]}.',
+    "question is one question the document answers, ending in a question mark, and no two cards ask the same question.",
+    "answer is the short answer the document gives, in the same language as the document, and it states no number or date the document does not contain.",
+    "quote is the run of words the card is built on, copied exactly as printed, at least three words long, and page is the 1-based page that run is printed on; a quote not printed on the page it names is refused.",
+    `At most ${MAX_QUIZ_CARDS} cards in one answer. If fewer facts are printed, reply with fewer cards rather than with cards the document does not support.`,
+    "Use only text written in the document: no invented card, no outside knowledge.",
   ].join(" ");
 
 // What a number token on a page states. A single separator before three digits ("1.234",
@@ -1648,6 +1681,172 @@ const loadLocalGenerator = async (
   }
 };
 
+// One answer to one question, checked the only way a single model can be checked: it
+// must quote the document, and the quote must be printed there. The sentences around the
+// quote may paraphrase — a question "how much?" needs "the rent is 1,200" — so the
+// paraphrase is held to the document's vocabulary and numbers rather than to a run of
+// three words. A refusal, and only the exact refusal the prompt asks for, invents
+// nothing and passes as it stands.
+export const verifyChatAnswer = (
+  answer: string,
+  source: string,
+  pages: number,
+  texts?: string[],
+): SummaryCheck => {
+  if (pages < 1) return { ok: false, reasons: ["the document has no pages"] };
+  const text = normalizeText(answer);
+  if (text.length === 0)
+    return { ok: false, reasons: ["the model returned no answer"] };
+  if (text.toLowerCase() === NOT_IN_DOCUMENT.toLowerCase()) return { ok: true };
+
+  const reasons: string[] = [];
+  const sentences = sentencesOf(text);
+  if (sentences.length > MAX_ANSWER_SENTENCES) {
+    reasons.push(
+      `the answer has ${sentences.length} sentences; one answer is at most ${MAX_ANSWER_SENTENCES}`,
+    );
+  }
+  reasons.push(
+    ...sentenceReasons(sentences, source, { quote: false, months: true }),
+  );
+
+  const quotes = [...text.matchAll(/"([^"]+)"|“([^”]+)”/g)].map(
+    (match) => match[1] ?? match[2],
+  );
+  if (quotes.length === 0) {
+    reasons.push(
+      "the answer quotes no passage, so it cannot be tied to the document",
+    );
+  }
+  for (const quote of quotes) {
+    const printedSomewhere =
+      quoteIsVerbatim(quote, source) ||
+      (texts ?? []).some(
+        (page) => page !== undefined && quoteIsVerbatim(quote, page),
+      );
+    if (!printedSomewhere) {
+      reasons.push(
+        `the quoted passage "${quote}" is not printed in the document`,
+      );
+    }
+  }
+
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
+const QUIZ_CARD_KEYS = ["answer", "page", "question", "quote"] as const;
+
+// A card is a claim about one printed page: the question must end in a question mark, the
+// answer must invent no number or date, and the quote must be printed on the page the card
+// names. The quote is compared against that page alone, so a card that lifts a run from
+// page 4 and calls it page 1 is refused even though the run exists in the file.
+export const verifyQuizReport = (
+  answer: string,
+  source: string,
+  pages: number,
+  texts?: string[],
+  count: number = DEFAULT_QUIZ_CARDS,
+): SummaryCheck => {
+  if (pages < 1) return { ok: false, reasons: ["the document has no pages"] };
+  if (texts === undefined) {
+    return {
+      ok: false,
+      reasons: [
+        "the pages were not handed over, so no card can be tied to one",
+      ],
+    };
+  }
+  const parsed = parseJsonObject(answer);
+  if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) {
+    return { ok: false, reasons: ["the answer is not a JSON object"] };
+  }
+  const cards = (parsed as { cards?: unknown }).cards;
+  if (!Array.isArray(cards)) {
+    return { ok: false, reasons: ["the answer has no cards list"] };
+  }
+
+  const reasons: string[] = [];
+  const wanted = Math.min(count, MAX_QUIZ_CARDS);
+  if (cards.length < MIN_QUIZ_CARDS) {
+    reasons.push(
+      `the quiz has ${cards.length} card${cards.length === 1 ? "" : "s"}; ${MIN_QUIZ_CARDS} are required`,
+    );
+  }
+  if (cards.length > wanted) {
+    reasons.push(
+      `the quiz has ${cards.length} cards; at most ${wanted} were asked for`,
+    );
+  }
+
+  const seen = new Set<string>();
+  cards.forEach((raw, index) => {
+    const position = `card ${index + 1}`;
+    if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+      reasons.push(`${position} is not an object`);
+      return;
+    }
+    const card = raw as Record<string, unknown>;
+    const keys = Object.keys(card).sort();
+    if (keys.join(",") !== QUIZ_CARD_KEYS.join(",")) {
+      reasons.push(
+        `${position} has the fields ${keys.join(", ")}; a card has exactly ${QUIZ_CARD_KEYS.join(", ")}`,
+      );
+      return;
+    }
+
+    const question =
+      typeof card.question === "string" ? normalizeText(card.question) : "";
+    if (!/[?؟]$/.test(question)) {
+      reasons.push(
+        `${position} is not a question: it does not end in a question mark`,
+      );
+    }
+    const questionKey = question.toLowerCase();
+    if (questionKey.length > 0) {
+      if (seen.has(questionKey))
+        reasons.push(`${position} repeats an earlier question`);
+      seen.add(questionKey);
+    }
+
+    const cardAnswer =
+      typeof card.answer === "string" ? normalizeText(card.answer) : "";
+    if (cardAnswer.length === 0) {
+      reasons.push(`${position} has no answer`);
+    } else {
+      reasons.push(
+        ...sentenceReasons([cardAnswer], source, {
+          quote: false,
+          months: true,
+        }).map((reason) => `${position}: ${reason}`),
+      );
+    }
+
+    const page = card.page;
+    if (
+      typeof page !== "number" ||
+      !Number.isInteger(page) ||
+      page < 1 ||
+      page > pages
+    ) {
+      reasons.push(
+        `${position} names page ${String(page)}, which is not a page of this document`,
+      );
+    } else {
+      const printed = texts[page - 1];
+      const quote = typeof card.quote === "string" ? card.quote : "";
+      if (printed === undefined) {
+        reasons.push(`${position} names page ${page}, which was not read`);
+      } else if (!quoteIsVerbatim(quote, printed)) {
+        reasons.push(
+          `${position} quotes "${quote}", which is not printed on page ${page}`,
+        );
+      }
+    }
+  });
+
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+};
+
 // --- run ------------------------------------------------------------------
 
 const fnv1a = (bytes: Uint8Array): number => {
@@ -1782,6 +1981,33 @@ const redactionTask = (instructions: string, pages?: number[]): TaskSpec => ({
     user: `Document text:\n${source}`,
   }),
   verify: verifyRedactionPlan,
+});
+
+const chatTask = (question: string): TaskSpec => ({
+  what: "answer",
+  reads: "answering questions from",
+  being: "read for an answer",
+  again: "ask the question again",
+  maxTokens: MAX_ANSWER_TOKENS,
+  build: (source) => ({
+    system: chatSystem(question),
+    user: `Document text:\n${source}`,
+  }),
+  verify: verifyChatAnswer,
+});
+
+const quizTask = (count: number): TaskSpec => ({
+  what: "quiz",
+  reads: "writing study cards from",
+  being: "turned into study cards",
+  again: "write study cards from it",
+  maxTokens: MAX_QUIZ_TOKENS,
+  build: (source) => ({
+    system: quizSystem(count),
+    user: `Document text:\n${source}`,
+  }),
+  verify: (answer, source, pages, texts) =>
+    verifyQuizReport(answer, source, pages, texts, count),
 });
 
 const runTask = async (
@@ -1921,6 +2147,56 @@ export const tailorCvDocument = async (
   request: TailorRequest,
 ): Promise<SummarizeResult> =>
   runTask(request.bytes, tailorTask(request.role), request);
+
+export type ChatRequest = {
+  bytes: Uint8Array;
+  question: string;
+  signal?: AbortSignal;
+  generator?: AiGenerator;
+};
+
+export type QuizRequest = {
+  bytes: Uint8Array;
+  count?: number;
+  signal?: AbortSignal;
+  generator?: AiGenerator;
+};
+
+// Both of these run the same path as every other ai task: read the pages, ask once, verify
+// the answer against those pages, and deliver nothing unless it passes. The question and
+// the card count are validated here as well as in the contract, because a caller can reach
+// the engine without going through the menu.
+export const chatPdfDocument = async (
+  request: ChatRequest,
+): Promise<SummarizeResult> => {
+  const question = request.question.trim();
+  if (question.length < 2 || question.length > 500) {
+    return {
+      ok: false,
+      code: "invalid_param",
+      message: "a question must be 2 to 500 characters",
+    };
+  }
+  return runTask(request.bytes, chatTask(question), request);
+};
+
+export const generateQuizDocument = async (
+  request: QuizRequest,
+): Promise<SummarizeResult> => {
+  const count = request.count ?? DEFAULT_QUIZ_CARDS;
+  if (
+    !Number.isInteger(count) ||
+    count < MIN_QUIZ_CARDS ||
+    count > MAX_QUIZ_CARDS
+  ) {
+    return {
+      ok: false,
+      code: "invalid_param",
+      message: `count must be a whole number from ${MIN_QUIZ_CARDS} to ${MAX_QUIZ_CARDS}`,
+    };
+  }
+  return runTask(request.bytes, quizTask(count), request);
+};
 
 export type JsonReportRequest = {
   bytes: Uint8Array;
@@ -2099,6 +2375,8 @@ const SUPPORTED_OPS = new Set([
   "bankStatementToRows",
   "extractTablesAi",
   "redactAi",
+  "chat",
+  "generateQuiz",
 ]);
 
 // The report wording for every implemented op, checked at load: adding an op without
@@ -2113,6 +2391,8 @@ const WARNINGS: Record<string, string> = {
   bankStatementToRows: "read into statement rows",
   extractTablesAi: "read into tables",
   redactAi: "searched for the phrases to redact, then redacted them",
+  chat: "answered from",
+  generateQuiz: "read into a quiz",
 };
 
 for (const op of SUPPORTED_OPS) {
@@ -2218,6 +2498,49 @@ export const aiEngine: Engine = {
       result = await tablesDocument({
         bytes: input.bytes,
         pages: order.params?.pages,
+        signal,
+      });
+    } else if (op === "chat") {
+      const question = order.params?.question;
+      if (typeof question !== "string") {
+        return {
+          ok: false,
+          verified: false,
+          outputs: [],
+          error: {
+            code: "invalid_param",
+            message:
+              "asking about a document needs a question of 2 to 500 characters",
+          },
+        };
+      }
+      result = await chatPdfDocument({
+        bytes: input.bytes,
+        question,
+        signal,
+      });
+    } else if (op === "generateQuiz") {
+      const count = order.params?.count;
+      if (
+        count !== undefined &&
+        (typeof count !== "number" ||
+          !Number.isInteger(count) ||
+          count < MIN_QUIZ_CARDS ||
+          count > MAX_QUIZ_CARDS)
+      ) {
+        return {
+          ok: false,
+          verified: false,
+          outputs: [],
+          error: {
+            code: "invalid_param",
+            message: `count must be a whole number from ${MIN_QUIZ_CARDS} to ${MAX_QUIZ_CARDS}`,
+          },
+        };
+      }
+      result = await generateQuizDocument({
+        bytes: input.bytes,
+        count: count as number | undefined,
         signal,
       });
     } else {

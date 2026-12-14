@@ -1,10 +1,11 @@
 # The ai engine
 
-Status: batch 4. Nine operations are implemented — `summarize-contract`,
+Status: batch 5. Eleven operations are implemented — `summarize-contract`,
 `simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals`, `invoice-excel`,
-`bank-statement-excel`, `extract-tables-ai` and `redact-ai` — and they share one run path.
+`bank-statement-excel`, `extract-tables-ai`, `redact-ai`, `chat-pdf` and `generate-quiz` —
+and they share one run path.
 The contract declares 15 AI capabilities (`requiresAi: true`); `aiEngine.supports()`
-answers exactly these nine, so the remaining 6 stay bound to `engine: "ai"` and report
+answers exactly these eleven, so the remaining 4 stay bound to `engine: "ai"` and report
 `unavailable`.
 
 ## Where it runs
@@ -212,6 +213,37 @@ date/amount/name, a verbatim quote, a real page, a grounded `note`):
    `REDACT_LEAK_AREA = 0.01` fails the run with `redaction_failed` and writes nothing.
    The original bytes are hashed before and after and compared (`input_mutated`).
 
+`chat-pdf` and `generate-quiz` are paid work: the contract marks both `tier: "pro"`, no
+browser resolver hands either to a local engine, and with no Pro endpoint configured the
+gate refuses them as `pro_unavailable` before any page is read. The engine code exists so
+the Pro pool has one implementation to call; it is not reachable from the app today.
+
+`chat-pdf` adds, for a one-answer reply:
+
+4. **At most six sentences,** and no model call at all when the question is missing or
+   outside 2–500 characters (`invalid_param`).
+5. **At least one quoted passage,** and every quotation must be printed in the document —
+   three words or more, compared against the page text with whitespace normalised. An
+   answer that quotes nothing, or quotes a run that is not there, is refused: the quote is
+   what ties the sentence to the page.
+6. **No invented number or month.** The sentences around the quote may paraphrase, so they
+   are held to the document's numbers and dates and its script, not to a verbatim run.
+7. **A refusal is an answer.** The exact line `The document does not say.` passes as it
+   stands, because it claims nothing; the section above shows the reply the prompt asks for.
+
+`generate-quiz` adds (the answer is JSON, checked as data):
+
+4. **The schema, exactly.** `{"cards":[{"question","answer","page","quote"}]}`, 3 to 50
+   cards, and at most as many as were asked for (default 10). A field the shape does not
+   name, or a missing one, fails the answer.
+5. **Every card is a question** — it ends in `?` or `؟` — and no two cards ask the same
+   question after normalising case and spacing.
+6. **The quote is printed on the page the card names.** It is compared against that one
+   page, not the whole file, so a run lifted from page 4 and labelled page 1 is refused
+   even though the words exist in the document.
+7. **The answer invents nothing:** no number or month the document lacks, in the
+   document's script.
+
 The rules are deliberately strict: they guard against fabrication, not style. A model
 that paraphrases everything without leaving a verbatim run is refused rather than
 shipped, and that is a known product limit of this version, not a bug in it. What cannot
@@ -223,19 +255,22 @@ forgery report says so in its own disclaimer field.
 
 - The UI is not wired: no screen calls these capabilities yet, so in the app today a run
   fails with `model_not_available` until a host passes a consent hook and a generator.
+- `chat-pdf` and `generate-quiz` run through the same path but are paid: with no Pro
+  endpoint they never start. Their tests prove the engine and the gate, not a live model.
 - Five AI operations are implemented as reports — `summarize-contract`,
   `simplify-text`, `tailor-cv`, `contract-risks`, `forgery-signals` — two as row readers,
-  `invoice-excel` and `bank-statement-excel`, and two as table/redaction tasks,
-  `extract-tables-ai` and `redact-ai`. The contract declares 15, so 6 remain and report
-  `unavailable`.
+  `invoice-excel` and `bank-statement-excel`, two as table/redaction tasks,
+  `extract-tables-ai` and `redact-ai`, and two as paid answer/quiz tasks, `chat-pdf` and
+  `generate-quiz`. The contract declares 15, so 4 remain and report `unavailable`.
 - A scanned PDF has no text layer, so it is refused; OCR it first (`ocr` is implemented).
 - The page cap (20) and the text cap (12,000 characters) are constants in
-  `aiEngine.ts`, shared by all nine tasks. The row tasks add two of their own: at most
+  `aiEngine.ts`, shared by all eleven tasks. The row tasks add two of their own: at most
   40 rows (`row_limit_exceeded`) and a 3,000-token output budget (`MAX_ROWS_TOKENS`);
   `extract-tables-ai` keeps 4,000 (`MAX_TABLES_TOKENS`) with 25 rows and 8 columns;
-  `redact-ai` keeps 800 (`MAX_REDACTIONS_TOKENS`) with 100 phrases. The five report tasks
-  keep 300. A `pages` list or a closed `{from,to}` range makes a table run read exactly
-  those pages; an open range is refused rather than guessed at.
+  `redact-ai` keeps 800 (`MAX_REDACTIONS_TOKENS`) with 100 phrases; `chat-pdf` keeps 400
+  (`MAX_ANSWER_TOKENS`) and `generate-quiz` 6,000 (`MAX_QUIZ_TOKENS`). The five report
+  tasks keep 300. A `pages` list or a closed `{from,to}` range makes a table run read
+  exactly those pages; an open range is refused rather than guessed at.
 - The column order of an extracted table is the model's reading of the page, not proved:
   the reader hands back text without its column lines, so a swapped or merged column cannot
   be detected here. What is proved is that every cell and every printed total exists on the
