@@ -95,6 +95,74 @@ export type ProRunMetadata = {
   startedAt: number;
 };
 
+export type ProRunResult =
+  { ok: true; text: string } | { ok: false; error: string };
+
+/**
+ * One Pro request: the exact shape modal_app.py answers — POST /run with
+ * {model, system, user, maxTokens}, back {"text"} or {"error"}. A failure is
+ * returned as a clean sentence, never a stack trace, and nothing here sends
+ * file content: the caller passes text only.
+ */
+export async function proRun(
+  input: { system: string; user: string; model?: string; maxTokens?: number },
+  signal?: AbortSignal,
+): Promise<ProRunResult> {
+  if (!endpoint) return { ok: false, error: PRO_UNAVAILABLE_MESSAGE };
+  try {
+    const res = await fetch(`${endpoint}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model: { id: input.model ?? PRO_DEFAULT_MODEL },
+        system: input.system,
+        user: input.user,
+        maxTokens: input.maxTokens ?? PRO_DEFAULT_MAX_TOKENS,
+      }),
+      signal,
+    });
+    const data = (await res.json().catch(() => null)) as {
+      text?: unknown;
+      error?: unknown;
+    } | null;
+    if (!res.ok) {
+      const serverError =
+        typeof data?.error === "string" && data.error.trim().length > 0
+          ? data.error
+          : `The Pro server answered ${res.status}.`;
+      return { ok: false, error: serverError };
+    }
+    if (typeof data?.text === "string" && data.text.length > 0)
+      return { ok: true, text: data.text };
+    return { ok: false, error: "The Pro server answered without a message." };
+  } catch {
+    return {
+      ok: false,
+      error: "Could not reach the Pro server. Try again in a moment.",
+    };
+  }
+}
+
+export type ProHealth = "unconfigured" | "unreachable" | "ok";
+
+/** GET /healthz on the pool: reads the server's own state, wakes nothing. */
+export async function proHealth(): Promise<ProHealth> {
+  if (!endpoint) return "unconfigured";
+  try {
+    const res = await fetch(`${endpoint}/healthz`);
+    if (!res.ok) return "unreachable";
+    const data = (await res.json().catch(() => null)) as {
+      ok?: unknown;
+    } | null;
+    return data?.ok === true ? "ok" : "unreachable";
+  } catch {
+    return "unreachable";
+  }
+}
+
+const PRO_DEFAULT_MODEL = "qwen2.5-7b-instruct";
+const PRO_DEFAULT_MAX_TOKENS = 1024;
+
 export function proRunMetadata(
   capabilityId: string,
   pageCount: number,

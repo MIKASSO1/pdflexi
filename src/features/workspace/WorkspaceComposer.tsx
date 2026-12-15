@@ -4,6 +4,8 @@ import { ChatModeSelect } from "../chat/ChatModeSelect";
 import { MicButton, SpeechError } from "../chat/MicButton";
 import { useSpeechToText } from "../chat/useSpeechToText";
 import { toolShortLabel } from "../../data/toolCatalog";
+import { runChatTurn } from "../../core/engines/setup.ts";
+import { proHealth } from "../../core/engines/proEngine.ts";
 import { t } from "../../i18n/index.ts";
 
 // One composer for both the desktop workspace panel and the phone Lexi tab,
@@ -36,12 +38,21 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
 
   const queueFile = (name: string) => setWsMsgs((prev) => [...prev, { role: "lexi", text: `✓ ${name} added to the queue — it waits its turn. Click it in the queue to move it to the editing area.` }]);
 
+  // One health read when the composer mounts: the pool's own state, no work started.
+  useEffect(() => {
+    void proHealth();
+  }, []);
+
   const send = () => {
     if (!wsInput.trim()) return;
     speech.stop();
-    setWsMsgs((prev) => [...prev, { role: "user", text: wsInput }]);
-    setRedoMsgs([]);
+    const text = wsInput;
     setWsInput("");
+    setWsMsgs((prev) => [...prev, { role: "user", text }]);
+    setRedoMsgs([]);
+    void runChatTurn(text).then((turn) => {
+      if (turn.text) setWsMsgs((prev) => [...prev, { role: "lexi", text: turn.text }]);
+    });
   };
 
   return (

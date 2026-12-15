@@ -121,3 +121,80 @@ test("Pro metadata still carries no document text once an endpoint exists", () =
   assert.equal(serialized.toLowerCase().includes("token"), false);
   assert.equal(serialized.includes("modal.run"), false);
 });
+
+test("proRun posts the modal_app.py shape and returns {text}", async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify({ text: "hello" }), { status: 200 });
+  };
+  try {
+    configurePro("https://example.modal.run");
+    const { proRun } = await import("../src/core/engines/proEngine.ts");
+    const out = await proRun({ system: "s", user: "u" });
+    assert.equal(out.ok, true);
+    assert.equal(out.ok === true && out.text, "hello");
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, "https://example.modal.run/run");
+    const body = JSON.parse(calls[0].init.body);
+    assert.deepEqual(Object.keys(body).sort(), [
+      "maxTokens",
+      "model",
+      "system",
+      "user",
+    ]);
+    assert.deepEqual(Object.keys(body.model), ["id"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("proRun maps a server error and a network failure to clean sentences", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify({ error: "rate limited" }), { status: 429 });
+  try {
+    configurePro("https://example.modal.run");
+    const { proRun } = await import("../src/core/engines/proEngine.ts");
+    const out = await proRun({ system: "s", user: "u" });
+    assert.deepEqual(out, { ok: false, error: "rate limited" });
+  } finally {
+    globalThis.fetch = originalFetch;
+    configurePro(null);
+  }
+  globalThis.fetch = async () => {
+    throw new Error("down");
+  };
+  try {
+    configurePro("https://example.modal.run");
+    const { proRun } = await import("../src/core/engines/proEngine.ts");
+    const out = await proRun({ system: "s", user: "u" });
+    assert.equal(out.ok, false);
+    assert.ok(
+      out.ok === false && out.error.length > 0 && !out.error.includes("down"),
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("runChatTurn refuses through the gate before any fetch", async () => {
+  let fetched = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    fetched = true;
+    return new Response(JSON.stringify({ text: "x" }), { status: 200 });
+  };
+  try {
+    configurePro("https://example.modal.run");
+    setRouteContext({ plan: "free" });
+    const { runChatTurn } = await import("../src/core/engines/setup.ts");
+    const out = await runChatTurn("hi");
+    assert.equal(out.ok, false);
+    assert.equal(out.text, "This is a Pro service. Upgrade to Pro to run it.");
+    assert.equal(fetched, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

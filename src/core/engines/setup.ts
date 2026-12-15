@@ -5,6 +5,7 @@ import { getRouteContext } from "../router/routeContext.ts";
 import { beginRequest, endRequest, gate, splitMixed } from "../router/runGate.ts";
 import type { GateRefusalReason } from "../router/runGate.ts";
 import { listEngines, registerEngine, resolveEngine } from "./registry.ts";
+import { proRun } from "./proEngine.ts";
 
 export const capabilityMenu = buildMenu(registryJson).menu;
 
@@ -109,7 +110,45 @@ export async function runCapability(
   }
 }
 
+// The chat turn: the one Pro capability the composer runs directly. It passes
+// the same gate as any run (plan, mode, duplicates), then sends the message
+// text to the Pro pool — modal_app.py takes text only, never a file.
+const CHAT_SYSTEM_PROMPT =
+  "You are Lexi, a careful assistant inside a PDF workspace. Answer clearly and briefly, in the language the user wrote in.";
+
+export type ChatTurnOutcome = {
+  ok: boolean;
+  text: string;
+};
+
+export async function runChatTurn(
+  userText: string,
+  capabilityId = "chat-pdf",
+  signal?: AbortSignal,
+): Promise<ChatTurnOutcome> {
+  const allowed = gate(capabilityId, getRouteContext());
+  if (allowed.action === "refuse") {
+    return { ok: false, text: allowed.message };
+  }
+  if (signal?.aborted) return { ok: false, text: "" };
+  if (!beginRequest(capabilityId)) {
+    return { ok: false, text: "That request is already running." };
+  }
+  try {
+    const answer = await proRun(
+      { system: CHAT_SYSTEM_PROMPT, user: userText },
+      signal,
+    );
+    return answer.ok
+      ? { ok: true, text: answer.text }
+      : { ok: false, text: answer.error };
+  } finally {
+    endRequest(capabilityId);
+  }
+}
+
 export type MixedOutcome = {
+
   outcomes: { capabilityId: string; outcome: CapabilityOutcome }[];
   /** The free work ran; any paid part that did not verify is named. */
   message?: string;
