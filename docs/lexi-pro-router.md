@@ -132,18 +132,35 @@ one paste:
 - The gate test in `tests/modal-starter-seam.test.mjs` proves both sides: refused
   while unset, allowed through to the `pro` engine once configured.
 
-## The server: `modal_app.py` (in the repo root, deploy from your machine)
+## The server: `modal_app.py` + `ai.py` (in the repo root, deploy from your machine)
 
-- `modal deploy modal_app.py` serves Qwen2.5-7B-Instruct on one A10G with vLLM,
-  behind `POST /run` with `{model:{id}, system, user, maxTokens}` and
-  `{"text": "..."}` out, plus `GET /healthz`.
+- `modal deploy modal_app.py` serves a **CPU-only** endpoint (scale to zero, no
+  GPU, no payment method) behind `POST /run` with
+  `{model:{id}, system, user, maxTokens}` and `{"text": "..."}` out, plus
+  `GET /healthz`. The model work goes to Groq through `ai.py`, the single AI
+  seam; the endpoint contract does not change when the provider does.
+- Modal env: create a secret named **`pdflexi-groq`** in the Modal dashboard
+  holding `GROQ_API_KEY` (and `AI_PROVIDER=groq`; it is also the image default).
+  Never the key itself anywhere else.
+- Vercel env: only `VITE_MODAL_ENDPOINT_URL` (Production + Preview), set to the
+  public endpoint URL. No `GROQ_API_KEY` in Vercel, and never with a `VITE_`
+  prefix.
 - The reply `{text}` is exactly the shape `proEngine.ts` verifies; the client
   re-checks every quote against the pages, so a wrong answer is refused, not
-  shown.
-- No token or key is in the file: Modal authenticates the deployment to your
+  shown. Input is capped at 24,000 characters, temperature is 0, stack traces
+  never reach the client, and a Groq 429 comes back as a clear error message.
+- No token or key is in the files: Modal authenticates the deployment to your
   account, and the public URL is the only value the app needs.
 - `modal deploy` (not `modal serve`) gives a persistent URL that survives
   restarts; `modal serve` is a dev tunnel that changes every run.
+
+## Switching to our owned Qwen 7B later (2 steps, no site rebuild)
+
+1. Set `AI_PROVIDER=local` and `LOCAL_MODEL_URL=<your Qwen 7B server URL>` in
+   the Modal dashboard (replace the secret's vars) and redeploy
+   `modal_app.py` — the `/run` contract and health check are unchanged.
+2. Replace the Groq call inside `ai.py` (`_ask_local`) with the local POST;
+   nothing else — no site code, no Vercel env, no rebuild — changes.
 
 ## Pricing proposal — not applied
 
