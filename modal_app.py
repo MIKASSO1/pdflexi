@@ -20,14 +20,16 @@ DEFAULT_MAX_TOKENS = 4_000
 
 app = modal.App(APP_NAME)
 
+# Modal runs image build steps in order and refuses any build step that comes
+# after an add_local_* call, so every add_local_* must stay last here.
 image = (
     modal.Image.debian_slim(python_version="3.11")
     .pip_install(
         "fastapi==0.115.*",
         "uvicorn[standard]==0.32.*",
     )
-    .add_local_python_source("ai")
     .env({"AI_PROVIDER": "groq"})
+    .add_local_python_source("ai")
 )
 
 
