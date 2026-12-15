@@ -179,7 +179,7 @@ test("proRun maps a server error and a network failure to clean sentences", asyn
   }
 });
 
-test("runChatTurn refuses through the gate before any fetch", async () => {
+test("runChatTurn refuses a real tool request through the gate before any fetch", async () => {
   let fetched = false;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => {
@@ -190,9 +190,85 @@ test("runChatTurn refuses through the gate before any fetch", async () => {
     configurePro("https://example.modal.run");
     setRouteContext({ plan: "free" });
     const { runChatTurn } = await import("../src/core/engines/setup.ts");
-    const out = await runChatTurn("hi");
+    // "hi" was the input here until the greeting stopped being a tool run: a
+    // greeting is conversation and is answered by Lexi Small, so the gate is
+    // proven on a message that really asks for Pro work.
+    const out = await runChatTurn("summarize this contract and list the risks");
     assert.equal(out.ok, false);
     assert.equal(out.text, "This is a Pro service. Upgrade to Pro to run it.");
+    assert.equal(fetched, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a greeting in the Sign workspace is answered by Lexi Small, not the Pro gate", async () => {
+  let fetched = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    fetched = true;
+    return new Response(JSON.stringify({ text: "x" }), { status: 200 });
+  };
+  try {
+    configurePro("https://example.modal.run");
+    // Guest session with nothing left: the exact state on the live screenshot.
+    setRouteContext({
+      plan: "free",
+      credits: 0,
+      mode: "server",
+      device: "unknown",
+    });
+    const { runChatTurn } = await import("../src/core/engines/setup.ts");
+    const out = await runChatTurn("مرحبا من أنت");
+    assert.equal(out.ok, true, "a greeting is never refused");
+    assert.notEqual(
+      out.text,
+      "This is a Pro service. Upgrade to Pro to run it.",
+    );
+    assert.match(out.text, /Lexi/, "the answer says who Lexi is");
+    assert.match(out.text, /[\u0600-\u06FF]/, "Arabic is answered in Arabic");
+    assert.match(out.text, /Pro/, "it explains what needs Pro");
+    assert.doesNotMatch(
+      out.text,
+      /Upgrade to Pro to run it/,
+      "it is not a gate message",
+    );
+    assert.equal(fetched, false, "no POST /run, no Modal call");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("a real tool request still meets the Pro gate on a free plan", async () => {
+  let fetched = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    fetched = true;
+    return new Response(JSON.stringify({ text: "x" }), { status: 200 });
+  };
+  try {
+    configurePro("https://example.modal.run");
+    setRouteContext({
+      plan: "free",
+      credits: 0,
+      mode: "server",
+      device: "unknown",
+    });
+    const { runChatTurn } = await import("../src/core/engines/setup.ts");
+    for (const request of [
+      "sign this file",
+      "لخّص هذا العقد",
+      "fill this form for me",
+      "translate this page",
+    ]) {
+      const out = await runChatTurn(request);
+      assert.equal(out.ok, false, request);
+      assert.equal(
+        out.text,
+        "This is a Pro service. Upgrade to Pro to run it.",
+        request,
+      );
+    }
     assert.equal(fetched, false);
   } finally {
     globalThis.fetch = originalFetch;
