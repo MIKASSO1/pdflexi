@@ -67,19 +67,37 @@ def serve():
         user = payload.get("user") or ""
         max_tokens = int(payload.get("maxTokens") or DEFAULT_MAX_TOKENS)
         model_id = (payload.get("model") or {}).get("id", DEFAULT_MODEL_ID)
+        history = payload.get("history") or []
         if not isinstance(system, str) or not isinstance(user, str):
             return JSONResponse({"error": "system and user must be text"}, status_code=400)
-        if len(system) + len(user) > MAX_INPUT_CHARS:
+        # Conversation memory: past turns are text only, oldest first, each
+        # {role: "user"|"assistant", content: str}. Anything malformed is
+        # dropped, not rejected — a chat must not fail over its own memory.
+        if not isinstance(history, list):
+            history = []
+        clean_history = []
+        for turn in history[-12:]:
+            if (
+                isinstance(turn, dict)
+                and turn.get("role") in ("user", "assistant")
+                and isinstance(turn.get("content"), str)
+            ):
+                clean_history.append(
+                    {"role": turn["role"], "content": turn["content"]}
+                )
+        total_chars = len(system) + len(user) + sum(
+            len(turn["content"]) for turn in clean_history
+        )
+        if total_chars > MAX_INPUT_CHARS:
             return JSONResponse({"error": "input too long"}, status_code=400)
 
+        messages = (
+            [{"role": "system", "content": system}]
+            + clean_history
+            + [{"role": "user", "content": user}]
+        )
         try:
-            text = ask_ai(
-                [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                max_tokens=max_tokens,
-            )
+            text = ask_ai(messages, max_tokens=max_tokens)
         except AIError as error:
             return JSONResponse({"error": str(error)}, status_code=503)
         except Exception:

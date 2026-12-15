@@ -19,6 +19,7 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
     setQueueFileObjs,
     setQueueFiles,
     setQueuePickerLoading,
+    wsMsgs,
     setWsMsgs,
     setRedoMsgs,
     wsInput,
@@ -47,11 +48,17 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
     if (!wsInput.trim()) return;
     speech.stop();
     const text = wsInput;
+    const history = wsMsgs
+      .filter((msg) => msg.role === "user" || msg.role === "lexi")
+      .map((msg) => ({ role: msg.role as "user" | "lexi", text: msg.text }));
     setWsInput("");
     setWsMsgs((prev) => [...prev, { role: "user", text }]);
     setRedoMsgs([]);
-    void runChatTurn(text).then((turn) => {
-      if (turn.text) setWsMsgs((prev) => [...prev, { role: "lexi", text: turn.text }]);
+    // Sent with the conversation so far, so the model remembers its last
+    // answers (Lexi Small keeps context across messages).
+    void runChatTurn(text, history).then((turn) => {
+      if (turn.text)
+        setWsMsgs((later) => [...later, { role: "lexi", text: turn.text }]);
     });
   };
 

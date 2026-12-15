@@ -150,6 +150,37 @@ test("proRun posts the modal_app.py shape and returns {text}", async () => {
   }
 });
 
+test("proRun passes the conversation history in the modal_app.py shape", async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify({ text: "hello again" }), {
+      status: 200,
+    });
+  };
+  try {
+    configurePro("https://example.modal.run");
+    const { proRun } = await import("../src/core/engines/proEngine.ts");
+    const out = await proRun({
+      system: "s",
+      user: "and my question?",
+      history: [
+        { role: "user", content: "مرحبا" },
+        { role: "assistant", content: "أهلاً بك" },
+      ],
+    });
+    assert.equal(out.ok, true);
+    const body = JSON.parse(calls[0].init.body);
+    assert.deepEqual(body.history, [
+      { role: "user", content: "مرحبا" },
+      { role: "assistant", content: "أهلاً بك" },
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("proRun maps a server error and a network failure to clean sentences", async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () =>
@@ -202,12 +233,17 @@ test("runChatTurn refuses a real tool request through the gate before any fetch"
   }
 });
 
-test("a greeting in the Sign workspace is answered by Lexi Small, not the Pro gate", async () => {
-  let fetched = false;
+test("a greeting in the Sign workspace goes to the model, not the Pro gate", async () => {
+  const calls = [];
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => {
-    fetched = true;
-    return new Response(JSON.stringify({ text: "x" }), { status: 200 });
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+    return new Response(
+      JSON.stringify({
+        text: "أهلاً! أنا ليكسى، مساعدك في PdfLexi. ما الذي تريد فعله بمستندك؟",
+      }),
+      { status: 200 },
+    );
   };
   try {
     configurePro("https://example.modal.run");
@@ -225,15 +261,55 @@ test("a greeting in the Sign workspace is answered by Lexi Small, not the Pro ga
       out.text,
       "This is a Pro service. Upgrade to Pro to run it.",
     );
-    assert.match(out.text, /Lexi/, "the answer says who Lexi is");
-    assert.match(out.text, /[\u0600-\u06FF]/, "Arabic is answered in Arabic");
-    assert.match(out.text, /Pro/, "it explains what needs Pro");
-    assert.doesNotMatch(
-      out.text,
-      /Upgrade to Pro to run it/,
-      "it is not a gate message",
+    // The answer comes from the model: one POST /run carrying the standing
+    // Lexi Small prompt, no gate, no run count.
+    assert.equal(calls.length, 1);
+    assert.equal(new URL(calls[0].url).pathname, "/run");
+    assert.equal(
+      calls[0].body.system,
+      "You are Lexi, the agent inside PdfLexi for documents. " +
+        "Answer in the user's language, Arabic Fusha on Arabic, French on French, English on English. " +
+        "Answer the user's question first, then ask ONE clear question about their document. " +
+        "Do not dump all capabilities at once. Do not claim to be human. " +
+        "Do not claim to be another assistant. Files stay local by default. " +
+        "If a Pro tool is needed, explain why and ask permission.",
     );
-    assert.equal(fetched, false, "no POST /run, no Modal call");
+    // No history yet: the key is omitted, the exact no-memory /run shape.
+    assert.equal(calls[0].body.history, undefined);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Lexi Small sends the conversation history and no gate touches it", async () => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ text: "وبالطبع، أرسل الملف" }), {
+      status: 200,
+    });
+  };
+  try {
+    configurePro("https://example.modal.run");
+    setRouteContext({ plan: "free", credits: 0, device: "unknown" });
+    const { runChatTurn } = await import("../src/core/engines/setup.ts");
+    const out = await runChatTurn(
+      "وماذا عن ملف PDF عندي؟",
+      [
+        { role: "user", text: "مرحبا من أنت" },
+        { role: "lexi", text: "أنا ليكسى" },
+        { role: "lexi", text: "   " },
+      ],
+      "chat-pdf",
+    );
+    assert.equal(out.ok, true);
+    assert.equal(calls.length, 1);
+    // Empty turns are dropped; user and lexi map onto the /run roles.
+    assert.deepEqual(calls[0].body.history, [
+      { role: "user", content: "مرحبا من أنت" },
+      { role: "assistant", content: "أنا ليكسى" },
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
   }
