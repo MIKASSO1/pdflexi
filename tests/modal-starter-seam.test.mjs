@@ -6,6 +6,9 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import {
   MODAL_ENDPOINT_ENV_VARS,
   PRO_UNAVAILABLE_MESSAGE,
@@ -349,4 +352,77 @@ test("a real tool request still meets the Pro gate on a free plan", async () => 
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+test("a free chat turn that cannot reach the model never answers with the paid refusal", async () => {
+  // The guest is on the free Small path: no plan, no run count. When the model
+  // is unreachable the reply must be a plain sentence about the chat service,
+  // never "This is a Pro service" and never "nothing was charged".
+  const { LEXI_SMALL_UNAVAILABLE_MESSAGE, runChatTurn } =
+    await import("../src/core/engines/setup.ts");
+  const refusal = (text) =>
+    /Pro service|Upgrade to Pro|nothing was charged/i.test(text);
+
+  // 1. No endpoint configured: the build cannot reach any model.
+  configurePro(null);
+  setRouteContext({ plan: "free", credits: 0, device: "unknown" });
+  const offline = await runChatTurn("مرحبا من أنت");
+  assert.equal(offline.ok, false);
+  assert.equal(offline.text, LEXI_SMALL_UNAVAILABLE_MESSAGE);
+  assert.equal(refusal(offline.text), false, offline.text);
+  assert.notEqual(offline.text, PRO_UNAVAILABLE_MESSAGE);
+
+  // 2. Endpoint configured, but the server refuses the run (the live 503).
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(
+      JSON.stringify({ error: "the AI service refused the request" }),
+      { status: 503 },
+    );
+  try {
+    configurePro("https://example.modal.run");
+    setRouteContext({ plan: "free", credits: 0, device: "unknown" });
+    const refused = await runChatTurn("كيف حالك؟");
+    assert.equal(refused.ok, false);
+    assert.equal(refused.text, LEXI_SMALL_UNAVAILABLE_MESSAGE);
+    assert.equal(refusal(refused.text), false, refused.text);
+    // The server's raw error sentence is not shown to the guest.
+    assert.doesNotMatch(refused.text, /refused the request/i);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("the Groq model on the server is a current one, and a retired id says so", () => {
+  // Groq retired llama-3.3-70b-versatile on 2026-08-16; every run then failed
+  // with model_not_found, which the app reported as "the AI service refused the
+  // request". The default must be the named replacement, and a 404 must name
+  // the model rather than blame the service.
+  const source = readFileSync(new URL("../ai.py", import.meta.url), "utf8");
+  assert.doesNotMatch(source, /"llama-3\.3-70b-versatile"/);
+  assert.match(source, /DEFAULT_GROQ_MODEL = "openai\/gpt-oss-120b"/);
+
+  const probe = [
+    "import io, os, sys, urllib.error, urllib.request",
+    "sys.path.insert(0, os.getcwd())",
+    "import ai",
+    "assert ai.DEFAULT_GROQ_MODEL == 'openai/gpt-oss-120b', ai.DEFAULT_GROQ_MODEL",
+    "os.environ['GROQ_API_KEY'] = 'test-key'",
+    "def boom(request, timeout=None):",
+    "    raise urllib.error.HTTPError(request.full_url, 404, 'Not Found', {}, io.BytesIO(b'{}'))",
+    "urllib.request.urlopen = boom",
+    "try:",
+    "    ai._ask_groq([{'role': 'user', 'content': 'hi'}], 16, 0.0)",
+    "except ai.AIError as error:",
+    "    text = str(error)",
+    "    assert 'AI_MODEL' in text, text",
+    "    assert 'refused the request' not in text, text",
+    "else:",
+    "    raise SystemExit('a 404 did not raise')",
+  ].join("\n");
+  const result = spawnSync("python3", ["-c", probe], {
+    cwd: fileURLToPath(new URL("..", import.meta.url)),
+    encoding: "utf8",
+  });
+  assert.equal(result.status, 0, result.stderr);
 });

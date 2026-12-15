@@ -133,6 +133,12 @@ const LEXI_SMALL_SYSTEM_PROMPT =
 // so a follow-up ("وماذا عن ملف PDF عندي؟") keeps its context.
 const LEXI_SMALL_HISTORY_TURNS = 8;
 
+// Conversation is free, so a chat turn that cannot reach the model must not
+// answer with the paid-path refusal ("Pro is unavailable… nothing was
+// charged") — the guest never asked for Pro and is owed a plain sentence.
+export const LEXI_SMALL_UNAVAILABLE_MESSAGE =
+  "Lexi's chat service is not answering right now. Nothing was sent or saved — please try again in a moment.";
+
 /** A past chat turn as the composer holds it. */
 export type ChatHistoryTurn = { role: "user" | "lexi"; text: string };
 
@@ -175,7 +181,7 @@ export async function runChatTurn(
     );
     return answer.ok
       ? { ok: true, text: answer.text }
-      : { ok: false, text: answer.error };
+      : { ok: false, text: LEXI_SMALL_UNAVAILABLE_MESSAGE };
   }
 
   const allowed = gate(capabilityId, getRouteContext());

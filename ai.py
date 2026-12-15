@@ -18,6 +18,12 @@ class AIError(Exception):
     """A clear, user-safe failure — never a stack trace."""
 
 
+# Groq retired llama-3.3-70b-versatile on 2026-08-16 (model_not_found from then
+# on) and names openai/gpt-oss-120b as its replacement. AI_MODEL still
+# overrides this without a code change.
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-120b"
+
+
 # Where the owned Qwen 7B call will go: when AI_PROVIDER="local", replace the
 # body of _ask_local with a POST of {"messages": messages, "max_tokens": ...,
 # "temperature": 0} to LOCAL_MODEL_URL and return response["text"].
@@ -39,7 +45,7 @@ def _ask_groq(messages, max_tokens, temperature):
             "the AI key is not configured on the server (Modal secret GROQ_API_KEY)"
         )
     base = os.environ.get("GROQ_BASE_URL", "https://api.groq.com/openai/v1")
-    model = os.environ.get("AI_MODEL", "llama-3.3-70b-versatile")
+    model = os.environ.get("AI_MODEL", DEFAULT_GROQ_MODEL)
     body = json.dumps(
         {
             "model": model,
@@ -64,6 +70,11 @@ def _ask_groq(messages, max_tokens, temperature):
         if error.code == 429:
             raise AIError(
                 "the AI service is rate-limited right now; try again in a moment"
+            ) from None
+        if error.code == 404:
+            raise AIError(
+                "the AI model named on the server (AI_MODEL) is no longer "
+                "available from the provider"
             ) from None
         raise AIError("the AI service refused the request") from None
     except urllib.error.URLError:
