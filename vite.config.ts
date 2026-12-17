@@ -24,6 +24,7 @@ export default defineConfig(({ mode }) => {
   const proxyEnv = {
     LEXI_BIG_ENDPOINT_URL: resolve(process.env.LEXI_BIG_ENDPOINT_URL, fileEnv.LEXI_BIG_ENDPOINT_URL),
     LEXI_BIG_BEARER_TOKEN: resolve(process.env.LEXI_BIG_BEARER_TOKEN, fileEnv.LEXI_BIG_BEARER_TOKEN),
+    LEXI_BIG_OWNER_TEST_TOKEN: resolve(process.env.LEXI_BIG_OWNER_TEST_TOKEN, fileEnv.LEXI_BIG_OWNER_TEST_TOKEN),
     LEXI_BIG_PROXY_MAX_BODY_BYTES: resolve(process.env.LEXI_BIG_PROXY_MAX_BODY_BYTES, fileEnv.LEXI_BIG_PROXY_MAX_BODY_BYTES),
     LEXI_BIG_PROXY_TIMEOUT_MS: resolve(process.env.LEXI_BIG_PROXY_TIMEOUT_MS, fileEnv.LEXI_BIG_PROXY_TIMEOUT_MS),
   };

@@ -100,7 +100,12 @@ test("unconfigured proxy: healthz says not configured, run/stream refuse without
     { env: {}, fetchImpl },
   );
   assert.equal(health.status, 200);
-  assert.deepEqual(await health.json(), { ok: false, configured: false });
+  assert.deepEqual(await health.json(), {
+    ok: false,
+    configured: false,
+    ownerTestAvailable: false,
+    ownerTestUnlocked: false,
+  });
 
   for (const route of ["run", "stream"]) {
     const res = await handleProxy(
@@ -372,6 +377,8 @@ test("healthz: configured proxy forwards and reports only status/backend/modelPr
     status: "loading",
     backend: "transformers",
     modelProvider: "qwen",
+    ownerTestAvailable: false,
+    ownerTestUnlocked: false,
   });
 
   const down = await handleProxy(
@@ -542,6 +549,8 @@ test("contract: proxy + real mock server — healthz, chat stream, summarize, QA
     status: "mock",
     backend: "mock",
     modelProvider: "mock",
+    ownerTestAvailable: false,
+    ownerTestUnlocked: false,
   });
 
   const pages = [
@@ -637,4 +646,251 @@ test("contract: proxy + real mock server — healthz, chat stream, summarize, QA
   }
   assert.equal(JSON.stringify(logs).includes("30 March 2026"), false);
   assert.equal(JSON.stringify(logs).includes(token), false);
+});
+
+const TEST_OWNER_TOKEN = ["owner", "test", "fixture", "0123456789abcdef"].join(
+  "-",
+);
+const ownerEnv = { ...ENV, LEXI_BIG_OWNER_TEST_TOKEN: TEST_OWNER_TOKEN };
+
+test("owner test: config keeps only a 24+ char token, absent and short are unavailable", () => {
+  assert.equal(readProxyConfig(ENV).ownerTestToken, "");
+  assert.equal(
+    readProxyConfig({ ...ENV, LEXI_BIG_OWNER_TEST_TOKEN: "too-short" })
+      .ownerTestToken,
+    "",
+  );
+  assert.equal(
+    readProxyConfig({ ...ENV, LEXI_BIG_OWNER_TEST_TOKEN: "x".repeat(23) })
+      .ownerTestToken,
+    "",
+  );
+  assert.equal(
+    readProxyConfig({ ...ENV, LEXI_BIG_OWNER_TEST_TOKEN: TEST_OWNER_TOKEN })
+      .ownerTestToken,
+    TEST_OWNER_TOKEN,
+  );
+  assert.equal(
+    readProxyConfig({ ...ENV, LEXI_BIG_OWNER_TEST_TOKEN: "{{vault.TOKEN}}" })
+      .ownerTestToken,
+    "",
+  );
+});
+
+test("owner test: absent env means unavailable and the normal refusal is unchanged", async () => {
+  let upstreamCalls = 0;
+  const health = await handleProxy(
+    new Request(`https://x.test${PROXY_ROUTE}/healthz`),
+    { env: ENV, fetchImpl: async () => jsonRes({ ok: true, status: "mock" }) },
+  );
+  const hb = await health.json();
+  assert.equal(hb.ownerTestAvailable, false);
+  assert.equal(hb.ownerTestUnlocked, false);
+
+  for (const route of ["run", "stream"]) {
+    const res = await handleProxy(
+      post(
+        route,
+        { task: "chat", user: "hi" },
+        { "X-Lexi-Big-Owner-Test": "anything" },
+      ),
+      {
+        env: ENV,
+        fetchImpl: async () => {
+          upstreamCalls += 1;
+          return jsonRes({ ok: true });
+        },
+      },
+    );
+    assert.equal(res.status, 403);
+    assert.equal((await res.json()).error.code, "owner_test_unavailable");
+  }
+  assert.equal(upstreamCalls, 0);
+});
+
+test("owner test: server validates the token on healthz, run and stream; wrong is rejected early", async () => {
+  let upstreamCalls = 0;
+  const fetchImpl = async () => {
+    upstreamCalls += 1;
+    return jsonRes({ ok: true, text: "answer" });
+  };
+
+  const locked = await (
+    await handleProxy(new Request(`https://x.test${PROXY_ROUTE}/healthz`), {
+      env: ownerEnv,
+      fetchImpl,
+    })
+  ).json();
+  assert.equal(locked.ownerTestAvailable, true);
+  assert.equal(locked.ownerTestUnlocked, false);
+
+  const wrongHealth = await (
+    await handleProxy(
+      new Request(`https://x.test${PROXY_ROUTE}/healthz`, {
+        headers: { "X-Lexi-Big-Owner-Test": "wrong-token-0123456789abcdef" },
+      }),
+      { env: ownerEnv, fetchImpl },
+    )
+  ).json();
+  assert.equal(wrongHealth.ownerTestUnlocked, false);
+
+  const rightHealth = await (
+    await handleProxy(
+      new Request(`https://x.test${PROXY_ROUTE}/healthz`, {
+        headers: { "X-Lexi-Big-Owner-Test": TEST_OWNER_TOKEN },
+      }),
+      { env: ownerEnv, fetchImpl },
+    )
+  ).json();
+  assert.equal(rightHealth.ownerTestUnlocked, true);
+  assert.equal(JSON.stringify(rightHealth).includes(TEST_OWNER_TOKEN), false);
+  upstreamCalls = 0;
+  const wrongStarted = Date.now();
+  for (const route of ["run", "stream"]) {
+    const rejected = await handleProxy(
+      post(
+        route,
+        { task: "chat", user: "hi" },
+        { "X-Lexi-Big-Owner-Test": "wrong-token-0123456789abcdef" },
+      ),
+      { env: ownerEnv, fetchImpl },
+    );
+    assert.equal(rejected.status, 403);
+    assert.equal((await rejected.json()).error.code, "owner_test_rejected");
+  }
+  // each wrong token attempt is delayed (250 ms) before the 403
+  assert.ok(Date.now() - wrongStarted >= 400);
+  assert.equal(upstreamCalls, 0);
+
+  const allowed = await handleProxy(
+    post(
+      "run",
+      { task: "chat", user: "hi" },
+      { "X-Lexi-Big-Owner-Test": TEST_OWNER_TOKEN },
+    ),
+    { env: ownerEnv, fetchImpl },
+  );
+  assert.equal(allowed.status, 200);
+  assert.equal((await allowed.json()).text, "answer");
+  assert.equal(upstreamCalls, 1);
+});
+
+test("owner test: token and payload limits still apply in owner mode", async () => {
+  const smallCapOwner = { ...ownerEnv, LEXI_BIG_PROXY_MAX_BODY_BYTES: "1024" };
+  const tooBig = await handleProxy(
+    post(
+      "run",
+      { task: "chat", user: "x".repeat(3000) },
+      { "X-Lexi-Big-Owner-Test": TEST_OWNER_TOKEN },
+    ),
+    { env: smallCapOwner, fetchImpl: async () => jsonRes({ ok: true }) },
+  );
+  assert.equal(tooBig.status, 413);
+  assert.equal((await tooBig.json()).error.code, "document_too_large");
+
+  // the upstream bearer token is still the server-side one, never the owner token
+  let seenAuth = "";
+  const ok = await handleProxy(
+    post(
+      "run",
+      { task: "chat", user: "hi" },
+      { "X-Lexi-Big-Owner-Test": TEST_OWNER_TOKEN },
+    ),
+    {
+      env: ownerEnv,
+      fetchImpl: async (_url, init) => {
+        seenAuth = new Headers(init.headers).get("Authorization") ?? "";
+        return jsonRes({ ok: true, text: "ok" });
+      },
+    },
+  );
+  assert.equal(ok.status, 200);
+  assert.equal(seenAuth, "Bearer server-secret-token");
+});
+
+test("owner test: contract with real mock server — unlocked chat stream and PDF tasks, wrong token rejected, logs clean", async (t) => {
+  const port = await freePort();
+  const base = `http://127.0.0.1:${port}`;
+  const upstreamToken = "contract-owner-upstream-token";
+  const child = spawn("python3", ["server.py"], {
+    cwd: ROOT,
+    env: {
+      ...process.env,
+      INFERENCE_BACKEND: "mock",
+      LEXI_BIG_API_TOKEN: upstreamToken,
+      PORT: String(port),
+      HOST: "127.0.0.1",
+    },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  let childErr = "";
+  child.stderr.on("data", (chunk) => {
+    childErr += chunk.toString();
+  });
+  t.after(() => child.kill("SIGTERM"));
+  assert.equal(
+    await waitForHealth(base),
+    true,
+    `mock server did not start: ${childErr.slice(0, 400)}`,
+  );
+
+  const env = {
+    LEXI_BIG_ENDPOINT_URL: base,
+    LEXI_BIG_BEARER_TOKEN: upstreamToken,
+    LEXI_BIG_OWNER_TEST_TOKEN: TEST_OWNER_TOKEN,
+  };
+  const logs = [];
+  const call = (route, body, headers = {}) =>
+    handleProxy(
+      new Request(`http://site.test${PROXY_ROUTE}/${route}`, {
+        method: route === "healthz" ? "GET" : "POST",
+        headers: { "Content-Type": "application/json", ...headers },
+        body: route === "healthz" ? undefined : JSON.stringify(body),
+      }),
+      { env, log: (entry) => logs.push(entry) },
+    );
+
+  const wrong = await call(
+    "run",
+    {
+      task: "summarize",
+      user: "summarize",
+      document: { pages: [{ page: 1, text: "Invoice total 12 USD." }] },
+    },
+    { "X-Lexi-Big-Owner-Test": "wrong-token-0123456789abcdef" },
+  );
+  assert.equal(wrong.status, 403);
+  assert.equal((await wrong.json()).error.code, "owner_test_rejected");
+
+  const ownerHeader = { "X-Lexi-Big-Owner-Test": TEST_OWNER_TOKEN };
+  const streamRes = await call(
+    "stream",
+    { task: "chat", user: "hello owner" },
+    ownerHeader,
+  );
+  assert.equal(streamRes.status, 200);
+  const sse = await streamRes.text();
+  assert.match(sse, /event: start\n/);
+  assert.match(sse, /event: token\n/);
+  assert.match(sse, /event: done\n/);
+
+  const pages = [
+    {
+      page: 1,
+      text: "Invoice 2026-014. Total due 1,240.00 USD. Payment is due on 30 March 2026.",
+    },
+  ];
+  for (const task of ["summarize", "document_qa", "extract_tables"]) {
+    const res = await call(
+      "run",
+      { task, user: "please", document: { pages } },
+      ownerHeader,
+    );
+    const body = await res.json();
+    assert.equal(res.status, 200, task);
+    assert.equal(body.ok, true, `${task}: ${JSON.stringify(body)}`);
+  }
+  const allLogs = JSON.stringify(logs);
+  assert.equal(allLogs.includes(TEST_OWNER_TOKEN), false);
+  assert.equal(allLogs.includes(upstreamToken), false);
 });

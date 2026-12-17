@@ -110,6 +110,55 @@ http://127.0.0.1:8000`), then put the https URL in `LEXI_BIG_ENDPOINT_URL`
    whole notebook; the site does not depend on it. The regular Kaggle run
    (chat, document Q&A, measurements) does not use the bridge or any public URL.
 
+## Owner test unlock (temporary, server-validated)
+
+Production default is locked: with no `LEXI_BIG_OWNER_TEST_TOKEN` set, the
+health response reports `ownerTestAvailable: false`, the "Owner test" action is
+not shown and the normal Pro refusal ("This is a Pro service. Upgrade to Pro to
+run it.") is unchanged.
+
+`LEXI_BIG_OWNER_TEST_TOKEN` (server env only, minimum 24 characters, absent by
+default) unlocks the Pro gate for Lexi Big chat and PDF Pro tasks for manual
+owner testing. It is separate from `LEXI_BIG_BEARER_TOKEN`: the proxy keeps
+sending the upstream bearer token, and the browser never sees either server
+token. A shorter or placeholder value is ignored (owner test stays unavailable).
+
+- The owner types the token in the site's "Owner test" panel (workspace
+  composer). The browser sends it in the `X-Lexi-Big-Owner-Test` header to
+  `/api/lexi-big/healthz`, `/run` and `/stream`.
+- The proxy validates it server-side on every request with a constant-time
+  compare. A wrong token gets `403 owner_test_rejected` before any upstream
+  call, after a fixed 250 ms delay so guessing is slow.
+  Env absent: `403 owner_test_unavailable`. Health/status responses expose only
+  booleans (`ownerTestAvailable`, `ownerTestUnlocked`) — never the token or URL.
+- Only after the server accepts the token does the browser relax the plan check
+  for `chat-pdf`, `summarize`, `document-qa` and `extract-tables`; availability
+  and duplicate-run gate checks still apply, and all proxy payload, token,
+  timeout, cancellation and error rules stay the same. No pricing or plan
+  copy is added.
+- The token is kept in the tab's `sessionStorage` only (cleared when the tab
+  closes or on "Clear"). Page load re-validates it on the server; if the server
+  rotated or removed it, the unlock drops and the Pro gate locks again.
+
+Local steps:
+
+1. Start the model server (mock or the Kaggle bridge): `INFERENCE_BACKEND=mock
+LEXI_BIG_API_TOKEN=<upstream token> HOST=127.0.0.1 PORT=18080 python3 server.py`
+2. Start the site with the proxy env: `LEXI_BIG_ENDPOINT_URL=http://127.0.0.1:18080
+LEXI_BIG_BEARER_TOKEN=<upstream token> LEXI_BIG_OWNER_TEST_TOKEN=<24+ char owner
+token> npm run dev`
+3. Open the site, workspace: the Pro gate shows "This is a Pro service.
+   Upgrade to Pro to run it." Click "Owner test", type the owner token, "Unlock".
+   Run chat and a PDF task (summarize / QA / extract tables), then "Clear".
+4. To rotate, change `LEXI_BIG_OWNER_TEST_TOKEN` on the server and restart;
+   the old unlock is rejected on the next health read.
+
+Vercel Preview steps: add `LEXI_BIG_ENDPOINT_URL`, `LEXI_BIG_BEARER_TOKEN` and
+`LEXI_BIG_OWNER_TEST_TOKEN` to the Preview environment only (never Production),
+redeploy the preview, unlock in the preview, run chat and PDF tasks, "Clear",
+then remove the three Preview env vars and stop/rotate the bridge token.
+Production stays locked.
+
 ## Tests
 
 - `tests/lexi-big-proxy.test.mjs` — proxy validation, task allowlist, body cap,
@@ -118,7 +167,8 @@ http://127.0.0.1:8000`), then put the https URL in `LEXI_BIG_ENDPOINT_URL`
 - `tests/lexi-big-no-secret.test.mjs` — browser sources and the built bundle
   contain no token or server env name, and no `VITE_LEXI_BIG_*` usage.
 - `tests/lexi-big-endpoint.test.mjs` — browser seam against the proxy route:
-  health states, run/stream, cancellation, friendly errors.
+  health states, run/stream, cancellation, friendly errors, owner test unlock
+  (server-accepted token, wrong token rejected, clear relocks).
 - `tests/pdf-ai-pro-tasks.test.mjs` — document task classifier, task routing,
   mock contract summarize / document_qa / extract_tables with a PDF fixture.
 - `tests/py/test_lexi_big_transformers.py` — server config seams (revision,

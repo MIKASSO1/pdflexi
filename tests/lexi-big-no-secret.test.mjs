@@ -42,6 +42,7 @@ const FORBIDDEN_IN_CLIENT = [
   /LEXI_BIG_BEARER_TOKEN/,
   /LEXI_BIG_ENDPOINT_URL/,
   /LEXI_BIG_API_TOKEN/,
+  /LEXI_BIG_OWNER_TEST_TOKEN/,
   /VITE_LEXI_BIG/,
   /LEGACY_LEXI_BIG/,
 ];
@@ -120,12 +121,17 @@ test("the built bundle (when dist exists) contains no Lexi Big server env name o
       hits.push(`${path.relative(ROOT, file)} bundles the server proxy`);
   }
   const token = (process.env.LEXI_BIG_BEARER_TOKEN ?? "").trim();
-  if (token.length >= 8) {
+  const ownerToken = (process.env.LEXI_BIG_OWNER_TEST_TOKEN ?? "").trim();
+  for (const [name, value] of [
+    ["bearer token", token],
+    ["owner test token", ownerToken],
+  ]) {
+    if (value.length < 8) continue;
     for (const file of bundleFiles) {
       assert.equal(
-        readFileSync(file, "utf8").includes(token),
+        readFileSync(file, "utf8").includes(value),
         false,
-        `${path.relative(ROOT, file)} contains the bearer token`,
+        `${path.relative(ROOT, file)} contains the ${name}`,
       );
     }
   }

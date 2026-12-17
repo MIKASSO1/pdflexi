@@ -5,7 +5,12 @@ import { MicButton, SpeechError } from "../chat/MicButton";
 import { useSpeechToText } from "../chat/useSpeechToText";
 import { toolShortLabel } from "../../data/toolCatalog";
 import { runChatTurn } from "../../core/engines/setup.ts";
-import { proHealth } from "../../core/engines/proEngine.ts";
+import {
+  clearOwnerTest,
+  ownerTestStatus,
+  proHealthDetailed,
+  unlockOwnerTest,
+} from "../../core/engines/proEngine.ts";
 import type { ProDocument, ProHistoryTurn } from "../../core/engines/proEngine.ts";
 import { classifyDocumentTask } from "../../core/router/chatIntent.ts";
 import { t } from "../../i18n/index.ts";
@@ -46,10 +51,40 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
 
   const queueFile = (name: string) => setWsMsgs((prev) => [...prev, { role: "lexi", text: `✓ ${name} added to the queue — it waits its turn. Click it in the queue to move it to the editing area.` }]);
 
+  const [owner, setOwner] = useState(ownerTestStatus);
+  const [ownerOpen, setOwnerOpen] = useState(false);
+  const [ownerInput, setOwnerInput] = useState("");
+  const [ownerBusy, setOwnerBusy] = useState(false);
+  const [ownerError, setOwnerError] = useState("");
+
   // One health read when the composer mounts: the pool's own state, no work started.
+  // It also re-validates a token kept in this tab's sessionStorage on the server.
   useEffect(() => {
-    void proHealth();
+    void proHealthDetailed().then(() => setOwner(ownerTestStatus()));
   }, []);
+
+  const submitOwner = async () => {
+    if (ownerBusy || !ownerInput.trim()) return;
+    setOwnerBusy(true);
+    setOwnerError("");
+    const result = await unlockOwnerTest(ownerInput);
+    setOwnerBusy(false);
+    setOwner(ownerTestStatus());
+    if (result.ok) {
+      setOwnerInput("");
+      setOwnerOpen(false);
+    } else {
+      setOwnerError(result.error);
+    }
+  };
+
+  const clearOwner = () => {
+    clearOwnerTest();
+    setOwner(ownerTestStatus());
+    setOwnerInput("");
+    setOwnerError("");
+    setOwnerOpen(false);
+  };
 
   const stop = () => {
     abortRef.current?.abort();
@@ -143,6 +178,27 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
       <input type="file" ref={queueFileRef} style={{ display: "none" }} accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.mp4,.mov,.txt,.rtf,.json,.csv" onChange={e => { setQueuePickerLoading(false); const f = e.target.files?.[0]; if (f) { setQueueFileObjs(prev => ({ ...prev, [f.name]: f })); setQueueFiles(prev => [...prev, f.name]); queueFile(f.name); } e.target.value = ""; }} />
       <input type="file" ref={wsFileRef} style={{ display: "none" }} accept=".pdf,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.mp4,.mov,.txt,.rtf" onChange={e => { const f = e.target.files?.[0]; if (f) { setWsAttached(f.name); setQueueFileObjs(prev => ({ ...prev, [f.name]: f })); setQueueFiles(prev => [...prev, f.name]); queueFile(f.name); } e.target.value = ""; }} />
       {speech.error && (<SpeechError message={speech.error} onDismiss={speech.dismissError} light={false} />)}
+      {(owner.available || owner.unlocked) && (
+        <div style={{ display: "flex", flexDirection: "column", gap: "6px", fontSize: "12px", color: "rgba(255,255,255,0.75)" }}>
+          {owner.unlocked ? (
+            <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
+              <span data-owner-test="unlocked">Owner test unlocked</span>
+              <button type="button" onClick={clearOwner} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "white", borderRadius: "999px", padding: "3px 10px", cursor: "pointer", fontSize: "11px" }}>Clear</button>
+            </div>
+          ) : (
+            <div style={{ display: "flex", alignItems: "center", gap: "8px", flexWrap: "wrap" }}>
+              <button type="button" onClick={() => { setOwnerOpen((v) => !v); setOwnerError(""); }} style={{ border: "1px solid rgba(255,255,255,0.2)", background: "transparent", color: "rgba(255,255,255,0.8)", borderRadius: "999px", padding: "3px 10px", cursor: "pointer", fontSize: "11px" }}>Owner test</button>
+              {ownerOpen && (
+                <form onSubmit={(e) => { e.preventDefault(); void submitOwner(); }} style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap" }}>
+                  <input type="text" inputMode="text" autoComplete="off" spellCheck={false} autoCapitalize="off" aria-label="Owner test token" placeholder="Owner test token" value={ownerInput} onChange={(e) => setOwnerInput(e.target.value)} style={{ minWidth: 0, width: "150px", background: "rgba(255,255,255,0.06)", border: "1px solid rgba(255,255,255,0.18)", borderRadius: "8px", padding: "5px 8px", fontSize: "12px", color: "white", outline: "none", WebkitTextSecurity: "disc" } as any} />
+                  <button type="submit" disabled={ownerBusy || !ownerInput.trim()} style={{ border: "none", background: "white", color: "black", borderRadius: "999px", padding: "4px 10px", cursor: ownerBusy || !ownerInput.trim() ? "default" : "pointer", fontSize: "11px", opacity: ownerBusy || !ownerInput.trim() ? 0.5 : 1 }}>Unlock</button>
+                </form>
+              )}
+            </div>
+          )}
+          {ownerError && (<span role="alert" style={{ color: "#FCA5A5" }}>{ownerError}</span>)}
+        </div>
+      )}
       <textarea ref={boxRef} value={wsInput} rows={1} onChange={e => { setWsInput(e.target.value); speech.noteEdit(e.target.value); }} onKeyDown={e => { if (e.key === "Enter" && !e.shiftKey && wsInput.trim()) { e.preventDefault(); send(); } }} placeholder={t("workspace.composer", undefined, { tool: toolShortLabel(wsTool).toLowerCase() })} style={{ width: "100%", background: "transparent", border: "none", padding: "8px 4px 2px", fontSize: "13px", color: "white", outline: "none", resize: "none" as any, overflowY: "auto" as any, maxHeight: "120px", minHeight: "40px", lineHeight: 1.5, whiteSpace: "pre-wrap" as any, wordBreak: "break-word" as any, fontFamily: "inherit", boxSizing: "border-box" as any }} />
       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
         <button onClick={() => { wsFileRef.current?.click(); }} title="Attach file" aria-label="Attach file" style={{ width: "34px", height: "34px", borderRadius: "999px", background: "transparent", color: "rgba(255,255,255,0.6)", border: "1px solid rgba(255,255,255,0.15)", cursor: "pointer", display: "grid", placeItems: "center", fontSize: "19px", flexShrink: 0 }}>+</button>

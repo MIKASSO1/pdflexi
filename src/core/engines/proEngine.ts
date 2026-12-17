@@ -43,6 +43,102 @@ export const PRO_STOPPED_MESSAGE = "Stopped.";
 
 export const PROXY_NOT_CONNECTED_MESSAGE =
   "Lexi Big is not connected to this platform yet. Nothing was delivered and nothing was charged.";
+export const OWNER_TEST_UNAVAILABLE_MESSAGE =
+  "Owner test mode is not enabled on this server.";
+export const OWNER_TEST_REJECTED_MESSAGE = "Owner test token was not accepted.";
+
+// Owner test unlock: the owner types the token configured on the server.
+// The browser sends it in this dedicated header on healthz, /run
+// and /stream; the server proxy validates it and is the only place that can
+// unlock the Pro gate. The token stays in this tab's sessionStorage only and is
+// never bundled, logged or shown after the field is cleared.
+export const OWNER_TEST_HEADER = "X-Lexi-Big-Owner-Test";
+const OWNER_TEST_STORAGE_KEY = "pdflexi-owner-test-token";
+let ownerTestToken = "";
+let ownerTestAvailable = false;
+let ownerTestUnlocked = false;
+
+function readStoredOwnerToken(): string {
+  try {
+    return typeof sessionStorage === "undefined"
+      ? ""
+      : (sessionStorage.getItem(OWNER_TEST_STORAGE_KEY) ?? "");
+  } catch {
+    return "";
+  }
+}
+
+function writeStoredOwnerToken(token: string): void {
+  try {
+    if (typeof sessionStorage === "undefined") return;
+    if (token) sessionStorage.setItem(OWNER_TEST_STORAGE_KEY, token);
+    else sessionStorage.removeItem(OWNER_TEST_STORAGE_KEY);
+  } catch {
+    // storage unavailable: unlock still works for this page in memory
+  }
+}
+
+ownerTestToken = readStoredOwnerToken();
+
+export function ownerTestStatus(): { available: boolean; unlocked: boolean } {
+  return { available: ownerTestAvailable, unlocked: ownerTestUnlocked };
+}
+
+/** True only after the proxy validated the token on this page load. */
+export function proOwnerTestActive(): boolean {
+  return ownerTestUnlocked;
+}
+
+export function ownerTestHeaders(
+  base: Record<string, string> = {},
+): Record<string, string> {
+  return ownerTestToken
+    ? { ...base, [OWNER_TEST_HEADER]: ownerTestToken }
+    : base;
+}
+
+export function clearOwnerTest(): void {
+  ownerTestToken = "";
+  ownerTestUnlocked = false;
+  writeStoredOwnerToken("");
+}
+
+/** Asks the proxy to validate the typed token; unlocks only on a server yes. */
+export async function unlockOwnerTest(
+  token: string,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const value = token.trim();
+  if (value.length === 0)
+    return { ok: false, error: "Enter the owner test token." };
+  let res: Response;
+  try {
+    res = await fetch(`${PLATFORM_PROXY_ROUTE}/healthz`, {
+      headers: { [OWNER_TEST_HEADER]: value },
+    });
+  } catch {
+    return { ok: false, error: PROXY_UNREACHABLE_MESSAGE };
+  }
+  const data = (await res.json().catch(() => null)) as {
+    ownerTestAvailable?: unknown;
+    ownerTestUnlocked?: unknown;
+  } | null;
+  ownerTestAvailable = data?.ownerTestAvailable === true;
+  if (ownerTestAvailable && data?.ownerTestUnlocked === true) {
+    ownerTestToken = value;
+    ownerTestUnlocked = true;
+    writeStoredOwnerToken(value);
+    return { ok: true };
+  }
+  ownerTestToken = "";
+  ownerTestUnlocked = false;
+  writeStoredOwnerToken("");
+  return {
+    ok: false,
+    error: ownerTestAvailable
+      ? OWNER_TEST_REJECTED_MESSAGE
+      : OWNER_TEST_UNAVAILABLE_MESSAGE,
+  };
+}
 export const PROXY_UNREACHABLE_MESSAGE =
   "Could not reach Lexi Big. Try again in a moment.";
 export const PROXY_BUSY_MESSAGE =
@@ -64,6 +160,8 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   unsupported_task: "That Pro task is not supported by this server.",
   invalid_request: "That request could not be sent to Lexi Big.",
   not_found: PROXY_NOT_CONNECTED_MESSAGE,
+  owner_test_rejected: OWNER_TEST_REJECTED_MESSAGE,
+  owner_test_unavailable: OWNER_TEST_UNAVAILABLE_MESSAGE,
 };
 
 export function friendlyProError(
@@ -81,6 +179,10 @@ let serverState: "unknown" | "ok" | "loading" | "unconfigured" | "unreachable" =
 /** Resets the remembered server state (tests and mode switches). */
 export function resetProState(): void {
   serverState = "unknown";
+  ownerTestToken = "";
+  ownerTestAvailable = false;
+  ownerTestUnlocked = false;
+  writeStoredOwnerToken("");
 }
 
 export function proProxyBase(): string {
@@ -124,23 +226,50 @@ export type ProHealthDetail = {
   health: ProHealth;
   configured: boolean;
   status: ProModelStatus;
+  ownerTestAvailable: boolean;
+  ownerTestUnlocked: boolean;
 };
+
+function applyOwnerFlags(data: {
+  ownerTestAvailable?: unknown;
+  ownerTestUnlocked?: unknown;
+}): void {
+  ownerTestAvailable = data.ownerTestAvailable === true;
+  ownerTestUnlocked = ownerTestAvailable && data.ownerTestUnlocked === true;
+  if (ownerTestToken && !ownerTestUnlocked) {
+    // restored or stale token was not accepted by the server: drop it
+    ownerTestToken = "";
+    writeStoredOwnerToken("");
+  }
+}
 
 /** GET /api/lexi-big/healthz: asks the platform proxy, which asks the server. */
 export async function proHealthDetailed(
   signal?: AbortSignal,
 ): Promise<ProHealthDetail> {
   try {
-    const res = await fetch(`${PLATFORM_PROXY_ROUTE}/healthz`, { signal });
+    const res = await fetch(`${PLATFORM_PROXY_ROUTE}/healthz`, {
+      signal,
+      headers: ownerTestHeaders(),
+    });
     const data = (await res.json().catch(() => null)) as {
       ok?: unknown;
       configured?: unknown;
       status?: unknown;
+      ownerTestAvailable?: unknown;
+      ownerTestUnlocked?: unknown;
     } | null;
     if (!res.ok || data === null) {
       serverState = "unreachable";
-      return { health: "unreachable", configured: false, status: "unknown" };
+      return {
+        health: "unreachable",
+        configured: false,
+        status: "unknown",
+        ownerTestAvailable,
+        ownerTestUnlocked,
+      };
     }
+    applyOwnerFlags(data);
     if (data.configured === false || data.ok !== true) {
       const configured = data.configured === true;
       serverState = configured ? "unreachable" : "unconfigured";
@@ -148,6 +277,8 @@ export async function proHealthDetailed(
         health: configured ? "unreachable" : "unconfigured",
         configured,
         status: "unavailable",
+        ownerTestAvailable,
+        ownerTestUnlocked,
       };
     }
     serverState = data.status === "loading" ? "loading" : "ok";
@@ -155,10 +286,18 @@ export async function proHealthDetailed(
       health: "ok",
       configured: true,
       status: serverState === "loading" ? "loading" : "ready",
+      ownerTestAvailable,
+      ownerTestUnlocked,
     };
   } catch {
     serverState = "unreachable";
-    return { health: "unreachable", configured: false, status: "unknown" };
+    return {
+      health: "unreachable",
+      configured: false,
+      status: "unknown",
+      ownerTestAvailable,
+      ownerTestUnlocked,
+    };
   }
 }
 
@@ -250,7 +389,7 @@ export async function proRun(
   try {
     const res = await fetch(`${PLATFORM_PROXY_ROUTE}/run`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: ownerTestHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify(input),
       signal,
     });
@@ -332,10 +471,10 @@ export async function proStream(
   try {
     const res = await fetch(`${PLATFORM_PROXY_ROUTE}/stream`, {
       method: "POST",
-      headers: {
+      headers: ownerTestHeaders({
         "Content-Type": "application/json",
         Accept: "text/event-stream",
-      },
+      }),
       body: JSON.stringify(input),
       signal,
     });

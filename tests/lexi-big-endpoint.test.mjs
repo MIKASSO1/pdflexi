@@ -7,21 +7,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  OWNER_TEST_HEADER,
+  OWNER_TEST_REJECTED_MESSAGE,
+  OWNER_TEST_UNAVAILABLE_MESSAGE,
   PLATFORM_PROXY_ROUTE,
   PRO_UNAVAILABLE_MESSAGE,
   PROXY_BUSY_MESSAGE,
   PROXY_LOADING_MESSAGE,
   PROXY_NOT_CONNECTED_MESSAGE,
   PROXY_UNREACHABLE_MESSAGE,
+  clearOwnerTest,
+  ownerTestStatus,
   proAvailability,
   proAvailable,
   proHealth,
+  proHealthDetailed,
   proModelStatus,
+  proOwnerTestActive,
   proProxyRoute,
   proRun,
   proRunMetadata,
   proStream,
   resetProState,
+  unlockOwnerTest,
 } from "../src/core/engines/proEngine.ts";
 import {
   resetRouteContext,
@@ -475,4 +483,177 @@ test("Pro metadata carries no document text and no host or token", async () => {
   const serialized = JSON.stringify(metadata);
   assert.equal(serialized.toLowerCase().includes("token"), false);
   assert.equal(serialized.includes("example.com"), false);
+});
+
+const OWNER_FIXTURE = ["owner", "test", "fixture", "0123456789abcdef"].join(
+  "-",
+);
+const ownerHealthStub = ({ available = true, accepted = OWNER_FIXTURE }) => {
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    const headers = new Headers(init?.headers);
+    const supplied = headers.get(OWNER_TEST_HEADER) ?? "";
+    calls.push({ url: String(url), supplied });
+    return jsonResponse({
+      ok: true,
+      configured: true,
+      status: "mock",
+      ownerTestAvailable: available,
+      ownerTestUnlocked: available && supplied === accepted,
+    });
+  };
+  return { calls, restore: () => (globalThis.fetch = originalFetch) };
+};
+
+test("owner test: absent env means unlock is unavailable and the free plan stays refused", async () => {
+  await proxyReady();
+  const { calls, restore } = ownerHealthStub({ available: false });
+  try {
+    const result = await unlockOwnerTest(OWNER_FIXTURE);
+    assert.deepEqual(result, {
+      ok: false,
+      error: OWNER_TEST_UNAVAILABLE_MESSAGE,
+    });
+    assert.equal(calls.length, 1);
+    assert.equal(proOwnerTestActive(), false);
+    assert.deepEqual(ownerTestStatus(), { available: false, unlocked: false });
+    const refused = gate("chat-pdf", {
+      plan: "free",
+      mode: "server",
+      device: "unknown",
+    });
+    assert.equal(refused.action, "refuse");
+    assert.equal(refused.reason, "upgrade_required");
+  } finally {
+    restore();
+  }
+});
+
+test("owner test: wrong token is validated and rejected server-side; nothing unlocks or is sent", async () => {
+  await proxyReady();
+  const { calls, restore } = ownerHealthStub({ available: true });
+  try {
+    const result = await unlockOwnerTest("wrong-token-0123456789abcdef");
+    assert.equal(result.ok, false);
+    assert.equal(
+      result.ok === false && result.error,
+      OWNER_TEST_REJECTED_MESSAGE,
+    );
+    assert.equal(calls[0].supplied, "wrong-token-0123456789abcdef");
+    assert.equal(proOwnerTestActive(), false);
+    const refused = gate("chat-pdf", {
+      plan: "free",
+      mode: "server",
+      device: "unknown",
+    });
+    assert.equal(refused.action, "refuse");
+    assert.equal(refused.reason, "upgrade_required");
+  } finally {
+    restore();
+  }
+});
+
+test("owner test: server-accepted token bypasses only the plan refusal and is sent on run and stream", async () => {
+  await proxyReady();
+  const { restore } = ownerHealthStub({ available: true });
+  try {
+    const result = await unlockOwnerTest(OWNER_FIXTURE);
+    assert.deepEqual(result, { ok: true });
+  } finally {
+    restore();
+  }
+  assert.equal(proOwnerTestActive(), true);
+  assert.deepEqual(ownerTestStatus(), { available: true, unlocked: true });
+
+  const allowed = gate("chat-pdf", {
+    plan: "free",
+    mode: "server",
+    device: "unknown",
+  });
+  assert.equal(allowed.action, "run");
+  assert.equal(allowed.decision.engine, "pro");
+
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), headers: new Headers(init.headers) });
+    if (String(url).endsWith("/stream")) {
+      return sseResponse([
+        'event: start\ndata: {"task":"chat"}\n\n',
+        'event: token\ndata: {"text":"hi"}\n\n',
+        "event: done\ndata: {}\n\n",
+      ]);
+    }
+    return jsonResponse({ ok: true, task: "summarize", text: "ok" });
+  };
+  try {
+    const run = await proRun({
+      task: "document_qa",
+      user: "what is the total?",
+      document: { pages: [{ page: 1, text: "Invoice total 42" }] },
+    });
+    assert.equal(run.ok, true);
+    assert.equal(calls[0].headers.get(OWNER_TEST_HEADER), OWNER_FIXTURE);
+    const tokens = [];
+    const stream = await proStream(
+      { task: "chat", user: "hello" },
+      { onToken: (t) => tokens.push(t) },
+    );
+    assert.equal(stream.ok, true);
+    assert.equal(tokens.join(""), "hi");
+    assert.equal(calls[1].headers.get(OWNER_TEST_HEADER), OWNER_FIXTURE);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+
+  clearOwnerTest();
+  assert.equal(proOwnerTestActive(), false);
+  const relocked = gate("chat-pdf", {
+    plan: "free",
+    mode: "server",
+    device: "unknown",
+  });
+  assert.equal(relocked.action, "refuse");
+  assert.equal(relocked.reason, "upgrade_required");
+});
+
+test("owner test: a restored token is dropped when the server no longer accepts it", async () => {
+  await proxyReady();
+  const { calls, restore } = ownerHealthStub({ available: true });
+  try {
+    assert.deepEqual(await unlockOwnerTest(OWNER_FIXTURE), { ok: true });
+  } finally {
+    restore();
+  }
+  assert.equal(proOwnerTestActive(), true);
+
+  // Server rotated the token: the next healthz sends the stored token and gets a no.
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    assert.equal(String(url), `${PLATFORM_PROXY_ROUTE}/healthz`);
+    const supplied = new Headers(init?.headers).get(OWNER_TEST_HEADER) ?? "";
+    return jsonResponse({
+      ok: true,
+      configured: true,
+      status: "mock",
+      ownerTestAvailable: true,
+      ownerTestUnlocked: supplied === "rotated-owner-token-0123456789",
+    });
+  };
+  try {
+    const detail = await proHealthDetailed();
+    assert.equal(detail.ownerTestUnlocked, false);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+  assert.equal(proOwnerTestActive(), false);
+  assert.equal(calls.length, 1);
+  const refused = gate("chat-pdf", {
+    plan: "free",
+    mode: "server",
+    device: "unknown",
+  });
+  assert.equal(refused.action, "refuse");
+  assert.equal(refused.reason, "upgrade_required");
 });

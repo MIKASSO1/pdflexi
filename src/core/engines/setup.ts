@@ -5,7 +5,7 @@ import { getRouteContext } from "../router/routeContext.ts";
 import { beginRequest, endRequest, gate, splitMixed } from "../router/runGate.ts";
 import type { GateRefusalReason } from "../router/runGate.ts";
 import { listEngines, registerEngine, resolveEngine } from "./registry.ts";
-import { proStream } from "./proEngine.ts";
+import { proOwnerTestActive, proStream } from "./proEngine.ts";
 import type { ProDocument, ProHistoryTurn, ProRequest } from "./proEngine.ts";
 import { LEXI_SMALL_UNAVAILABLE, classifyChatIntent } from "../router/chatIntent.ts";
 
@@ -141,8 +141,13 @@ export async function runChatTurn(
 ): Promise<ChatTurnOutcome> {
   // Greeting and ordinary conversation belong to Lexi Small only: no Pro gate,
   // no endpoint call, and no canned reply. Small browser chat is not ready, so
-  // it answers with an honest unavailable message.
-  if (!options.task && classifyChatIntent(userText) === "smalltalk") {
+  // it answers with an honest unavailable message — except while the owner test
+  // unlock is active (validated server-side), when chat streams from Lexi Big.
+  if (
+    !options.task &&
+    classifyChatIntent(userText) === "smalltalk" &&
+    !proOwnerTestActive()
+  ) {
     return { ok: false, text: LEXI_SMALL_UNAVAILABLE };
   }
   if (options.task && !options.document) {

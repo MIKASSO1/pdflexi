@@ -6,12 +6,38 @@
 // The proxy validates the task and payload size, forwards /run and the /stream
 // SSE stream, maps upstream failures to clean sentences, cancels the upstream
 // request when the browser disconnects, and never logs prompt text.
+//
+// Owner test mode: LEXI_BIG_OWNER_TEST_TOKEN (server env only, min 24 chars,
+// absent by default) lets the owner unlock the Pro gate for Lexi Big chat and
+// PDF Pro tasks from the browser. The browser sends the typed token in the
+// dedicated X-Lexi-Big-Owner-Test header; the proxy validates it server-side on
+// healthz, /run and /stream before any work is allowed. The token is separate
+// from LEXI_BIG_BEARER_TOKEN and is never returned, logged or bundled.
+
+import { timingSafeEqual } from "node:crypto";
 
 export const PROXY_ROUTE = "/api/lexi-big";
-export const PROXY_TASKS = ["chat", "summarize", "extract_tables", "document_qa"] as const;
+export const OWNER_TEST_HEADER = "X-Lexi-Big-Owner-Test";
+export const OWNER_TEST_MIN_LENGTH = 24;
+
+export const OWNER_TEST_UNAVAILABLE_MESSAGE =
+  "Owner test mode is not enabled on this server.";
+export const OWNER_TEST_REJECTED_MESSAGE = "Owner test token was not accepted.";
+// Wrong owner tokens are answered after a fixed delay so guessing is slow.
+export const OWNER_TEST_REJECTED_DELAY_MS = 250;
+export const PROXY_TASKS = [
+  "chat",
+  "summarize",
+  "extract_tables",
+  "document_qa",
+] as const;
 export type ProxyTask = (typeof PROXY_TASKS)[number];
 const TASK_SET = new Set<string>(PROXY_TASKS);
-const DOCUMENT_TASKS = new Set<string>(["summarize", "extract_tables", "document_qa"]);
+const DOCUMENT_TASKS = new Set<string>([
+  "summarize",
+  "extract_tables",
+  "document_qa",
+]);
 
 const ALLOWED_FIELDS = new Set([
   "task",
@@ -39,10 +65,25 @@ export const UPSTREAM_UNAUTHORIZED_MESSAGE =
 export type ProxyConfig = {
   endpoint: string | null;
   token: string;
+  ownerTestToken: string;
   maxBodyBytes: number;
   timeoutMs: number;
   problems: string[];
 };
+
+/** Constant-time check of the owner test token; short or absent configured token never matches. */
+export function ownerTestMatches(
+  configured: string,
+  supplied: string | null,
+): boolean {
+  if (configured.length < OWNER_TEST_MIN_LENGTH) return false;
+  const value = (supplied ?? "").trim();
+  if (value.length === 0) return false;
+  const a = Buffer.from(configured, "utf8");
+  const b = Buffer.from(value, "utf8");
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
 
 const isPlaceholder = (value: string) => value.trim().startsWith("{{");
 
@@ -57,14 +98,21 @@ function isLoopbackHost(hostname: string): boolean {
   );
 }
 
-function readPositiveInt(raw: string | undefined, fallback: number, lo: number, hi: number): number {
+function readPositiveInt(
+  raw: string | undefined,
+  fallback: number,
+  lo: number,
+  hi: number,
+): number {
   if (raw === undefined || raw.trim() === "") return fallback;
   const value = Number(raw);
   if (!Number.isInteger(value) || value < lo || value > hi) return fallback;
   return value;
 }
 
-export function readProxyConfig(env: Record<string, string | undefined>): ProxyConfig {
+export function readProxyConfig(
+  env: Record<string, string | undefined>,
+): ProxyConfig {
   const problems: string[] = [];
   const rawEndpoint = (env.LEXI_BIG_ENDPOINT_URL ?? "").trim();
   let endpoint: string | null = null;
@@ -80,7 +128,9 @@ export function readProxyConfig(env: Record<string, string | undefined>): ProxyC
       } else if (url.protocol === "http:" && isLoopbackHost(url.hostname)) {
         endpoint = url.toString().replace(/\/+$/, "");
       } else {
-        problems.push("LEXI_BIG_ENDPOINT_URL: must be an https URL (http is allowed only for loopback)");
+        problems.push(
+          "LEXI_BIG_ENDPOINT_URL: must be an https URL (http is allowed only for loopback)",
+        );
       }
     } catch {
       problems.push("LEXI_BIG_ENDPOINT_URL: is not a valid URL");
@@ -88,19 +138,46 @@ export function readProxyConfig(env: Record<string, string | undefined>): ProxyC
   }
   const rawToken = (env.LEXI_BIG_BEARER_TOKEN ?? "").trim();
   const token = rawToken === "" || isPlaceholder(rawToken) ? "" : rawToken;
+  // Owner test token: absent by default; anything shorter than 24 characters is
+  // ignored so owner test mode stays unavailable rather than weak.
+  const rawOwner = (env.LEXI_BIG_OWNER_TEST_TOKEN ?? "").trim();
+  const ownerTestToken =
+    rawOwner === "" ||
+    isPlaceholder(rawOwner) ||
+    rawOwner.length < OWNER_TEST_MIN_LENGTH
+      ? ""
+      : rawOwner;
   return {
     endpoint,
     token,
-    maxBodyBytes: readPositiveInt(env.LEXI_BIG_PROXY_MAX_BODY_BYTES, DEFAULT_MAX_BODY_BYTES, 1024, 50_000_000),
-    timeoutMs: readPositiveInt(env.LEXI_BIG_PROXY_TIMEOUT_MS, DEFAULT_TIMEOUT_MS, 1000, 600_000),
+    ownerTestToken,
+    maxBodyBytes: readPositiveInt(
+      env.LEXI_BIG_PROXY_MAX_BODY_BYTES,
+      DEFAULT_MAX_BODY_BYTES,
+      1024,
+      50_000_000,
+    ),
+    timeoutMs: readPositiveInt(
+      env.LEXI_BIG_PROXY_TIMEOUT_MS,
+      DEFAULT_TIMEOUT_MS,
+      1000,
+      600_000,
+    ),
     problems,
   };
 }
 
-export function proxyError(code: string, message: string, status: number): Response {
+export function proxyError(
+  code: string,
+  message: string,
+  status: number,
+): Response {
   return new Response(JSON.stringify({ ok: false, error: { code, message } }), {
     status,
-    headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" },
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+    },
   });
 }
 
@@ -115,19 +192,35 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
 // Mirrors lexi_big/contract.py on the fields the platform forwards.
 export function validatePayload(raw: unknown): PayloadCheck {
   if (!isPlainObject(raw)) {
-    return { ok: false, code: "invalid_request", message: "the request body must be a JSON object" };
+    return {
+      ok: false,
+      code: "invalid_request",
+      message: "the request body must be a JSON object",
+    };
   }
   for (const key of Object.keys(raw)) {
     if (!ALLOWED_FIELDS.has(key)) {
-      return { ok: false, code: "invalid_request", message: `field '${key}' is not allowed` };
+      return {
+        ok: false,
+        code: "invalid_request",
+        message: `field '${key}' is not allowed`,
+      };
     }
   }
   const task = raw.task;
   if (typeof task !== "string" || task === "") {
     if (task === undefined) {
-      return { ok: false, code: "invalid_request", message: "missing required field 'task'" };
+      return {
+        ok: false,
+        code: "invalid_request",
+        message: "missing required field 'task'",
+      };
     }
-    return { ok: false, code: "unsupported_task", message: `task must be one of ${PROXY_TASKS.join(", ")}` };
+    return {
+      ok: false,
+      code: "unsupported_task",
+      message: `task must be one of ${PROXY_TASKS.join(", ")}`,
+    };
   }
   if (!TASK_SET.has(task)) {
     return {
@@ -137,59 +230,122 @@ export function validatePayload(raw: unknown): PayloadCheck {
     };
   }
   if (typeof raw.user !== "string" || raw.user.trim() === "") {
-    return { ok: false, code: "invalid_request", message: "field 'user' is empty" };
+    return {
+      ok: false,
+      code: "invalid_request",
+      message: "field 'user' is empty",
+    };
   }
-  if (raw.instruction !== undefined && (typeof raw.instruction !== "string" || raw.instruction.trim() === "")) {
-    return { ok: false, code: "invalid_request", message: "field 'instruction' is empty; omit it instead" };
+  if (
+    raw.instruction !== undefined &&
+    (typeof raw.instruction !== "string" || raw.instruction.trim() === "")
+  ) {
+    return {
+      ok: false,
+      code: "invalid_request",
+      message: "field 'instruction' is empty; omit it instead",
+    };
   }
-  if (raw.maxTokens !== undefined && (!Number.isInteger(raw.maxTokens) || (raw.maxTokens as number) < 1)) {
-    return { ok: false, code: "invalid_request", message: "field 'maxTokens' must be a positive whole number" };
+  if (
+    raw.maxTokens !== undefined &&
+    (!Number.isInteger(raw.maxTokens) || (raw.maxTokens as number) < 1)
+  ) {
+    return {
+      ok: false,
+      code: "invalid_request",
+      message: "field 'maxTokens' must be a positive whole number",
+    };
   }
   if (raw.history !== undefined && !Array.isArray(raw.history)) {
-    return { ok: false, code: "invalid_request", message: "field 'history' must be a list" };
+    return {
+      ok: false,
+      code: "invalid_request",
+      message: "field 'history' must be a list",
+    };
   }
   const doc = raw.document;
   if (doc !== undefined) {
     if (!isPlainObject(doc)) {
-      return { ok: false, code: "invalid_request", message: "field 'document' must be an object" };
+      return {
+        ok: false,
+        code: "invalid_request",
+        message: "field 'document' must be an object",
+      };
     }
     const hasText = doc.text !== undefined;
     const hasPages = doc.pages !== undefined;
     for (const key of Object.keys(doc)) {
       if (key !== "text" && key !== "pages") {
-        return { ok: false, code: "invalid_request", message: `unknown field 'document.${key}'` };
+        return {
+          ok: false,
+          code: "invalid_request",
+          message: `unknown field 'document.${key}'`,
+        };
       }
     }
     if (hasText === hasPages) {
-      return { ok: false, code: "invalid_request", message: "document must contain exactly one of text or pages" };
+      return {
+        ok: false,
+        code: "invalid_request",
+        message: "document must contain exactly one of text or pages",
+      };
     }
     if (hasText && (typeof doc.text !== "string" || doc.text.trim() === "")) {
-      return { ok: false, code: "invalid_request", message: "document.text is empty" };
+      return {
+        ok: false,
+        code: "invalid_request",
+        message: "document.text is empty",
+      };
     }
     if (hasPages) {
       const pages = doc.pages;
       if (!Array.isArray(pages) || pages.length === 0) {
-        return { ok: false, code: "invalid_request", message: "document.pages is empty" };
+        return {
+          ok: false,
+          code: "invalid_request",
+          message: "document.pages is empty",
+        };
       }
       const seen = new Set<number>();
       for (const page of pages) {
-        if (!isPlainObject(page) || !Number.isInteger(page.page) || (page.page as number) < 1 || typeof page.text !== "string" || page.text.trim() === "") {
-          return { ok: false, code: "invalid_request", message: "every document page needs a page number and text" };
+        if (
+          !isPlainObject(page) ||
+          !Number.isInteger(page.page) ||
+          (page.page as number) < 1 ||
+          typeof page.text !== "string" ||
+          page.text.trim() === ""
+        ) {
+          return {
+            ok: false,
+            code: "invalid_request",
+            message: "every document page needs a page number and text",
+          };
         }
         if (seen.has(page.page as number)) {
-          return { ok: false, code: "invalid_request", message: "document.pages has a duplicate page number" };
+          return {
+            ok: false,
+            code: "invalid_request",
+            message: "document.pages has a duplicate page number",
+          };
         }
         seen.add(page.page as number);
       }
     }
   }
   if (DOCUMENT_TASKS.has(task) && doc === undefined) {
-    return { ok: false, code: "invalid_request", message: `task '${task}' needs a document` };
+    return {
+      ok: false,
+      code: "invalid_request",
+      message: `task '${task}' needs a document`,
+    };
   }
   return { ok: true, payload: raw };
 }
 
-const JSON_HEADERS = { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" };
+const JSON_HEADERS = {
+  "Content-Type": "application/json; charset=utf-8",
+  "Cache-Control": "no-store",
+};
 const SSE_HEADERS = {
   "Content-Type": "text/event-stream; charset=utf-8",
   "Cache-Control": "no-cache, no-store",
@@ -206,27 +362,48 @@ async function readJsonSafe(response: Response): Promise<unknown> {
 
 function mapUpstreamStatus(status: number, body: unknown): Response {
   if (status >= 200 && status < 300 && isPlainObject(body)) {
-    return new Response(JSON.stringify(body), { status: 200, headers: JSON_HEADERS });
+    return new Response(JSON.stringify(body), {
+      status: 200,
+      headers: JSON_HEADERS,
+    });
   }
   if (status === 401 || status === 403) {
     return proxyError("unauthorized", UPSTREAM_UNAUTHORIZED_MESSAGE, 502);
   }
-  if (isPlainObject(body) && body.ok === false && isPlainObject(body.error) && typeof body.error.code === "string") {
+  if (
+    isPlainObject(body) &&
+    body.ok === false &&
+    isPlainObject(body.error) &&
+    typeof body.error.code === "string"
+  ) {
     return new Response(JSON.stringify(body), {
       status: status >= 400 && status < 600 ? status : 502,
       headers: JSON_HEADERS,
     });
   }
   if (status >= 400 && status < 500) {
-    return proxyError("invalid_request", "Lexi Big rejected this request.", status);
+    return proxyError(
+      "invalid_request",
+      "Lexi Big rejected this request.",
+      status,
+    );
   }
   return proxyError("model_unavailable", UPSTREAM_BAD_RESPONSE_MESSAGE, 502);
 }
 
-async function readBodyCapped(request: Request, maxBytes: number): Promise<{ ok: true; value: unknown } | { ok: false; code: string; message: string }> {
+async function readBodyCapped(
+  request: Request,
+  maxBytes: number,
+): Promise<
+  { ok: true; value: unknown } | { ok: false; code: string; message: string }
+> {
   const declared = request.headers.get("content-length");
   if (declared && /^\d+$/.test(declared) && Number(declared) > maxBytes) {
-    return { ok: false, code: "document_too_large", message: `the request body is larger than ${maxBytes} bytes` };
+    return {
+      ok: false,
+      code: "document_too_large",
+      message: `the request body is larger than ${maxBytes} bytes`,
+    };
   }
   const buffer = new Uint8Array(maxBytes + 1);
   let size = 0;
@@ -238,7 +415,11 @@ async function readBodyCapped(request: Request, maxBytes: number): Promise<{ ok:
       if (value) {
         if (size + value.length > maxBytes) {
           await reader.cancel().catch(() => {});
-          return { ok: false, code: "document_too_large", message: `the request body is larger than ${maxBytes} bytes` };
+          return {
+            ok: false,
+            code: "document_too_large",
+            message: `the request body is larger than ${maxBytes} bytes`,
+          };
         }
         buffer.set(value, size);
         size += value.length;
@@ -246,16 +427,33 @@ async function readBodyCapped(request: Request, maxBytes: number): Promise<{ ok:
     }
   }
   try {
-    return { ok: true, value: JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(buffer.subarray(0, size))) };
+    return {
+      ok: true,
+      value: JSON.parse(
+        new TextDecoder("utf-8", { fatal: true }).decode(
+          buffer.subarray(0, size),
+        ),
+      ),
+    };
   } catch {
-    return { ok: false, code: "invalid_request", message: "the request body is not valid JSON" };
+    return {
+      ok: false,
+      code: "invalid_request",
+      message: "the request body is not valid JSON",
+    };
   }
 }
 
 export type ProxyOptions = {
   env: Record<string, string | undefined>;
   fetchImpl?: typeof fetch;
-  log?: (entry: { route: string; method: string; status: number; task?: string; durationMs: number }) => void;
+  log?: (entry: {
+    route: string;
+    method: string;
+    status: number;
+    task?: string;
+    durationMs: number;
+  }) => void;
 };
 
 function routePath(pathname: string): string | null {
@@ -285,7 +483,10 @@ async function upstreamFetch(
   init: RequestInit,
   timeoutMs: number,
   clientSignal: AbortSignal | undefined,
-): Promise<{ response: Response; controller: AbortController } | { error: "timeout" | "unreachable" | "cancelled" }> {
+): Promise<
+  | { response: Response; controller: AbortController }
+  | { error: "timeout" | "unreachable" | "cancelled" }
+> {
   const controller = new AbortController();
   let timedOut = false;
   const timer = setTimeout(() => {
@@ -301,7 +502,10 @@ async function upstreamFetch(
     clientSignal.addEventListener("abort", onClientAbort, { once: true });
   }
   try {
-    const response = await fetchImpl(url, { ...init, signal: controller.signal });
+    const response = await fetchImpl(url, {
+      ...init,
+      signal: controller.signal,
+    });
     clearTimeout(timer);
     return { response, controller };
   } catch {
@@ -313,14 +517,26 @@ async function upstreamFetch(
   }
 }
 
-export async function handleProxy(request: Request, options: ProxyOptions): Promise<Response> {
+export async function handleProxy(
+  request: Request,
+  options: ProxyOptions,
+): Promise<Response> {
   const started = Date.now();
   const url = new URL(request.url);
   const route = routePath(url.pathname);
   const config = readProxyConfig(options.env);
   const fetchImpl = options.fetchImpl ?? globalThis.fetch;
   const done = (response: Response, task?: string) => {
-    logEntry(options.log, { route: route ?? url.pathname, method: request.method, status: response.status, task }, started);
+    logEntry(
+      options.log,
+      {
+        route: route ?? url.pathname,
+        method: request.method,
+        status: response.status,
+        task,
+      },
+      started,
+    );
     return response;
   };
 
@@ -329,32 +545,70 @@ export async function handleProxy(request: Request, options: ProxyOptions): Prom
   }
   const routeName = route.replace(/^\//, "");
   const configured = config.endpoint !== null && config.problems.length === 0;
+  // Booleans only: never the token, the endpoint URL or any header value.
+  const ownerFlags = {
+    ownerTestAvailable: config.ownerTestToken !== "",
+    ownerTestUnlocked: ownerTestMatches(
+      config.ownerTestToken,
+      request.headers.get(OWNER_TEST_HEADER),
+    ),
+  };
+  const healthJson = (payload: Record<string, unknown>) =>
+    new Response(JSON.stringify({ ...payload, ...ownerFlags }), {
+      status: 200,
+      headers: JSON_HEADERS,
+    });
 
   if (routeName === "healthz") {
-    if (request.method !== "GET") return done(proxyError("invalid_request", "healthz takes GET", 405));
+    if (request.method !== "GET")
+      return done(proxyError("invalid_request", "healthz takes GET", 405));
     if (!configured) {
-      return done(new Response(JSON.stringify({ ok: false, configured: false }), { status: 200, headers: JSON_HEADERS }));
+      return done(healthJson({ ok: false, configured: false }));
     }
-    const upstream = await upstreamFetch(fetchImpl, `${config.endpoint}/healthz`, { method: "GET" }, config.timeoutMs, request.signal);
+    const upstream = await upstreamFetch(
+      fetchImpl,
+      `${config.endpoint}/healthz`,
+      { method: "GET" },
+      config.timeoutMs,
+      request.signal,
+    );
     if ("error" in upstream) {
-      const message = upstream.error === "timeout" ? UPSTREAM_TIMEOUT_MESSAGE : UPSTREAM_UNREACHABLE_MESSAGE;
-      return done(new Response(JSON.stringify({ ok: false, configured: true, error: { code: "upstream_unreachable", message } }), { status: 200, headers: JSON_HEADERS }));
+      const message =
+        upstream.error === "timeout"
+          ? UPSTREAM_TIMEOUT_MESSAGE
+          : UPSTREAM_UNREACHABLE_MESSAGE;
+      return done(
+        healthJson({
+          ok: false,
+          configured: true,
+          error: { code: "upstream_unreachable", message },
+        }),
+      );
     }
     const body = await readJsonSafe(upstream.response);
     if (!upstream.response.ok || !isPlainObject(body)) {
-      return done(new Response(JSON.stringify({ ok: false, configured: true, error: { code: "upstream_unreachable", message: UPSTREAM_BAD_RESPONSE_MESSAGE } }), { status: 200, headers: JSON_HEADERS }));
+      return done(
+        healthJson({
+          ok: false,
+          configured: true,
+          error: {
+            code: "upstream_unreachable",
+            message: UPSTREAM_BAD_RESPONSE_MESSAGE,
+          },
+        }),
+      );
     }
     return done(
-      new Response(
-        JSON.stringify({
-          ok: true,
-          configured: true,
-          status: typeof body.status === "string" ? body.status : "unknown",
-          backend: typeof body.backend === "string" ? body.backend : "unknown",
-          modelProvider: typeof body.modelProvider === "string" ? body.modelProvider : "unknown",
-        }),
-        { status: 200, headers: JSON_HEADERS },
-      ),
+      healthJson({
+        ok: true,
+        configured: true,
+        status: typeof body.status === "string" ? body.status : "unknown",
+        backend: typeof body.backend === "string" ? body.backend : "unknown",
+        modelProvider:
+          typeof body.modelProvider === "string"
+            ? body.modelProvider
+            : "unknown",
+      }),
     );
   }
 
@@ -364,8 +618,30 @@ export async function handleProxy(request: Request, options: ProxyOptions): Prom
   if (request.method !== "POST") {
     return done(proxyError("invalid_request", `${routeName} takes POST`, 405));
   }
+  const suppliedOwner = (request.headers.get(OWNER_TEST_HEADER) ?? "").trim();
+  if (suppliedOwner !== "") {
+    if (config.ownerTestToken === "") {
+      return done(
+        proxyError(
+          "owner_test_unavailable",
+          OWNER_TEST_UNAVAILABLE_MESSAGE,
+          403,
+        ),
+      );
+    }
+    if (!ownerTestMatches(config.ownerTestToken, suppliedOwner)) {
+      await new Promise((resolve) =>
+        setTimeout(resolve, OWNER_TEST_REJECTED_DELAY_MS),
+      );
+      return done(
+        proxyError("owner_test_rejected", OWNER_TEST_REJECTED_MESSAGE, 403),
+      );
+    }
+  }
   if (!configured) {
-    return done(proxyError("pro_unavailable", PROXY_NOT_CONFIGURED_MESSAGE, 503));
+    return done(
+      proxyError("pro_unavailable", PROXY_NOT_CONFIGURED_MESSAGE, 503),
+    );
   }
   const raw = await readBodyCapped(request, config.maxBodyBytes);
   if (!raw.ok) {
@@ -374,10 +650,18 @@ export async function handleProxy(request: Request, options: ProxyOptions): Prom
   }
   const checked = validatePayload(raw.value);
   if (!checked.ok) {
-    return done(proxyError(checked.code, checked.message, checked.code === "document_too_large" ? 413 : 400));
+    return done(
+      proxyError(
+        checked.code,
+        checked.message,
+        checked.code === "document_too_large" ? 413 : 400,
+      ),
+    );
   }
   const task = checked.payload.task as string;
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
   if (config.token) headers.Authorization = `Bearer ${config.token}`;
   const upstream = await upstreamFetch(
     fetchImpl,
@@ -390,8 +674,18 @@ export async function handleProxy(request: Request, options: ProxyOptions): Prom
     if (upstream.error === "cancelled") {
       return done(new Response(null, { status: 499 }), task);
     }
-    const message = upstream.error === "timeout" ? UPSTREAM_TIMEOUT_MESSAGE : UPSTREAM_UNREACHABLE_MESSAGE;
-    return done(proxyError("upstream_unreachable", message, upstream.error === "timeout" ? 504 : 502), task);
+    const message =
+      upstream.error === "timeout"
+        ? UPSTREAM_TIMEOUT_MESSAGE
+        : UPSTREAM_UNREACHABLE_MESSAGE;
+    return done(
+      proxyError(
+        "upstream_unreachable",
+        message,
+        upstream.error === "timeout" ? 504 : 502,
+      ),
+      task,
+    );
   }
   const response = upstream.response;
 
@@ -402,7 +696,11 @@ export async function handleProxy(request: Request, options: ProxyOptions): Prom
 
   // Streaming: forward the SSE body and tie its lifetime to the browser request.
   const contentType = response.headers.get("content-type") ?? "";
-  if (!response.ok || !contentType.includes("text/event-stream") || !response.body) {
+  if (
+    !response.ok ||
+    !contentType.includes("text/event-stream") ||
+    !response.body
+  ) {
     const body = await readJsonSafe(response);
     return done(mapUpstreamStatus(response.status, body), task);
   }
@@ -432,7 +730,11 @@ export async function handleProxy(request: Request, options: ProxyOptions): Prom
       void upstreamReader.cancel().catch(() => {});
     };
     if (request.signal.aborted) abortUpstream();
-    else request.signal.addEventListener("abort", abortUpstream, { once: true });
+    else
+      request.signal.addEventListener("abort", abortUpstream, { once: true });
   }
-  return done(new Response(stream, { status: 200, headers: SSE_HEADERS }), task);
+  return done(
+    new Response(stream, { status: 200, headers: SSE_HEADERS }),
+    task,
+  );
 }

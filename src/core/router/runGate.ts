@@ -1,7 +1,11 @@
 // Every run passes through here. The router decides; this module adds the two
 // facts the router cannot know on its own — whether the Pro pool exists at all,
 // and whether the same request is already in flight.
-import { PRO_UNAVAILABLE_MESSAGE, proAvailable } from "../engines/proEngine.ts";
+import {
+  PRO_UNAVAILABLE_MESSAGE,
+  proAvailable,
+  proOwnerTestActive,
+} from "../engines/proEngine.ts";
 import { route, tierOf } from "./lexiRouter.ts";
 import type { RefusalReason, RunDecision } from "./lexiRouter.ts";
 import type { RouteContext } from "./routeContext.ts";
@@ -64,9 +68,12 @@ export function gate(
   capabilityId: string,
   context: RouteContext,
 ): GateDecision {
+  // Owner test mode is unlocked only after the proxy validated the token
+  // server-side on this page load; it bypasses only the plan refusal, never
+  // the Pro availability or duplicate checks.
   const decision = route({
     capabilityId,
-    plan: context.plan,
+    plan: proOwnerTestActive() ? "pro" : context.plan,
     mode: context.mode,
     device: context.device,
     credits: context.credits,
