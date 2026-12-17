@@ -111,7 +111,7 @@ export function HomePage(props: HomePageProps) {
                     </div>
                     </>)}
                   </div>
-                  <div className="chatStatusLine" style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "20px", fontSize: "11px", color: middleMuted }}><span style={{ width: "6px", height: "6px", borderRadius: "999px", background: "#22C55E" }} />Ask Lexi is online - Try an example below</div>
+                  <div className="chatStatusLine" style={{ display: "flex", alignItems: "center", gap: "6px", marginTop: "20px", fontSize: "11px", color: middleMuted }}><span style={{ width: "6px", height: "6px", borderRadius: "999px", background: middleMuted, opacity: 0.5 }} />Ask Lexi about your documents - Try an example below</div>
                   <div className="pillWrap" style={{ marginTop: "16px" }}>
                     <div className="pillRowWrap" style={{ display: "flex", flexWrap: "wrap", gap: "6px", justifyContent: "center" }}>{quickPills.map(p => <button key={p} onClick={() => setChat(p)} className="pillBtn" style={{ fontSize: "11px", background: isSun ? "#FFFFFF" : "rgba(255,255,255,0.04)", border: `1px solid ${middleCardBorder}`, borderRadius: "999px", padding: "7px 14px", color: isSun ? "#374151" : "rgba(255,255,255,0.75)", cursor: "pointer", whiteSpace: "nowrap" }}>{p}</button>)}</div>
                   </div>

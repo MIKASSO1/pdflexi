@@ -79,23 +79,34 @@ model or GPU is hardcoded in the browser:
 
 ## Temporary Kaggle bridge (owner-only, off by default)
 
-The Kaggle notebook (`notebooks/lexi_big_kaggle.ipynb`) ends with two cells: a
-markdown note and a code cell with `ENABLE_TEMP_BRIDGE = False`. Nothing runs
-there in a normal notebook run — it prints "temporary bridge is disabled".
+The Kaggle notebook (`notebooks/lexi_big_kaggle.ipynb`) has a bridge section:
+a markdown note, a settings cell with `ENABLE_TEMP_BRIDGE = False` (defines
+`start_temp_bridge`, `stop_temp_bridge`, `rotate_temp_bridge_token`), and a
+service-start cell that calls `start_temp_bridge()`. Nothing starts in a normal
+notebook run — it prints "temporary bridge is disabled".
 
 To test the site against a Kaggle session manually:
 
 1. Set `LEXI_BIG_API_TOKEN` in the Kaggle session to a strong secret of your own
-   (the bridge refuses to start without it), then set `ENABLE_TEMP_BRIDGE = True`
-   and run the cell; it serves the same contract on `127.0.0.1:8000`.
+   (24+ characters; the bridge refuses to start without it), then set
+   `ENABLE_TEMP_BRIDGE = True` and run the service-start cell. It installs
+   `requirements-server.txt` and serves the same contract on `127.0.0.1:8000`
+   only, with `MAX_TOKENS = 512` and `MAX_BODY_BYTES = 200000`. It stops by
+   itself after `BRIDGE_LIFETIME_MINUTES` (30). Access logging is off and the log
+   level is warning, so prompts and documents are never logged.
 2. Start a tunnel yourself from the session (`cloudflared tunnel --url
 http://127.0.0.1:8000`), then put the https URL in `LEXI_BIG_ENDPOINT_URL`
    and the token in `LEXI_BIG_BEARER_TOKEN` on the platform. The browser never
-   sees either.
-3. This is **temporary** for manual testing only. When done: stop the cell or
-   session, remove `LEXI_BIG_ENDPOINT_URL` / `LEXI_BIG_BEARER_TOKEN` from the
-   platform, and set `ENABLE_TEMP_BRIDGE = False`.
-4. Removal path: delete the two bridge cells from the notebook, or delete the
+   sees either. Never add these to the permanent production environment and do
+   not share the bridge with public users.
+3. To rotate the token, call `rotate_temp_bridge_token()`; it generates a new
+   random token, restarts the bridge if it was running, and the old token stops
+   working immediately — update the platform secret right away. To stop, call
+   `stop_temp_bridge()` or stop the session.
+4. This is **temporary** for manual testing only. When done: stop the bridge,
+   remove `LEXI_BIG_ENDPOINT_URL` / `LEXI_BIG_BEARER_TOKEN` from the platform,
+   and set `ENABLE_TEMP_BRIDGE = False`.
+5. Removal path: delete the three bridge cells from the notebook, or delete the
    whole notebook; the site does not depend on it. The regular Kaggle run
    (chat, document Q&A, measurements) does not use the bridge or any public URL.
 
