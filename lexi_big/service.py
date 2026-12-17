@@ -41,14 +41,17 @@ def clean_history(raw: Any, limit: int) -> tuple:
             continue
         role = turn.get("role")
         content = turn.get("content")
-        if role not in ("user", "assistant") or not isinstance(content, str):
+        if not isinstance(role, str) or not isinstance(content, str):
             dropped += 1
             continue
-        text = content.strip()
-        if not text:
+        role = role.strip().lower()
+        if role not in ("user", "assistant"):
             dropped += 1
             continue
-        valid.append({"role": role, "content": text})
+        if not content.strip():
+            dropped += 1
+            continue
+        valid.append({"role": role, "content": content})
     if limit <= 0:
         return [], dropped + len(valid)
     kept = valid[-limit:]

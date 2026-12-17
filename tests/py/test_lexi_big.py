@@ -226,7 +226,7 @@ class HistoryAndLimitTests(unittest.TestCase):
             kept,
             [
                 {"role": "user", "content": "first"},
-                {"role": "assistant", "content": "answer"},
+                {"role": "assistant", "content": " answer "},
             ],
         )
         self.assertEqual(dropped, 5)
