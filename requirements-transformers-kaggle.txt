@@ -1,0 +1,7 @@
+# Dependencies for the transformers backend inside a Kaggle notebook.
+# Kaggle already ships a CUDA-matched torch; pinning or reinstalling torch here
+# would break that build, so torch is deliberately not listed. No weights are
+# downloaded by this file; they are cached under MODEL_CACHE_DIR at first load.
+transformers==4.46.3
+accelerate==1.1.1
+safetensors==0.4.5

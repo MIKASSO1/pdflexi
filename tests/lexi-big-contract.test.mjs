@@ -405,7 +405,10 @@ test("bad configuration stops startup with a clear message and code 2", async ()
   const badProvider = await runProcess({ HOST_PROVIDER: "unknownhost" });
   assert.equal(badProvider.code, 2);
   assert.match(badProvider.stderr, /HOST_PROVIDER='unknownhost'/);
-  assert.match(badProvider.stderr, /available: local, private, render/);
+  assert.match(
+    badProvider.stderr,
+    /available: kaggle, local, private, render, runpod/,
+  );
 
   const traversal = await runProcess({ HOST_PROVIDER: "../providers/local" });
   assert.equal(traversal.code, 2);
@@ -453,7 +456,13 @@ test("boundary: the core never names a host, the browser source is untouched, no
   const adapters = readdirSync(join(ROOT, "lexi_big", "providers"))
     .filter((name) => name.endsWith(".py") && name !== "__init__.py")
     .sort();
-  assert.deepEqual(adapters, ["local.py", "private.py", "render.py"]);
+  assert.deepEqual(adapters, [
+    "kaggle.py",
+    "local.py",
+    "private.py",
+    "render.py",
+    "runpod.py",
+  ]);
 
   const dockerfile = readFileSync(join(ROOT, "Dockerfile"), "utf8");
   assert.match(dockerfile, /USER lexi/);

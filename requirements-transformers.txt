@@ -1,6 +1,7 @@
-# Dependencies for INFERENCE_BACKEND=transformers (Qwen backend, arrives in the
-# next step). Never installed by the default image build. Model weights are
-# never baked into an image; they are downloaded or mounted at MODEL_CACHE_DIR.
+# Dependencies for INFERENCE_BACKEND=transformers (Qwen/Qwen2.5-7B-Instruct).
+# Never installed by the default image build. Model weights are never baked
+# into an image; they are downloaded or mounted at MODEL_CACHE_DIR. Kaggle
+# notebooks use requirements-transformers-kaggle.txt (no torch) instead.
 torch==2.5.1
 transformers==4.46.3
 accelerate==1.1.1

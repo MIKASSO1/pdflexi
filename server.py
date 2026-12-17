@@ -18,6 +18,11 @@ def main(env=None) -> int:
     name = (source.get("HOST_PROVIDER") or "local").strip().lower()
     try:
         provider = load_provider(name)
+        secret_env = getattr(provider, "secret_env", None)
+        if callable(secret_env):
+            for key, value in (secret_env() or {}).items():
+                if not (source.get(key) or "").strip():
+                    source[key] = value
         config = load_config(apply_provider_env(name, source))
         backend = create_backend(config)
     except ConfigError as exc:

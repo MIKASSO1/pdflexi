@@ -5,18 +5,67 @@ every host; only `HOST_PROVIDER` (a thin adapter in `lexi_big/providers/`) and t
 environment change between hosts. Model code never knows the host, and the
 browser only ever knows the endpoint URL.
 
-## What runs today (A1 skeleton)
+## What runs today (A2)
 
-- `INFERENCE_BACKEND=transformers` is the image and production default. The Qwen
-  7B Instruct backend joins in the next step; until then startup fails fast with
-  a clear message instead of silently serving anything else.
+- `INFERENCE_BACKEND=transformers` runs `Qwen/Qwen2.5-7B-Instruct` (or
+  `MODEL_PATH`) through a lazy backend: torch, transformers and bitsandbytes are
+  imported only when the model loads, so core and mock tests never import them.
+  The backend loads weights in the background; `/healthz` reports `loading`
+  until ready, and `/run` and `/stream` answer `model_loading` or
+  `model_unavailable` with clear errors while it is not ready. One generation
+  runs at a time; a second concurrent request gets `model_busy`. Every request
+  is shaped by the tokenizer chat template from the server-owned Lexi Big
+  system prompt plus the validated history; the backend is stateless. Device and
+  quantization are validated at config time (`4bit`/`8bit` need CUDA), and no
+  prompt or document text is logged.
+- `INFERENCE_BACKEND=transformers` is the image and production default. If the
+  Qwen dependencies are missing, startup fails fast with a clear message naming
+  `requirements-transformers.txt` instead of silently serving anything else.
 - `INFERENCE_BACKEND=mock` must be passed explicitly. It is deterministic, loads
   no weights, says so in every reply and in `/healthz` (`"status":"mock"`), and
   is for tests and local proofs only.
-- The transformers dependencies are listed in `requirements-transformers.txt`
-  and are not installed by the default image.
-- Host adapters present now: `local`, `private` (own Docker/server), `render`.
-  The notebook-lab and other host adapters join in the next step.
+- Dependencies are pinned per target: `requirements-transformers.txt` (torch,
+  transformers, accelerate, safetensors) for Docker/own server,
+  `requirements-transformers-kaggle.txt` (same minus torch, because Kaggle
+  ships a CUDA-matched torch) for the Kaggle notebook, and
+  `requirements-quantization.txt` (bitsandbytes) only for 4bit/8bit. None are
+  installed by the default image, and no weights are in git or CI.
+- Host adapters present: `local`, `private` (own Docker/server), `render`,
+  `kaggle` (notebook lab), `runpod` (pod). Each is a thin file with default env
+  values and the entry call; host SDKs are imported lazily inside functions.
+
+## Host matrix
+
+| Host                        | `HOST_PROVIDER` | Role                                       | Model cache                                                                                           | Notes                                                                                                                               |
+| --------------------------- | --------------- | ------------------------------------------ | ----------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+| Kaggle notebook             | `kaggle`        | Lab: owner-only live chat and measurements | `/kaggle/temp/lexi_big_cache`                                                                         | Not a site server. No public URL, no tunnel, no users outside the session. Evidence under `/kaggle/working/lexi_big_evidence` only. |
+| Local dev                   | `local`         | Development and `mock` proofs              | `.lexi_big_cache`                                                                                     | Binds loopback `127.0.0.1`.                                                                                                         |
+| Private Docker / own server | `private`       | Permanent server candidate                 | `/models/lexi_big`                                                                                    | Binds `0.0.0.0:8000`, weights mounted, non-root image.                                                                              |
+| Render                      | `render`        | Hosted web service                         | `/var/lexi_big_cache` (persistent disk)                                                               | `PORT` from Render, `CORS_ORIGINS` limited to the site origin.                                                                      |
+| RunPod pod                  | `runpod`        | GPU pod candidate                          | `/workspace/lexi_big_cache`, or `$RUNPOD_VOLUME_PATH/lexi_big_cache` when a network volume is mounted | Binds `0.0.0.0:8000`.                                                                                                               |
+
+Kaggle is a lab for the owner inside one notebook session, not a site server:
+the website never points at it, and nothing in `src/` knows about it. Moving to
+a permanent server later (private Docker, Render or RunPod) changes only the
+environment on that host (`HOST_PROVIDER`, `MODEL_CACHE_DIR`, `CORS_ORIGINS`,
+`LEXI_BIG_API_TOKEN`) and the endpoint URL the site is configured with; the
+request contract and `lexi_big/` core stay the same.
+
+### Kaggle lab notebook
+
+`notebooks/lexi_big_kaggle.ipynb` (cleared outputs, no secrets, no public
+share) clones this repository at the `REPO_REF` variable, installs
+`requirements-transformers-kaggle.txt` without reinstalling torch, configures
+via the `kaggle` adapter and runs the same `LexiBigService`/Qwen backend. It
+gives owner-only streaming chat with history and clear-history/stop controls
+(Gradio with `share=False`, or a terminal fallback), PDF upload or pasted text
+with page count and extracted-text preview, document questions, summarize and
+extract-tables actions, and the fixed measurement tests (Darija, Fusha,
+follow-up memory, PDF summary, table extraction, document question) that save
+inputs, outputs, model load time, GPU memory, time to first token and
+tokens/second under `/kaggle/working/lexi_big_evidence`. Use a GPU T4 x2
+runtime with Internet enabled, and stop the session when done. Quality, speed
+and memory numbers are not claimed here; the notebook measures them per run.
 
 ## Contract
 
@@ -159,8 +208,11 @@ docker run --rm -p 8000:8000 lexi-big
 # with a mounted weights volume and token later:
 # docker run --rm -p 8000:8000 -v /srv/lexi_big_models:/models/lexi_big \
 #   -e LEXI_BIG_API_TOKEN="$TOKEN" lexi-big
-# with Qwen backend dependencies (once the backend exists):
+# with Qwen backend dependencies and a mounted weights volume:
 # docker build -t lexi-big --build-arg BACKEND_REQUIREMENTS=requirements-transformers.txt .
+# docker run --rm -p 8000:8000 -e HOST_PROVIDER=private INFERENCE_BACKEND=transformers \
+#   -v /srv/lexi_big_models:/models/lexi_big lexi-big
+# quantized (4bit/8bit) needs CUDA and BACKEND_REQUIREMENTS=requirements-quantization.txt as well.
 ```
 
 The image runs as non-root user `lexi`, contains no weights and no secrets,
@@ -172,7 +224,7 @@ fails fast when no backend environment is passed). It is part of CI; where Docke
 ## Render (`HOST_PROVIDER=render`)
 
 Push the image or point a Render Web Service at this repository's Dockerfile,
-set `HOST_PROVIDER=render`, `INFERENCE_BACKEND=transformers` (once available),
+set `HOST_PROVIDER=render`, `INFERENCE_BACKEND=transformers`,
 the model settings, a persistent disk mounted at `/var/lexi_big_cache`,
 `CORS_ORIGINS` to the site origin and `LEXI_BIG_API_TOKEN`. Render supplies
 `PORT`; the adapter binds `0.0.0.0` with it.
@@ -182,8 +234,10 @@ the model settings, a persistent disk mounted at `/var/lexi_big_cache`,
 Only the endpoint URL. Nothing in the site bundle carries model names, device
 settings, temperatures or paths; those stay on this server.
 
-## Not in A1
+## Not in A2 (unchanged on purpose)
 
-- Qwen weights, download, loading and GPU requirements (next step).
-- Kaggle lab notebook and extra host adapters.
-- Site-side changes: nothing in `src/` changes in this step.
+- No site endpoint points to Kaggle; nothing in `src/` changes.
+- No public URL or tunnel; Kaggle is used only inside the owner's session.
+- No pricing, plans, account, card, training or fine-tuning.
+- No model weights in git; no Qwen download in CI; GPU, speed and quality
+  numbers are measured in the notebook by the owner, not claimed here.
