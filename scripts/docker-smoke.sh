@@ -16,7 +16,8 @@ trap cleanup EXIT
 
 docker build -t "$IMAGE" "$ROOT"
 
-docker run -d --name "$NAME" -p "127.0.0.1:${PORT}:8000" "$IMAGE" >/dev/null
+# The image default is fail-fast (transformers); mock must be explicit.
+docker run -d --name "$NAME" -p "127.0.0.1:${PORT}:8000" -e INFERENCE_BACKEND=mock "$IMAGE" >/dev/null
 
 for _ in $(seq 1 40); do
   if curl -fsS "http://127.0.0.1:${PORT}/healthz" >/dev/null 2>&1; then
@@ -45,6 +46,17 @@ if docker exec "$NAME" sh -c 'find /app /models -type f \( -name "*.safetensors"
   echo "weights found inside the image" >&2
   exit 1
 fi
+
+set +e
+DEFAULT_OUT="$(docker run --rm "$IMAGE" python server.py 2>&1)"
+DEFAULT_STATUS=$?
+set -e
+echo "default run exit: $DEFAULT_STATUS"
+if [ "$DEFAULT_STATUS" -eq 0 ]; then
+  echo "image started without an explicit backend; expected fail-fast" >&2
+  exit 1
+fi
+echo "$DEFAULT_OUT" | grep -qi "configuration error"
 
 if docker exec "$NAME" sh -c 'env | grep -q "LEXI_BIG_API_TOKEN=."'; then
   echo "a token was baked into the image" >&2

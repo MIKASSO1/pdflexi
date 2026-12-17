@@ -7,12 +7,13 @@ browser only ever knows the endpoint URL.
 
 ## What runs today (A1 skeleton)
 
-- `INFERENCE_BACKEND=mock` is the only backend in this build. It is deterministic,
-  loads no weights, and says so in every reply and in `/healthz`
-  (`"status":"mock"`). It is for tests and local proofs only.
-- `INFERENCE_BACKEND=transformers` (Qwen 7B Instruct) joins with the Qwen backend
-  step; the configuration accepts the value and startup stops with a clear
-  message until then. Its dependencies are listed in `requirements-transformers.txt`
+- `INFERENCE_BACKEND=transformers` is the image and production default. The Qwen
+  7B Instruct backend joins in the next step; until then startup fails fast with
+  a clear message instead of silently serving anything else.
+- `INFERENCE_BACKEND=mock` must be passed explicitly. It is deterministic, loads
+  no weights, says so in every reply and in `/healthz` (`"status":"mock"`), and
+  is for tests and local proofs only.
+- The transformers dependencies are listed in `requirements-transformers.txt`
   and are not installed by the default image.
 - Host adapters present now: `local`, `private` (own Docker/server), `render`.
   The notebook-lab and other host adapters join in the next step.
@@ -115,24 +116,24 @@ before the stream opens.
 Every setting is an environment variable; see `.env.example` for the full list
 with defaults. Validation fails fast at startup with every problem listed.
 
-| Variable                    | Default                     | Notes                                         |
-| --------------------------- | --------------------------- | --------------------------------------------- |
-| `HOST_PROVIDER`             | `local`                     | adapter name in `lexi_big/providers/`         |
-| `INFERENCE_BACKEND`         | `mock`                      | `mock` or `transformers`                      |
-| `MODEL_NAME` / `MODEL_PATH` | Qwen2.5-7B-Instruct / empty | server-side only                              |
-| `MODEL_CACHE_DIR`           | adapter default             | weights location; never baked in the image    |
-| `DEVICE`, `QUANTIZATION`    | `auto`, `none`              | `auto/cpu/cuda/mps`, `none/8bit/4bit`         |
-| `MAX_TOKENS`, `TEMPERATURE` | `1024`, `0.2`               | generation limits                             |
-| `HISTORY_LIMIT`             | `12`                        | user+assistant turns kept                     |
-| `INPUT_LIMIT_CHARS`         | `24000`                     | shared character cap                          |
-| `CHUNK_CHARS`               | `8000`                      | page-preserving chunk size                    |
-| `MAX_BODY_BYTES`            | `1000000`                   | request body cap                              |
-| `HOST`, `PORT`              | adapter default             | bind address                                  |
-| `CORS_ORIGINS`              | empty (no CORS)             | comma-separated origins                       |
-| `LEXI_BIG_API_TOKEN`        | empty (auth off)            | bearer token; compared in constant time       |
-| `OUTPUT_DIR`                | adapter default             | temporary files; cleaned after use            |
-| `LOG_LEVEL`                 | `info`                      | document content and prompts are never logged |
-| `MOCK_DELAY_MS`             | `0`                         | mock backend only: delay per call             |
+| Variable                    | Default                     | Notes                                          |
+| --------------------------- | --------------------------- | ---------------------------------------------- |
+| `HOST_PROVIDER`             | `local`                     | adapter name in `lexi_big/providers/`          |
+| `INFERENCE_BACKEND`         | `transformers` in image     | explicit `mock` for tests; fail-fast otherwise |
+| `MODEL_NAME` / `MODEL_PATH` | Qwen2.5-7B-Instruct / empty | server-side only                               |
+| `MODEL_CACHE_DIR`           | adapter default             | weights location; never baked in the image     |
+| `DEVICE`, `QUANTIZATION`    | `auto`, `none`              | `auto/cpu/cuda/mps`, `none/8bit/4bit`          |
+| `MAX_TOKENS`, `TEMPERATURE` | `1024`, `0.2`               | generation limits                              |
+| `HISTORY_LIMIT`             | `12`                        | user+assistant turns kept                      |
+| `INPUT_LIMIT_CHARS`         | `24000`                     | shared character cap                           |
+| `CHUNK_CHARS`               | `8000`                      | page-preserving chunk size                     |
+| `MAX_BODY_BYTES`            | `1000000`                   | request body cap                               |
+| `HOST`, `PORT`              | adapter default             | bind address                                   |
+| `CORS_ORIGINS`              | empty (no CORS)             | comma-separated origins                        |
+| `LEXI_BIG_API_TOKEN`        | empty (auth off)            | bearer token; compared in constant time        |
+| `OUTPUT_DIR`                | adapter default             | temporary files; cleaned after use             |
+| `LOG_LEVEL`                 | `info`                      | document content and prompts are never logged  |
+| `MOCK_DELAY_MS`             | `0`                         | mock backend only: delay per call              |
 
 ## Local run
 
@@ -153,6 +154,8 @@ send `Authorization: Bearer <value>` on `/run` and `/stream`.
 ```bash
 docker build -t lexi-big .
 docker run --rm -p 8000:8000 lexi-big
+# mock backend must be explicit:
+# docker run --rm -p 8000:8000 -e INFERENCE_BACKEND=mock lexi-big
 # with a mounted weights volume and token later:
 # docker run --rm -p 8000:8000 -v /srv/lexi_big_models:/models/lexi_big \
 #   -e LEXI_BIG_API_TOKEN="$TOKEN" lexi-big
@@ -162,8 +165,9 @@ docker run --rm -p 8000:8000 lexi-big
 
 The image runs as non-root user `lexi`, contains no weights and no secrets,
 and reports its health through `/healthz`. The smoke test is
-`scripts/docker-smoke.sh` (build, run, `/healthz`, one `/run`, non-root check,
-no weights). It is part of CI; where Docker is not available it is not run.
+`scripts/docker-smoke.sh` (build, run with explicit `INFERENCE_BACKEND=mock`,
+`/healthz`, one `/run`, non-root check, no weights, plus a check that the image
+fails fast when no backend environment is passed). It is part of CI; where Docker is not available it is not run.
 
 ## Render (`HOST_PROVIDER=render`)
 

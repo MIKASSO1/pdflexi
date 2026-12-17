@@ -8,11 +8,9 @@ startup with a clear message and exit code 2.
 import os
 import sys
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-from lexi_big.backend import create_backend  # noqa: E402
-from lexi_big.config import ConfigError, load_config  # noqa: E402
-from lexi_big.providers import apply_provider_env, load_provider  # noqa: E402
+from lexi_big.backend import create_backend
+from lexi_big.config import ConfigError, load_config
+from lexi_big.providers import apply_provider_env, load_provider
 
 
 def main(env=None) -> int:

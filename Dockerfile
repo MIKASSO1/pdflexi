@@ -4,7 +4,9 @@
 #   docker build -t lexi-big --build-arg PYTHON_IMAGE=python:3.11-slim .
 #   docker build -t lexi-big --build-arg BACKEND_REQUIREMENTS=requirements-transformers.txt .
 #
-# The default installs the server requirements only and runs INFERENCE_BACKEND=mock.
+# The default installs the server requirements only and sets
+# INFERENCE_BACKEND=transformers, which fails fast until the Qwen backend is built.
+# Pass INFERENCE_BACKEND=mock explicitly for the mock backend.
 ARG PYTHON_IMAGE=python:3.12-slim
 FROM ${PYTHON_IMAGE}
 
@@ -16,7 +18,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOST_PROVIDER=private \
     HOST=0.0.0.0 \
     PORT=8000 \
-    INFERENCE_BACKEND=mock \
+    INFERENCE_BACKEND=transformers \
     MODEL_CACHE_DIR=/models/lexi_big \
     OUTPUT_DIR=/tmp/lexi_big_out
 

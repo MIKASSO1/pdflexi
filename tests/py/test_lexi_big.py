@@ -1,33 +1,30 @@
 import json
-import os
 import subprocess
 import sys
 import unittest
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from lexi_big import contract  # noqa: E402
-from lexi_big.backend import BackendUnavailable, create_backend  # noqa: E402
-from lexi_big.backend.base import (  # noqa: E402
+from lexi_big import contract
+from lexi_big.backend import BackendUnavailable, create_backend
+from lexi_big.backend.base import (
     Backend,
     GenerationRequest,
     GenerationResult,
     StreamChunk,
 )
-from lexi_big.backend.mock import MockBackend  # noqa: E402
-from lexi_big.config import ConfigError, load_config  # noqa: E402
-from lexi_big.http_server import check_bearer  # noqa: E402
-from lexi_big.providers import (  # noqa: E402
+from lexi_big.backend.mock import MockBackend
+from lexi_big.config import ConfigError, load_config
+from lexi_big.http_server import check_bearer
+from lexi_big.providers import (
     apply_provider_env,
     load_provider,
     provider_names,
 )
-from lexi_big.service import LexiBigService, clean_history  # noqa: E402
-from lexi_big.tasks import chat, document_qa, extract_tables, prompts, summarize  # noqa: E402
-from lexi_big.tasks.chunking import plan_chunks  # noqa: E402
+from lexi_big.service import LexiBigService, clean_history
+from lexi_big.tasks import chat, document_qa, extract_tables, prompts, summarize
+from lexi_big.tasks.chunking import plan_chunks
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def config(**env):
@@ -230,6 +227,23 @@ class HistoryAndLimitTests(unittest.TestCase):
             ],
         )
         self.assertEqual(dropped, 5)
+
+    def test_role_is_normalised_and_content_kept_verbatim(self):
+        kept, dropped = clean_history(
+            [
+                {"role": " User ", "content": " hi "},
+                {"role": "ASSISTANT\t", "content": "  there "},
+            ],
+            10,
+        )
+        self.assertEqual(
+            kept,
+            [
+                {"role": "user", "content": " hi "},
+                {"role": "assistant", "content": "  there "},
+            ],
+        )
+        self.assertEqual(dropped, 0)
 
     def test_limit_keeps_the_most_recent_turns(self):
         raw = [{"role": "user", "content": f"m{i}"} for i in range(6)]
