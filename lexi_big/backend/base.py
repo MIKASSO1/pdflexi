@@ -8,6 +8,10 @@ class BackendUnavailable(Exception):
     """The model cannot answer right now (not loaded, out of memory, crashed)."""
 
 
+class BackendLoading(Exception):
+    """The model is still loading its weights."""
+
+
 class BackendBusy(Exception):
     """The model is already answering another request."""
 

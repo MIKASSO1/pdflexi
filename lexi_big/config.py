@@ -10,9 +10,8 @@ import re
 from dataclasses import dataclass, field
 from typing import Mapping
 
-# Backends the configuration accepts. The transformers backend is declared so
-# the environment contract is stable; the skeleton build serves mock only and
-# create_backend() says so clearly.
+# Backends the configuration accepts. mock serves no model; transformers serves
+# Qwen/Qwen2.5-7B-Instruct (or MODEL_PATH) through its own pinned requirements.
 INFERENCE_BACKENDS = ("mock", "transformers")
 DEVICES = ("auto", "cpu", "cuda", "mps")
 QUANTIZATIONS = ("none", "8bit", "4bit")
@@ -164,6 +163,10 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     if quantization != "none" and inference_backend == "mock":
         errors.append(
             f"QUANTIZATION={quantization}: only applies to INFERENCE_BACKEND=transformers; with mock leave it none"
+        )
+    if quantization != "none" and device in ("cpu", "mps"):
+        errors.append(
+            f"QUANTIZATION={quantization}: requires CUDA; set DEVICE=auto or DEVICE=cuda"
         )
 
     if errors:

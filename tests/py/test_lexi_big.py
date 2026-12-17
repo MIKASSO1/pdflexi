@@ -122,10 +122,18 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn("super-secret-value", repr(cfg))
 
     def test_transformers_backend_fails_fast_with_clear_message(self):
+        import lexi_big.backend as backend_pkg
+
         cfg = load_config({"INFERENCE_BACKEND": "transformers"})
-        with self.assertRaises(ConfigError) as ctx:
-            create_backend(cfg)
+        original = backend_pkg._missing_transformers_deps
+        backend_pkg._missing_transformers_deps = lambda: ["torch", "transformers"]
+        try:
+            with self.assertRaises(ConfigError) as ctx:
+                create_backend(cfg)
+        finally:
+            backend_pkg._missing_transformers_deps = original
         self.assertIn("requirements-transformers.txt", str(ctx.exception))
+        self.assertIn("torch, transformers", str(ctx.exception))
 
     def test_mock_backend_is_created_by_default(self):
         backend = create_backend(config())
@@ -640,10 +648,12 @@ class ServiceTests(unittest.TestCase):
 
 class ProviderTests(unittest.TestCase):
     def test_adapters_present(self):
-        self.assertEqual(provider_names(), ["local", "private", "render"])
+        self.assertEqual(
+            provider_names(), ["kaggle", "local", "private", "render", "runpod"]
+        )
 
     def test_unknown_or_unsafe_provider_is_rejected(self):
-        for name in ("unknownhost", "kaggle", "runpod", "../providers/local", "local.py", ""):
+        for name in ("unknownhost", "colab", "../providers/local", "local.py", ""):
             with self.assertRaises(ConfigError, msg=name):
                 load_provider(name)
 

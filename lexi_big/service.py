@@ -6,7 +6,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterator, List, Optional
 
 from . import contract
-from .backend import BackendBusy, BackendUnavailable, create_backend
+from .backend import BackendBusy, BackendLoading, BackendUnavailable, create_backend
 from .backend.base import StreamChunk
 from .config import Config
 from .tasks import chat, document_qa, extract_tables, summarize
@@ -153,6 +153,10 @@ class LexiBigService:
             return contract.error_response(
                 "model_busy", "the model is answering another request; try again"
             )
+        except BackendLoading:
+            return contract.error_response(
+                "model_loading", "the model is still loading; try again shortly"
+            )
         except BackendUnavailable:
             return contract.error_response(
                 "model_unavailable", "the model is not available right now"
@@ -231,6 +235,14 @@ class LexiBigService:
                 "event": "error",
                 "data": contract.error_response(
                     "model_busy", "the model is answering another request; try again"
+                ),
+            }
+            return
+        except BackendLoading:
+            yield {
+                "event": "error",
+                "data": contract.error_response(
+                    "model_loading", "the model is still loading; try again shortly"
                 ),
             }
             return

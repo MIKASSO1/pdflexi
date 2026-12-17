@@ -5,7 +5,8 @@
 #   docker build -t lexi-big --build-arg BACKEND_REQUIREMENTS=requirements-transformers.txt .
 #
 # The default installs the server requirements only and sets
-# INFERENCE_BACKEND=transformers, which fails fast until the Qwen backend is built.
+# INFERENCE_BACKEND=transformers (Qwen2.5-7B-Instruct; install
+# requirements-transformers.txt with BACKEND_REQUIREMENTS and mount or download weights).
 # Pass INFERENCE_BACKEND=mock explicitly for the mock backend.
 ARG PYTHON_IMAGE=python:3.12-slim
 FROM ${PYTHON_IMAGE}
@@ -27,7 +28,7 @@ WORKDIR /app
 RUN groupadd --system lexi \
     && useradd --system --gid lexi --home-dir /app --shell /usr/sbin/nologin lexi
 
-COPY requirements-server.txt requirements-transformers.txt ./
+COPY requirements-server.txt requirements-transformers.txt requirements-quantization.txt ./
 RUN pip install --no-cache-dir -r requirements-server.txt \
     && if [ -n "$BACKEND_REQUIREMENTS" ]; then \
          pip install --no-cache-dir -r "$BACKEND_REQUIREMENTS"; \

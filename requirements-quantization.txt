@@ -1,0 +1,3 @@
+# Optional quantization dependencies for INFERENCE_BACKEND=transformers with
+# QUANTIZATION=4bit or 8bit. Needs a CUDA GPU; never installed by default.
+bitsandbytes==0.44.1
