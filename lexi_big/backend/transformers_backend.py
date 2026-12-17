@@ -137,7 +137,10 @@ def _quantization_kwargs(config: Config, torch) -> dict:
         "4bit": {
             "load_in_4bit": True,
             "bnb_4bit_quant_type": "nf4",
-            "bnb_4bit_compute_dtype": torch.bfloat16,
+            # Some GPUs (for example Turing) have no bf16 compute; fall back to fp16.
+            "bnb_4bit_compute_dtype": (
+                torch.bfloat16 if torch.cuda.is_bf16_supported() else torch.float16
+            ),
             "bnb_4bit_use_double_quant": True,
         },
         "8bit": {"load_in_8bit": True},
