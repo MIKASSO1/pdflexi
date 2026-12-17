@@ -2,14 +2,7 @@
 which inference library is in use."""
 
 from ..config import Config, ConfigError
-
-
-class BackendUnavailable(Exception):
-    """The model cannot answer right now (not loaded, out of memory, crashed)."""
-
-
-class BackendBusy(Exception):
-    """The model is already answering another request."""
+from .base import BackendBusy, BackendUnavailable
 
 
 def create_backend(config: Config):

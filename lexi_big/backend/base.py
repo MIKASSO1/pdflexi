@@ -4,6 +4,14 @@ from dataclasses import dataclass, field
 from typing import Iterator, Optional
 
 
+class BackendUnavailable(Exception):
+    """The model cannot answer right now (not loaded, out of memory, crashed)."""
+
+
+class BackendBusy(Exception):
+    """The model is already answering another request."""
+
+
 @dataclass
 class GenerationRequest:
     messages: list
@@ -31,14 +39,38 @@ class StreamChunk:
 
 
 class Backend:
-    """Interface: name, model_provider, status, generate(), stream()."""
+    """Interface: name, model_provider, status, generate(), stream().
+
+    A backend implements at least one of generate() or stream(); the other is
+    provided here by driving it."""
 
     name = "base"
     model_provider = "none"
     status = "loading"
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
-        raise NotImplementedError
+        if type(self).stream is Backend.stream:
+            raise BackendUnavailable(
+                f"backend {type(self).__name__} implements neither generate nor stream"
+            )
+        pieces = []
+        finish = "stop"
+        usage = None
+        for chunk in self.stream(request):
+            pieces.append(chunk.text)
+            if chunk.done:
+                finish = chunk.finish_reason or finish
+                usage = chunk.usage or usage
+        return GenerationResult(text="".join(pieces), finish_reason=finish, usage=usage)
 
     def stream(self, request: GenerationRequest) -> Iterator[StreamChunk]:
-        raise NotImplementedError
+        if type(self).generate is Backend.generate:
+            raise BackendUnavailable(
+                f"backend {type(self).__name__} implements neither generate nor stream"
+            )
+        result = self.generate(request)
+        for piece in result.text.split(" ") if result.text else []:
+            yield StreamChunk(text=piece + " ")
+        yield StreamChunk(
+            done=True, finish_reason=result.finish_reason, usage=result.usage
+        )
