@@ -133,16 +133,16 @@ def _quantization_kwargs(config: Config, torch) -> dict:
         )
     from transformers import BitsAndBytesConfig
 
-    if config.quantization == "4bit":
-        return {
-            "quantization_config": BitsAndBytesConfig(
-                load_in_4bit=True,
-                bnb_4bit_quant_type="nf4",
-                bnb_4bit_compute_dtype=torch.bfloat16,
-                bnb_4bit_use_double_quant=True,
-            )
-        }
-    return {"quantization_config": BitsAndBytesConfig(load_in_8bit=True)}
+    specs = {
+        "4bit": {
+            "load_in_4bit": True,
+            "bnb_4bit_quant_type": "nf4",
+            "bnb_4bit_compute_dtype": torch.bfloat16,
+            "bnb_4bit_use_double_quant": True,
+        },
+        "8bit": {"load_in_8bit": True},
+    }
+    return {"quantization_config": BitsAndBytesConfig(**specs[config.quantization])}
 
 
 def _load_qwen(config: Config, _import=None):
