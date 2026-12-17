@@ -22,8 +22,22 @@ jobs:
         with:
           node-version: 22
           cache: npm
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: requirements-server.txt
+      - run: pip install -r requirements-server.txt
       - run: npm ci
       - run: npm run typecheck --if-present
+      - run: python3 -m unittest discover -s tests/py -v
       - run: npm test --if-present
       - run: npm run build --if-present
       - run: npm run format:check --if-present
+
+  lexi-big-docker:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/docker-smoke.sh

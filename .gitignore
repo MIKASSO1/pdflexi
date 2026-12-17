@@ -10,3 +10,9 @@ artifacts/
 
 public/pdfjs/
 .mlai/browser/
+
+# Lexi Big local cache, temp output and Python bytecode
+.lexi_big_cache/
+.lexi_big_tmp/
+__pycache__/
+*.pyc
