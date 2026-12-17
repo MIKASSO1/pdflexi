@@ -13,11 +13,29 @@ import {
 } from "../src/core/engines/setup.ts";
 import {
   PRO_UNAVAILABLE_MESSAGE,
-  configurePro,
   proAvailable,
+  proHealth,
   proRunMetadata,
   proAvailability,
+  resetProState,
 } from "../src/core/engines/proEngine.ts";
+
+// The browser learns the proxy state from GET /api/lexi-big/healthz.
+const proxyHealth = async (body) => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () =>
+    new Response(JSON.stringify(body), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  try {
+    return await proHealth();
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+};
+const proxyConfigured = () =>
+  proxyHealth({ ok: true, configured: true, status: "ready" });
 import {
   DUPLICATE_MESSAGE,
   beginRequest,
@@ -54,7 +72,7 @@ const proOnServer = () => {
 test.afterEach(() => {
   resetRouteContext();
   resetInFlight();
-  configurePro(null);
+  resetProState();
 });
 
 test("a free service passes the gate and runs on Mini", () => {
@@ -63,8 +81,9 @@ test("a free service passes the gate and runs on Mini", () => {
   assert.equal(decision.decision.engine, "mini");
 });
 
-test("a paid service is refused while no Pro pool is configured", () => {
+test("a paid service is refused while no Pro pool is configured", async () => {
   proOnServer();
+  await proxyHealth({ ok: false, configured: false });
   const decision = gate(proId, getRouteContext());
   assert.equal(decision.action, "refuse");
   assert.equal(decision.reason, "pro_unavailable");
@@ -119,22 +138,23 @@ test("a mixed message separates the free part from the paid part", () => {
   assert.equal(plan.chargeable, 0);
 });
 
-test("a billable part is counted before delivery, not after", () => {
+test("a billable part is counted before delivery, not after", async () => {
   proOnServer();
-  configurePro("https://pro.invalid");
+  await proxyConfigured();
   const plan = splitMixed([freeId, proId], getRouteContext());
   assert.equal(plan.paid.length, 1);
   assert.equal(plan.chargeable, 1);
   assert.equal(plan.free[0].decision.action, "run");
 });
 
-test("Pro reports unavailable until an endpoint is configured", () => {
+test("Pro reports unavailable until the platform proxy reports configured", async () => {
+  resetProState();
   assert.equal(proAvailability(), "unavailable");
   assert.equal(proAvailable(), false);
-  configurePro("https://pro.invalid");
+  await proxyConfigured();
   assert.equal(proAvailability(), "awake");
   assert.equal(proAvailable(), true);
-  configurePro(null);
+  await proxyHealth({ ok: false, configured: false });
   assert.equal(proAvailable(), false);
 });
 
@@ -154,7 +174,7 @@ test("Pro metadata carries no file content and no document text", () => {
 
 test("no local engine claims a paid capability, even with an endpoint configured", async () => {
   proOnServer();
-  configurePro("https://pro.invalid");
+  await proxyConfigured();
   await ensureEngine();
   assert.equal(
     localResolveEngine(capabilityMenu.get(proId)),

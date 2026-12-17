@@ -1,5 +1,6 @@
 import { defineConfig, loadEnv } from "vite";
 import react from "@vitejs/plugin-react";
+import { lexiBigProxyPlugin } from "./server/nodeProxy.ts";
 
 // Supabase config comes from the Vault, never from a committed file:
 // VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY, falling back to the
@@ -18,8 +19,17 @@ export default defineConfig(({ mode }) => {
     process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
   );
 
+  // Server-side only: the Lexi Big proxy reads these on the dev/preview server and
+  // never puts them in the client bundle.
+  const proxyEnv = {
+    LEXI_BIG_ENDPOINT_URL: resolve(process.env.LEXI_BIG_ENDPOINT_URL, fileEnv.LEXI_BIG_ENDPOINT_URL),
+    LEXI_BIG_BEARER_TOKEN: resolve(process.env.LEXI_BIG_BEARER_TOKEN, fileEnv.LEXI_BIG_BEARER_TOKEN),
+    LEXI_BIG_PROXY_MAX_BODY_BYTES: resolve(process.env.LEXI_BIG_PROXY_MAX_BODY_BYTES, fileEnv.LEXI_BIG_PROXY_MAX_BODY_BYTES),
+    LEXI_BIG_PROXY_TIMEOUT_MS: resolve(process.env.LEXI_BIG_PROXY_TIMEOUT_MS, fileEnv.LEXI_BIG_PROXY_TIMEOUT_MS),
+  };
+
   return {
-    plugins: [react()],
+    plugins: [react(), lexiBigProxyPlugin(proxyEnv)],
     base: "./",
     server: { port: 3000, host: true, allowedHosts: true },
     build: { sourcemap: false },

@@ -233,3 +233,83 @@ export function classifyChatIntent(text: string): ChatIntent {
 /** Lexi Small browser chat is not ready: one honest answer, no capability list. */
 export const LEXI_SMALL_UNAVAILABLE =
   "Lexi Small chat is not available in this build yet. Upload a document and ask for a tool to run it, or come back when chat is ready.";
+
+/** Pro document tasks a message can ask for, from its own words only. */
+export type DocumentTask = "summarize" | "extract_tables" | "document_qa";
+
+const SUMMARIZE_WORDS = [
+  "summarize",
+  "summarise",
+  "summary",
+  "tldr",
+  "tl;dr",
+  "recap",
+  "abstract",
+];
+const SUMMARIZE_ARABIC = ["لخص", "تلخيص", "ملخص", "اختصر", "خلاصة"];
+const TABLES_WORDS = ["table", "tables", "tabular", "spreadsheet"];
+const TABLES_ARABIC = ["جدول", "جداول", "الجداول"];
+const QA_WORDS = [
+  "what",
+  "which",
+  "who",
+  "when",
+  "where",
+  "why",
+  "how",
+  "does",
+  "does the",
+  "explain",
+  "quote",
+  "according",
+  "document",
+  "pdf",
+  "page",
+];
+const QA_ARABIC = [
+  "ماذا",
+  "ما ",
+  "متى",
+  "أين",
+  "من ",
+  "كيف",
+  "لماذا",
+  "اقتبس",
+  "اشرح",
+  "الوثيقة",
+  "المستند",
+  "الملف",
+  "صفحة",
+];
+
+/** Which document task the message asks for, or null when it asks none. */
+export function classifyDocumentTask(text: string): DocumentTask | null {
+  const normalised = normalise(text);
+  if (!normalised) return null;
+  const words = latinWords(normalised);
+  // Greetings and small talk stay conversation, never a document task.
+  if (hasSmalltalk(normalised, words)) return null;
+  if (
+    SUMMARIZE_WORDS.some((w) => words.has(w)) ||
+    normalised.includes("tl;dr") ||
+    normalised.includes("tldr") ||
+    SUMMARIZE_ARABIC.some((m) => normalised.includes(m))
+  ) {
+    return "summarize";
+  }
+  if (
+    TABLES_WORDS.some((w) => words.has(w)) ||
+    TABLES_ARABIC.some((m) => normalised.includes(m))
+  ) {
+    return "extract_tables";
+  }
+  if (
+    QA_WORDS.some((w) =>
+      w.includes(" ") ? normalised.includes(w) : words.has(w),
+    ) ||
+    QA_ARABIC.some((m) => normalised.includes(m))
+  ) {
+    return "document_qa";
+  }
+  return null;
+}

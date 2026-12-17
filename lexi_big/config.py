@@ -15,6 +15,7 @@ from typing import Mapping
 INFERENCE_BACKENDS = ("mock", "transformers")
 DEVICES = ("auto", "cpu", "cuda", "mps")
 QUANTIZATIONS = ("none", "8bit", "4bit")
+DTYPES = ("auto", "bfloat16", "float16", "float32")
 LOG_LEVELS = ("debug", "info", "warning", "error")
 
 PROVIDER_NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$")
@@ -30,6 +31,9 @@ class Config:
     inference_backend: str
     model_name: str
     model_path: str
+    model_revision: str
+    dtype: str
+    adapter_path: str
     model_cache_dir: str
     device: str
     quantization: str
@@ -133,6 +137,9 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
     )
     model_name = _get(source, "MODEL_NAME", "Qwen/Qwen2.5-7B-Instruct")
     model_path = _get(source, "MODEL_PATH", "")
+    model_revision = _get(source, "MODEL_REVISION", "")
+    dtype = _choice(source, "DTYPE", "auto", DTYPES, errors)
+    adapter_path = _get(source, "ADAPTER_PATH", "")
     model_cache_dir = _get(source, "MODEL_CACHE_DIR", ".lexi_big_cache")
     device = _choice(source, "DEVICE", "auto", DEVICES, errors)
     quantization = _choice(source, "QUANTIZATION", "none", QUANTIZATIONS, errors)
@@ -179,6 +186,9 @@ def load_config(env: Mapping[str, str] | None = None) -> Config:
         inference_backend=inference_backend,
         model_name=model_name,
         model_path=model_path,
+        model_revision=model_revision,
+        dtype=dtype,
+        adapter_path=adapter_path,
         model_cache_dir=model_cache_dir,
         device=device,
         quantization=quantization,

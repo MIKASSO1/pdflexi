@@ -1,86 +1,459 @@
-// The seam between the browser and the Lexi Big deployment.
+// The seam between the browser and Lexi Big.
 //
-// No endpoint is configured in this build, and none is invented here: with
-// `PRO_ENDPOINT` null every paid request is refused as unavailable rather than
-// run on a stand-in. Two rules this module exists to keep:
-//
-// - Only metadata may leave the machine or be logged: service id, page count,
-//   time. Never file content, never extracted text.
-// - The caller hands over a copy of the file; the original is never modified.
+// The browser never holds a Lexi Big URL or bearer token. It calls the
+// platform's own server-side proxy (same origin, /api/lexi-big/*); the proxy
+// reads the Lexi Big endpoint and token from the server environment, adds the
+// token, forwards /run and the /stream SSE stream, and cancels upstream when the
+// browser aborts. A request that cannot reach the proxy fails with a clean
+// sentence; nothing is invented or run on a stand-in.
+
+export const PLATFORM_PROXY_ROUTE = "/api/lexi-big";
+
+export type ProTask = "chat" | "summarize" | "extract_tables" | "document_qa";
+export type ProDocument =
+  { text: string } | { pages: { page: number; text: string }[] };
+export type ProHistoryTurn = { role: "user" | "assistant"; content: string };
+export type ProRequest = {
+  task: ProTask;
+  user: string;
+  instruction?: string;
+  document?: ProDocument;
+  history?: ProHistoryTurn[];
+  maxTokens?: number;
+};
+
+export type ProRunResult =
+  | { ok: true; text: string; data?: unknown; markdown?: string }
+  | {
+      ok: false;
+      error: string;
+      code?: string;
+      cancelled?: boolean;
+      text?: string;
+    };
 
 export type ProAvailability = "awake" | "sleeping" | "unavailable";
+export type ProHealth = "unconfigured" | "unreachable" | "ok";
+export type ProModelStatus =
+  "ready" | "loading" | "busy" | "unknown" | "unavailable";
 
 export const PRO_UNAVAILABLE_MESSAGE =
   "Pro is unavailable right now. Nothing was delivered and nothing was charged.";
+export const PRO_STOPPED_MESSAGE = "Stopped.";
 
-// The Lexi Big deployment. The URL is not a secret; any token the server needs
-// lives only on the server side, never here. The frontend knows only the
-// endpoint URL, injected at build time from VITE_LEXI_BIG_ENDPOINT_URL when
-// building, or set with configurePro() at runtime. An unset or placeholder
-// value keeps Pro AI and Lexi Big refused as unavailable.
-export const PRO_ENDPOINT_ENV_VARS = ["VITE_LEXI_BIG_ENDPOINT_URL"] as const;
+export const PROXY_NOT_CONNECTED_MESSAGE =
+  "Lexi Big is not connected to this platform yet. Nothing was delivered and nothing was charged.";
+export const PROXY_UNREACHABLE_MESSAGE =
+  "Could not reach Lexi Big. Try again in a moment.";
+export const PROXY_BUSY_MESSAGE =
+  "Lexi Big is busy answering another request. Try again in a moment.";
+export const PROXY_LOADING_MESSAGE =
+  "Lexi Big is still loading its model. Try again in a moment.";
 
-// What a runner hands over when it could not resolve the secret ("{{vault.NAME}}"):
-// pointing the app at a host that cannot exist is worse than refusing.
-const isPlaceholder = (value: string): boolean =>
-  value.trim().startsWith("{{") || value.trim().length === 0;
-
-const fromEnv = (): string | null => {
-  // Node's test runner has no import.meta.env; Vite always does.
-  const env = (import.meta as { env?: Record<string, string | undefined> }).env;
-  if (env === undefined) return null;
-  for (const name of PRO_ENDPOINT_ENV_VARS) {
-    const value = env[name];
-    if (typeof value === "string" && !isPlaceholder(value)) {
-      try {
-        const parsed = new URL(value);
-        if (parsed.protocol === "https:")
-          return parsed.toString().replace(/\/+$/, "");
-      } catch {
-        // Not a URL: treat as unset rather than aiming the app nowhere.
-      }
-    }
-  }
-  return null;
+// Clean sentences for the contract error codes; an unknown code keeps the
+// server's own sentence when it has one.
+const FRIENDLY_ERRORS: Record<string, string> = {
+  pro_unavailable: PROXY_NOT_CONNECTED_MESSAGE,
+  unauthorized: PROXY_NOT_CONNECTED_MESSAGE,
+  upstream_unreachable: PROXY_UNREACHABLE_MESSAGE,
+  model_loading: PROXY_LOADING_MESSAGE,
+  model_busy: PROXY_BUSY_MESSAGE,
+  model_unavailable:
+    "Lexi Big is not available right now. Nothing was delivered and nothing was charged.",
+  document_too_large: "That document is too large for Lexi Big in one request.",
+  unsupported_task: "That Pro task is not supported by this server.",
+  invalid_request: "That request could not be sent to Lexi Big.",
+  not_found: PROXY_NOT_CONNECTED_MESSAGE,
 };
 
-let endpoint: string | null = fromEnv();
-
-/** Stores the Lexi Big endpoint once it exists. Unset in this build. */
-export function configurePro(next: string | null): void {
-  endpoint = next && !isPlaceholder(next) ? normalizeEndpoint(next) : null;
+export function friendlyProError(
+  code: string | undefined,
+  message?: string,
+): string {
+  if (code && FRIENDLY_ERRORS[code]) return FRIENDLY_ERRORS[code];
+  const clean = (message ?? "").trim();
+  return clean.length > 0 ? clean : PROXY_UNREACHABLE_MESSAGE;
 }
 
-function normalizeEndpoint(next: string): string | null {
-  try {
-    const parsed = new URL(next);
-    if (parsed.protocol !== "https:") return null;
-    return parsed.toString().replace(/\/+$/, "");
-  } catch {
-    return null;
-  }
+let serverState: "unknown" | "ok" | "loading" | "unconfigured" | "unreachable" =
+  "unknown";
+
+/** Resets the remembered server state (tests and mode switches). */
+export function resetProState(): void {
+  serverState = "unknown";
 }
 
-export function proEndpoint(): string | null {
-  return endpoint;
+export function proProxyBase(): string {
+  return PLATFORM_PROXY_ROUTE;
 }
 
-/** The env var names the build reads the endpoint URL from, for the setup docs. */
-export function proEndpointEnvVars(): readonly string[] {
-  return PRO_ENDPOINT_ENV_VARS;
+/** The proxy route the browser calls, for the setup docs. */
+export function proProxyRoute(): string {
+  return PLATFORM_PROXY_ROUTE;
+}
+
+function stateAvailability(): ProAvailability {
+  if (serverState === "ok") return "awake";
+  if (serverState === "loading") return "sleeping";
+  return "unavailable";
 }
 
 /**
- * What the pool can do right now. A configured endpoint is reported awake: the
- * router decides the cold start from the server's own state, and this build has
- * no server to ask.
+ * What the pool can do right now. Nothing is assumed before the platform
+ * proxy answers its health check (the composer asks once on mount): until
+ * then, and whenever the proxy reports it is not configured or unreachable,
+ * Pro work is refused as unavailable — no charge, no delivery.
  */
 export function proAvailability(): ProAvailability {
-  return endpoint ? "awake" : "unavailable";
+  return stateAvailability();
 }
 
 export function proAvailable(): boolean {
   return proAvailability() !== "unavailable";
+}
+
+/** Model state the proxy last reported: ready, loading, or not known yet. */
+export function proModelStatus(): ProModelStatus {
+  if (serverState === "ok") return "ready";
+  if (serverState === "loading") return "loading";
+  if (serverState === "unknown") return "unknown";
+  return "unavailable";
+}
+
+export type ProHealthDetail = {
+  health: ProHealth;
+  configured: boolean;
+  status: ProModelStatus;
+};
+
+/** GET /api/lexi-big/healthz: asks the platform proxy, which asks the server. */
+export async function proHealthDetailed(
+  signal?: AbortSignal,
+): Promise<ProHealthDetail> {
+  try {
+    const res = await fetch(`${PLATFORM_PROXY_ROUTE}/healthz`, { signal });
+    const data = (await res.json().catch(() => null)) as {
+      ok?: unknown;
+      configured?: unknown;
+      status?: unknown;
+    } | null;
+    if (!res.ok || data === null) {
+      serverState = "unreachable";
+      return { health: "unreachable", configured: false, status: "unknown" };
+    }
+    if (data.configured === false || data.ok !== true) {
+      const configured = data.configured === true;
+      serverState = configured ? "unreachable" : "unconfigured";
+      return {
+        health: configured ? "unreachable" : "unconfigured",
+        configured,
+        status: "unavailable",
+      };
+    }
+    serverState = data.status === "loading" ? "loading" : "ok";
+    return {
+      health: "ok",
+      configured: true,
+      status: serverState === "loading" ? "loading" : "ready",
+    };
+  } catch {
+    serverState = "unreachable";
+    return { health: "unreachable", configured: false, status: "unknown" };
+  }
+}
+
+export async function proHealth(signal?: AbortSignal): Promise<ProHealth> {
+  return (await proHealthDetailed(signal)).health;
+}
+
+type ErrorEnvelope = {
+  ok?: unknown;
+  error?: unknown;
+  text?: unknown;
+  data?: unknown;
+  markdown?: unknown;
+};
+
+function readEnvelopeError(data: unknown): { code?: string; message?: string } {
+  if (data && typeof data === "object" && "error" in data) {
+    const error = (data as { error?: unknown }).error;
+    if (typeof error === "string") return { message: error };
+    if (error && typeof error === "object") {
+      const { code, message } = error as { code?: unknown; message?: unknown };
+      return {
+        code: typeof code === "string" ? code : undefined,
+        message: typeof message === "string" ? message : undefined,
+      };
+    }
+  }
+  return {};
+}
+
+function failureFromEnvelope(
+  data: unknown,
+  status: number,
+): { ok: false; error: string; code?: string } {
+  const { code, message } = readEnvelopeError(data);
+  if (code || message) {
+    return { ok: false, error: friendlyProError(code, message), code };
+  }
+  return {
+    ok: false,
+    error: `The Pro server answered ${status}.`,
+    code: status >= 500 ? "upstream_unreachable" : "invalid_request",
+  };
+}
+
+function successFromEnvelope(data: unknown): ProRunResult {
+  const envelope = data as ErrorEnvelope | null;
+  if (
+    envelope &&
+    typeof envelope.text === "string" &&
+    envelope.text.length > 0
+  ) {
+    const result: {
+      ok: true;
+      text: string;
+      data?: unknown;
+      markdown?: string;
+    } = {
+      ok: true,
+      text: envelope.text,
+    };
+    if (envelope.data !== undefined) result.data = envelope.data;
+    if (typeof envelope.markdown === "string")
+      result.markdown = envelope.markdown;
+    return result;
+  }
+  return { ok: false, error: "The Pro server answered without a message." };
+}
+
+function isAbortError(error: unknown, signal?: AbortSignal): boolean {
+  if (signal?.aborted) return true;
+  return error instanceof Error && error.name === "AbortError";
+}
+
+/**
+ * One non-streaming Pro request: POST /run through the platform proxy with the
+ * Lexi Big contract body {task, user, instruction?, document?, history?, maxTokens?}.
+ */
+export async function proRun(
+  input: ProRequest,
+  signal?: AbortSignal,
+): Promise<ProRunResult> {
+  if (!proAvailable())
+    return {
+      ok: false,
+      error: PRO_UNAVAILABLE_MESSAGE,
+      code: "pro_unavailable",
+    };
+  try {
+    const res = await fetch(`${PLATFORM_PROXY_ROUTE}/run`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(input),
+      signal,
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok) return failureFromEnvelope(data, res.status);
+    return successFromEnvelope(data);
+  } catch (error) {
+    if (isAbortError(error, signal)) {
+      return {
+        ok: false,
+        error: PRO_STOPPED_MESSAGE,
+        code: "cancelled",
+        cancelled: true,
+      };
+    }
+    return {
+      ok: false,
+      error: PROXY_UNREACHABLE_MESSAGE,
+      code: "upstream_unreachable",
+    };
+  }
+}
+
+export type ProStreamOptions = {
+  signal?: AbortSignal;
+  /** Called with each token as it arrives; with the state change start/done/error. */
+  onToken?: (text: string) => void;
+  onEvent?: (event: { type: "start" | "token" | "done" | "error" }) => void;
+};
+
+export type ParsedSse = { event: string; data: string };
+
+/** Splits buffered SSE text into complete events; returns the unfinished tail. */
+export function parseSseChunks(buffer: string): {
+  events: ParsedSse[];
+  rest: string;
+} {
+  const events: ParsedSse[] = [];
+  const normalized = buffer.replace(/\r\n/g, "\n");
+  const blocks = normalized.split("\n\n");
+  const rest = blocks.pop() ?? "";
+  for (const block of blocks) {
+    let event = "message";
+    const dataLines: string[] = [];
+    for (const line of block.split("\n")) {
+      if (line.startsWith(":")) continue;
+      if (line.startsWith("event:")) event = line.slice(6).trim();
+      else if (line.startsWith("data:"))
+        dataLines.push(line.slice(5).trimStart());
+    }
+    if (dataLines.length > 0)
+      events.push({ event, data: dataLines.join("\n") });
+  }
+  return { events, rest };
+}
+
+/**
+ * Streaming Pro request: POST /stream through the platform proxy. Emits tokens
+ * through onToken, resolves with the final done payload, or with a clean failure
+ * (including cancellation when the browser aborts, keeping the text received so far).
+ */
+export async function proStream(
+  input: ProRequest,
+  options: ProStreamOptions = {},
+): Promise<ProRunResult> {
+  const { signal, onToken, onEvent } = options;
+  if (!proAvailable())
+    return {
+      ok: false,
+      error: PRO_UNAVAILABLE_MESSAGE,
+      code: "pro_unavailable",
+    };
+  let received = "";
+  let doneResult: ProRunResult | null = null;
+  const pendingError: {
+    current: { ok: false; error: string; code?: string } | null;
+  } = { current: null };
+  const getStreamError = () => pendingError.current;
+  try {
+    const res = await fetch(`${PLATFORM_PROXY_ROUTE}/stream`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Accept: "text/event-stream",
+      },
+      body: JSON.stringify(input),
+      signal,
+    });
+    const contentType = res.headers.get("content-type") ?? "";
+    if (!res.ok || !contentType.includes("text/event-stream") || !res.body) {
+      const data = await res.json().catch(() => null);
+      const failure = failureFromEnvelope(data, res.status);
+      onEvent?.({ type: "error" });
+      return failure;
+    }
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+    const handle = (parsed: ParsedSse) => {
+      let data: Record<string, unknown> = {};
+      try {
+        data = JSON.parse(parsed.data) as Record<string, unknown>;
+      } catch {
+        data = {};
+      }
+      if (parsed.event === "start") {
+        onEvent?.({ type: "start" });
+      } else if (parsed.event === "token") {
+        const text = typeof data.text === "string" ? data.text : "";
+        if (text.length > 0) {
+          received += text;
+          onToken?.(text);
+          onEvent?.({ type: "token" });
+        }
+      } else if (parsed.event === "done") {
+        onEvent?.({ type: "done" });
+        if (typeof data.text === "string" && data.text.length > 0) {
+          doneResult = { ok: true, text: data.text };
+          if (data.data !== undefined) doneResult.data = data.data;
+          if (typeof data.markdown === "string")
+            doneResult.markdown = data.markdown;
+        } else if (received.length > 0) {
+          doneResult = { ok: true, text: received };
+        } else {
+          doneResult = {
+            ok: false,
+            error: "The Pro server answered without a message.",
+          };
+        }
+      } else if (parsed.event === "error") {
+        onEvent?.({ type: "error" });
+        const { code, message } = readEnvelopeError(data);
+        pendingError.current = {
+          ok: false,
+          error: friendlyProError(code, message),
+          code,
+        };
+      }
+    };
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const parsed = parseSseChunks(buffer);
+      buffer = parsed.rest;
+      for (const event of parsed.events) {
+        handle(event);
+        const failed = getStreamError();
+        if (failed) {
+          await reader.cancel().catch(() => {});
+          return {
+            ok: false,
+            error: failed.error,
+            code: failed.code,
+            text: received,
+          };
+        }
+      }
+      if (doneResult) {
+        // The contract ends the stream right after done; release the connection.
+        await reader.cancel().catch(() => {});
+        return doneResult;
+      }
+    }
+    buffer += decoder.decode();
+    if (buffer.trim().length > 0) {
+      const parsed = parseSseChunks(`${buffer}\n\n`);
+      for (const event of parsed.events) handle(event);
+    }
+    const failed = getStreamError();
+    if (failed)
+      return {
+        ok: false,
+        error: failed.error,
+        code: failed.code,
+        text: received,
+      };
+    if (doneResult) return doneResult;
+    return {
+      ok: false,
+      error: "The Pro server closed the stream before answering.",
+      code: "upstream_unreachable",
+      text: received,
+    };
+  } catch (error) {
+    if (isAbortError(error, signal)) {
+      onEvent?.({ type: "error" });
+      return {
+        ok: false,
+        error: PRO_STOPPED_MESSAGE,
+        code: "cancelled",
+        cancelled: true,
+        text: received,
+      };
+    }
+    onEvent?.({ type: "error" });
+    return {
+      ok: false,
+      error: PROXY_UNREACHABLE_MESSAGE,
+      code: "upstream_unreachable",
+      text: received,
+    };
+  }
 }
 
 /** The only fields allowed in a Pro request's metadata or logs. */
@@ -89,74 +462,6 @@ export type ProRunMetadata = {
   pageCount: number;
   startedAt: number;
 };
-
-export type ProRunResult =
-  { ok: true; text: string } | { ok: false; error: string };
-
-/**
- * One Pro request: the exact shape the Lexi Big server answers — POST /run with
- * {model, system, user, maxTokens}, back {"text"} or {"error"}. A failure is
- * returned as a clean sentence, never a stack trace, and nothing here sends
- * file content: the caller passes text only.
- */
-export async function proRun(
-  input: { system: string; user: string; model?: string; maxTokens?: number },
-  signal?: AbortSignal,
-): Promise<ProRunResult> {
-  if (!endpoint) return { ok: false, error: PRO_UNAVAILABLE_MESSAGE };
-  try {
-    const res = await fetch(`${endpoint}/run`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        model: { id: input.model ?? PRO_DEFAULT_MODEL },
-        system: input.system,
-        user: input.user,
-        maxTokens: input.maxTokens ?? PRO_DEFAULT_MAX_TOKENS,
-      }),
-      signal,
-    });
-    const data = (await res.json().catch(() => null)) as {
-      text?: unknown;
-      error?: unknown;
-    } | null;
-    if (!res.ok) {
-      const serverError =
-        typeof data?.error === "string" && data.error.trim().length > 0
-          ? data.error
-          : `The Pro server answered ${res.status}.`;
-      return { ok: false, error: serverError };
-    }
-    if (typeof data?.text === "string" && data.text.length > 0)
-      return { ok: true, text: data.text };
-    return { ok: false, error: "The Pro server answered without a message." };
-  } catch {
-    return {
-      ok: false,
-      error: "Could not reach the Pro server. Try again in a moment.",
-    };
-  }
-}
-
-export type ProHealth = "unconfigured" | "unreachable" | "ok";
-
-/** GET /healthz on the Lexi Big server: reads its own state, wakes nothing. */
-export async function proHealth(): Promise<ProHealth> {
-  if (!endpoint) return "unconfigured";
-  try {
-    const res = await fetch(`${endpoint}/healthz`);
-    if (!res.ok) return "unreachable";
-    const data = (await res.json().catch(() => null)) as {
-      ok?: unknown;
-    } | null;
-    return data?.ok === true ? "ok" : "unreachable";
-  } catch {
-    return "unreachable";
-  }
-}
-
-const PRO_DEFAULT_MODEL = "qwen2.5-7b-instruct";
-const PRO_DEFAULT_MAX_TOKENS = 1024;
 
 export function proRunMetadata(
   capabilityId: string,

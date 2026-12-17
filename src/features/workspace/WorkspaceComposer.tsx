@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { WorkspaceState } from "./useWorkspace";
 import { ChatModeSelect } from "../chat/ChatModeSelect";
 import { MicButton, SpeechError } from "../chat/MicButton";
@@ -6,7 +6,13 @@ import { useSpeechToText } from "../chat/useSpeechToText";
 import { toolShortLabel } from "../../data/toolCatalog";
 import { runChatTurn } from "../../core/engines/setup.ts";
 import { proHealth } from "../../core/engines/proEngine.ts";
+import type { ProDocument, ProHistoryTurn } from "../../core/engines/proEngine.ts";
+import { classifyDocumentTask } from "../../core/router/chatIntent.ts";
 import { t } from "../../i18n/index.ts";
+
+// Waiting for the model's first token is its own visible state; the buttons
+// stay usable and Stop cancels the request on the server too.
+type TurnState = "idle" | "starting" | "streaming" | "done" | "error";
 
 // One composer for both the desktop workspace panel and the phone Lexi tab,
 // so microphone, mode picker and the height cap never drift apart.
@@ -27,6 +33,8 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
   } = ws;
   const speech = useSpeechToText({ getText: () => wsInput, setText: setWsInput });
   const boxRef = useRef<HTMLTextAreaElement>(null);
+  const abortRef = useRef<AbortController | null>(null);
+  const [turnState, setTurnState] = useState<TurnState>("idle");
 
   // Follow the text both ways: grow while typing, shrink back as text is removed or sent.
   useEffect(() => {
@@ -43,15 +51,89 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
     void proHealth();
   }, []);
 
-  const send = () => {
-    if (!wsInput.trim()) return;
+  const stop = () => {
+    abortRef.current?.abort();
+  };
+
+  // The loaded document's text for a Pro document task: PDF pages when a PDF is
+  // open (bounded), or the plain text of a text file. Nothing is sent without one.
+  const readDocument = async (): Promise<ProDocument | null> => {
+    const pdf = (ws as any).pdfFile;
+    if (pdf && typeof pdf.arrayBuffer === "function") {
+      try {
+        const { readPdfText } = await import("../../core/engines/pdfEngine.ts");
+        const read = await readPdfText(new Uint8Array(await pdf.arrayBuffer()), { limit: 40 });
+        if (read.ok && read.pages.length > 0) {
+          return { pages: read.pages.map((p: { number: number; text: string }) => ({ page: p.number, text: p.text })) };
+        }
+      } catch {
+        return null;
+      }
+      return null;
+    }
+    const docText = (ws as any).docText;
+    if (typeof docText === "string" && docText.trim()) return { text: docText.slice(0, 60000) };
+    return null;
+  };
+
+  const send = async () => {
+    if (!wsInput.trim() || abortRef.current) return;
     speech.stop();
     const text = wsInput;
     setWsInput("");
-    setWsMsgs((prev) => [...prev, { role: "user", text }]);
+    const history: ProHistoryTurn[] = (ws as any).wsMsgs
+      .slice(-12)
+      .filter((m: { role: string; text: string }) => m.text && (m.role === "user" || m.role === "lexi"))
+      .map((m: { role: string; text: string }) => ({ role: m.role === "user" ? "user" : "assistant", content: m.text.slice(0, 4000) }) as ProHistoryTurn);
+    setWsMsgs((prev) => [...prev, { role: "user", text }, { role: "lexi", text: "" }]);
     setRedoMsgs([]);
-    void runChatTurn(text).then((turn) => {
-      if (turn.text) setWsMsgs((prev) => [...prev, { role: "lexi", text: turn.text }]);
+    const controller = new AbortController();
+    abortRef.current = controller;
+    setTurnState("starting");
+    let task = classifyDocumentTask(text);
+    let document: ProDocument | null | undefined;
+    if (task) {
+      document = await readDocument();
+      if (!document) {
+        setWsMsgs((prev) => {
+          const next = [...prev];
+          next[next.length - 1] = { role: "lexi", text: "Attach or open a document first, then ask me to summarize it, answer a question about it, or extract its tables." };
+          return next;
+        });
+        abortRef.current = null;
+        setTurnState("error");
+        return;
+      }
+    }
+    const turn = await runChatTurn(text, "chat-pdf", controller.signal, {
+      onEvent: (event) => {
+        if (event.type === "start") setTurnState("starting");
+        if (event.type === "token") setTurnState("streaming");
+      },
+      onToken: (token) => {
+        setWsMsgs((prev) => {
+          const next = [...prev];
+          const last = { ...next[next.length - 1], text: `${next[next.length - 1].text}${token}` };
+          next[next.length - 1] = last;
+          return next;
+        });
+      },
+      history: task ? undefined : history,
+      ...(task ? { task, document: document as ProDocument } : {}),
+    });
+    abortRef.current = null;
+    setTurnState(turn.ok ? "done" : turn.cancelled ? "done" : "error");
+    setWsMsgs((prev) => {
+      const next = [...prev];
+      const last = next[next.length - 1];
+      if (turn.ok) {
+        if (!last.text) next[next.length - 1] = { role: "lexi", text: turn.text };
+      } else if (turn.cancelled) {
+        next[next.length - 1] = { role: "lexi", text: `${last.text}${last.text ? " " : ""}(stopped)` };
+      } else {
+        next[next.length - 1] = { role: "lexi", text: turn.text || "Lexi Big did not answer. Nothing was delivered and nothing was charged." };
+      }
+      return next;
     });
   };
 
@@ -67,6 +149,14 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
         <div style={{ flex: 1 }} />
         <ChatModeSelect isSun={false} isProPlan={false} middleText="#FFFFFF" middleMuted="rgba(255,255,255,0.6)" middleCard="#18181E" middleCardBorder="rgba(255,255,255,0.12)" />
         <MicButton recording={speech.recording} onClick={() => speech.toggle(wsInput)} color="rgba(255,255,255,0.6)" size={34} />
+        {(turnState === "starting" || turnState === "streaming") && (
+          <span data-turn-state={turnState} aria-live="polite" style={{ fontSize: "11px", color: "rgba(255,255,255,0.6)", whiteSpace: "nowrap" }}>
+            {turnState === "starting" ? "Starting…" : "Answering…"}
+          </span>
+        )}
+        {abortRef.current && (
+          <button onClick={stop} title="Stop" aria-label="Stop" style={{ width: "34px", height: "34px", borderRadius: "999px", background: "rgba(255,255,255,0.12)", color: "white", border: "none", cursor: "pointer", flexShrink: 0 }}>■</button>
+        )}
         <button onClick={() => send()} title="Send" aria-label="Send" style={{ width: "34px", height: "34px", borderRadius: "999px", background: wsInput.trim() ? "white" : "rgba(255,255,255,0.15)", color: wsInput.trim() ? "black" : "rgba(255,255,255,0.4)", border: "none", cursor: wsInput.trim() ? "pointer" : "default", flexShrink: 0 }}>▶</button>
       </div>
     </div>
