@@ -98,14 +98,23 @@ export type ProRunMetadata = {
 export type ProRunResult =
   { ok: true; text: string } | { ok: false; error: string };
 
+/** One earlier turn, in the modal_app.py /run `history` shape. */
+export type ProHistoryTurn = { role: "user" | "assistant"; content: string };
+
 /**
  * One Pro request: the exact shape modal_app.py answers — POST /run with
- * {model, system, user, maxTokens}, back {"text"} or {"error"}. A failure is
- * returned as a clean sentence, never a stack trace, and nothing here sends
- * file content: the caller passes text only.
+ * {model, system, user, maxTokens, history?}, back {"text"} or {"error"}. A
+ * failure is returned as a clean sentence, never a stack trace, and nothing
+ * here sends file content: the caller passes text only.
  */
 export async function proRun(
-  input: { system: string; user: string; model?: string; maxTokens?: number },
+  input: {
+    system: string;
+    user: string;
+    model?: string;
+    maxTokens?: number;
+    history?: ProHistoryTurn[];
+  },
   signal?: AbortSignal,
 ): Promise<ProRunResult> {
   if (!endpoint) return { ok: false, error: PRO_UNAVAILABLE_MESSAGE };
@@ -118,6 +127,9 @@ export async function proRun(
         system: input.system,
         user: input.user,
         maxTokens: input.maxTokens ?? PRO_DEFAULT_MAX_TOKENS,
+        ...(input.history && input.history.length > 0
+          ? { history: input.history }
+          : {}),
       }),
       signal,
     });

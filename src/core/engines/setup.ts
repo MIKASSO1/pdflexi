@@ -6,7 +6,8 @@ import { beginRequest, endRequest, gate, splitMixed } from "../router/runGate.ts
 import type { GateRefusalReason } from "../router/runGate.ts";
 import { listEngines, registerEngine, resolveEngine } from "./registry.ts";
 import { proRun } from "./proEngine.ts";
-import { lexiSmallReply } from "../router/chatIntent.ts";
+import type { ProHistoryTurn } from "./proEngine.ts";
+import { classifyChatIntent } from "../router/chatIntent.ts";
 
 export const capabilityMenu = buildMenu(registryJson).menu;
 
@@ -117,6 +118,39 @@ export async function runCapability(
 const CHAT_SYSTEM_PROMPT =
   "You are Lexi, a careful assistant inside a PDF workspace. Answer clearly and briefly, in the language the user wrote in.";
 
+// Lexi Small talks through the same Modal model as Pro, on a free path: the
+// classifier (chatIntent.ts) sends conversation here instead of through the
+// gate. The prompt is the standing behaviour, word for word.
+const LEXI_SMALL_SYSTEM_PROMPT =
+  "You are Lexi, the agent inside PdfLexi for documents. " +
+  "Answer in the user's language, Arabic Fusha on Arabic, French on French, English on English. " +
+  "Answer the user's question first, then ask ONE clear question about their document. " +
+  "Do not dump all capabilities at once. Do not claim to be human. " +
+  "Do not claim to be another assistant. Files stay local by default. " +
+  "If a Pro tool is needed, explain why and ask permission.";
+
+// How much of the conversation the model sees: the last turns, oldest first,
+// so a follow-up ("وماذا عن ملف PDF عندي؟") keeps its context.
+const LEXI_SMALL_HISTORY_TURNS = 8;
+
+// Conversation is free, so a chat turn that cannot reach the model must not
+// answer with the paid-path refusal ("Pro is unavailable… nothing was
+// charged") — the guest never asked for Pro and is owed a plain sentence.
+export const LEXI_SMALL_UNAVAILABLE_MESSAGE =
+  "Lexi's chat service is not answering right now. Nothing was sent or saved — please try again in a moment.";
+
+/** A past chat turn as the composer holds it. */
+export type ChatHistoryTurn = { role: "user" | "lexi"; text: string };
+
+const toProHistory = (history: ChatHistoryTurn[]): ProHistoryTurn[] =>
+  history
+    .slice(-LEXI_SMALL_HISTORY_TURNS)
+    .filter((turn) => typeof turn?.text === "string" && turn.text.trim().length > 0)
+    .map((turn) => ({
+      role: turn.role === "lexi" ? ("assistant" as const) : ("user" as const),
+      content: turn.text,
+    }));
+
 export type ChatTurnOutcome = {
   ok: boolean;
   text: string;
@@ -124,16 +158,31 @@ export type ChatTurnOutcome = {
 
 export async function runChatTurn(
   userText: string,
+  history: ChatHistoryTurn[] = [],
   capabilityId = "chat-pdf",
   signal?: AbortSignal,
 ): Promise<ChatTurnOutcome> {
-  // Lexi Small speaks before the gate: a greeting, an identity question, small
-  // talk, thanks or "what can you do" is conversation, not a tool run, so it is
-  // answered in the browser — free, in the user's language, with no run count and
-  // no call to the Pro pool. The workspace's placeholder says nothing about the
-  // message, so a greeting typed under "Ask Lexi to sign…" stays a greeting.
-  const smallTalk = lexiSmallReply(userText);
-  if (smallTalk) return { ok: true, text: smallTalk };
+  // The classifier splits conversation from tool work before anything runs. A
+  // request passes the gate as always; everything else — a greeting, a
+  // "who are you", small talk, a general question with no file and no action —
+  // goes to the model on the free Small path: no gate, no run count, the
+  // conversation history so the model remembers its last turns. The
+  // workspace's placeholder says nothing about the message, so a greeting
+  // typed under "Ask Lexi to sign…" stays a greeting.
+  const intent = classifyChatIntent(userText);
+  if (intent === "chat") {
+    const answer = await proRun(
+      {
+        system: LEXI_SMALL_SYSTEM_PROMPT,
+        user: userText,
+        history: toProHistory(history),
+      },
+      signal,
+    );
+    return answer.ok
+      ? { ok: true, text: answer.text }
+      : { ok: false, text: LEXI_SMALL_UNAVAILABLE_MESSAGE };
+  }
 
   const allowed = gate(capabilityId, getRouteContext());
   if (allowed.action === "refuse") {
