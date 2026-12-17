@@ -6,7 +6,6 @@ import { beginRequest, endRequest, gate, splitMixed } from "../router/runGate.ts
 import type { GateRefusalReason } from "../router/runGate.ts";
 import { listEngines, registerEngine, resolveEngine } from "./registry.ts";
 import { proRun } from "./proEngine.ts";
-import { lexiSmallReply } from "../router/chatIntent.ts";
 
 export const capabilityMenu = buildMenu(registryJson).menu;
 
@@ -113,7 +112,7 @@ export async function runCapability(
 
 // The chat turn: the one Pro capability the composer runs directly. It passes
 // the same gate as any run (plan, mode, duplicates), then sends the message
-// text to the Pro pool — modal_app.py takes text only, never a file.
+// text to the Lexi Big server — text only, never a file.
 const CHAT_SYSTEM_PROMPT =
   "You are Lexi, a careful assistant inside a PDF workspace. Answer clearly and briefly, in the language the user wrote in.";
 
@@ -127,14 +126,9 @@ export async function runChatTurn(
   capabilityId = "chat-pdf",
   signal?: AbortSignal,
 ): Promise<ChatTurnOutcome> {
-  // Lexi Small speaks before the gate: a greeting, an identity question, small
-  // talk, thanks or "what can you do" is conversation, not a tool run, so it is
-  // answered in the browser — free, in the user's language, with no run count and
-  // no call to the Pro pool. The workspace's placeholder says nothing about the
-  // message, so a greeting typed under "Ask Lexi to sign…" stays a greeting.
-  const smallTalk = lexiSmallReply(userText);
-  if (smallTalk) return { ok: true, text: smallTalk };
-
+  // Every chat turn goes through the gate and then to the Lexi Big endpoint.
+  // There is no canned reply here: with no endpoint configured, Pro AI and
+  // Lexi Big are refused honestly as unavailable.
   const allowed = gate(capabilityId, getRouteContext());
   if (allowed.action === "refuse") {
     return { ok: false, text: allowed.message };

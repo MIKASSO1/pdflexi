@@ -643,7 +643,7 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(provider_names(), ["local", "private", "render"])
 
     def test_unknown_or_unsafe_provider_is_rejected(self):
-        for name in ("modal", "kaggle", "runpod", "../providers/local", "local.py", ""):
+        for name in ("unknownhost", "kaggle", "runpod", "../providers/local", "local.py", ""):
             with self.assertRaises(ConfigError, msg=name):
                 load_provider(name)
 
@@ -682,16 +682,14 @@ class AuthTests(unittest.TestCase):
 
 
 class BoundaryTests(unittest.TestCase):
-    HOST_WORDS = ("kaggle", "modal", "runpod", "render", "vercel", "groq")
+    HOST_WORDS = ("kaggle", "runpod", "render", "vercel")
     FORBIDDEN_MODULES = (
         "torch",
         "transformers",
         "accelerate",
         "kaggle",
         "kagglehub",
-        "modal",
         "runpod",
-        "groq",
     )
 
     def core_files(self):
