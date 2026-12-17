@@ -165,16 +165,27 @@ def _load_qwen(config: Config, _import=None):
         raise BackendUnavailable(
             f"QUANTIZATION={config.quantization} needs DEVICE=cuda; resolved device is {device}"
         )
+    revision = config.model_revision or None
     tokenizer = AutoTokenizer.from_pretrained(
-        source, cache_dir=cache_dir, trust_remote_code=False
+        source, cache_dir=cache_dir, trust_remote_code=False, revision=revision
     )
+    torch_dtype = "auto" if config.dtype == "auto" else getattr(torch, config.dtype)
     load_kwargs = {
         "cache_dir": cache_dir,
         "trust_remote_code": False,
-        "torch_dtype": "auto",
+        "torch_dtype": torch_dtype,
+        "revision": revision,
     }
     load_kwargs.update(quantization)
     model = AutoModelForCausalLM.from_pretrained(source, **load_kwargs)
+    if config.adapter_path:
+        try:
+            from peft import PeftModel
+        except ImportError as exc:
+            raise BackendUnavailable(
+                "ADAPTER_PATH needs peft: pip install peft"
+            ) from exc
+        model = PeftModel.from_pretrained(model, config.adapter_path)
     if not quantization:
         model = model.to(device)
     model.eval()

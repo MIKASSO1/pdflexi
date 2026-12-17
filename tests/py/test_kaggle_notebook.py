@@ -144,10 +144,37 @@ class NotebookContentTests(unittest.TestCase):
             self.assertNotIn(pattern.lower(), lowered, pattern)
         self.assertIsNone(re.search(r"(?i)(api[_-]?key|password)\s*=\s*['\"][^'\"]+", self.text))
 
-    def test_notebook_does_not_run_the_http_server_or_connect_to_site(self):
+    def test_notebook_does_not_connect_to_the_site(self):
         self.assertNotIn("server.py", self.text)
         self.assertNotIn("vercel.app", self.text)
         self.assertNotIn("localhost", self.text)
+
+    def test_temporary_bridge_is_disabled_by_default(self):
+        self.assertIn("ENABLE_TEMP_BRIDGE = False", self.text)
+        self.assertIn('print("temporary bridge is disabled")', self.text)
+        self.assertIn("start_temp_bridge()", self.text)
+
+    def test_temporary_bridge_is_owner_only_and_loopback(self):
+        self.assertIn('BRIDGE_HOST = "127.0.0.1"', self.text)
+        self.assertIn("LEXI_BIG_API_TOKEN", self.text)
+        self.assertIn("len(token) < 24", self.text)
+        self.assertIn("temporary bridge refused", self.text)
+        self.assertIn("BRIDGE_MAX_TOKENS = 512", self.text)
+        self.assertIn("BRIDGE_MAX_BODY_BYTES = 200000", self.text)
+        self.assertIn("BRIDGE_LIFETIME_MINUTES = 30", self.text)
+        self.assertNotIn("0.0.0.0", self.text)
+        self.assertNotIn("vercel.com", self.text)
+        self.assertNotIn("VERCEL", self.text)
+
+    def test_temporary_bridge_has_shutdown_rotation_and_no_logging(self):
+        for phrase in (
+            "stop_temp_bridge",
+            "rotate_temp_bridge_token",
+            "secrets.token_urlsafe(32)",
+            "access_log=False",
+            "should_exit = True",
+        ):
+            self.assertIn(phrase, self.text)
 
 
 class ErasureGrepTests(unittest.TestCase):

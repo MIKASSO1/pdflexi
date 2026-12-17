@@ -115,29 +115,33 @@ server in `lexi_big/` (`docs/DEPLOY.md`).
 No provider account was opened by the agent and no key is stored anywhere. The
 endpoint seam is wired, and pointing it at a deployment is the owner's one paste:
 
-## The Lexi Big endpoint seam (wired, awaiting the owner's URL)
+## The Lexi Big endpoint seam: platform proxy
 
-- Env var: `VITE_LEXI_BIG_ENDPOINT_URL` (Vite build). Set it to the public
-  endpoint URL at build time, or call `configurePro(url)` at runtime.
-- What goes in it: only the public endpoint URL. That URL is not a secret; any
-  token the server needs stays server-side and never reaches the client.
-- Until a valid `https://` URL is set, `proEndpoint()` returns null,
-  `proAvailability()` is `unavailable`, and every paid request and Lexi Big
-  chat turn is refused with `pro_unavailable` — no charge, no delivery, no
-  canned reply pretending to be a model. A placeholder like `{{vault.NAME}}`,
-  a non-https URL or junk is treated as unset.
+- The browser calls the same-origin platform proxy `/api/lexi-big/{healthz,run,stream}`
+  only. It never holds the Lexi Big URL or token; `VITE_LEXI_BIG_ENDPOINT_URL`
+  and `configurePro()` are removed.
+- The proxy (`server/lexiBigProxy.ts`, mounted by `api/lexi-big/[...path].ts` on
+  Vercel and by the Vite dev/preview plugin) reads `LEXI_BIG_ENDPOINT_URL` and
+  `LEXI_BIG_BEARER_TOKEN` server-side, validates the task and body size, adds
+  the bearer header, streams `/stream`, cancels upstream on Stop/abort, and
+  never logs prompts. See `docs/LEXI_BIG_PORTABILITY.md`.
+- When the proxy reports not configured, `proAvailability()` is `unavailable`
+  and every paid request and Lexi Big chat turn is refused with
+  `pro_unavailable` — no charge, no delivery, no canned reply pretending to be a
+  model.
 - The gate test in `tests/lexi-big-endpoint.test.mjs` proves both sides: refused
-  while unset, allowed through to the `pro` engine once configured.
+  while the proxy is unconfigured, allowed through once health reports ok.
 
 ## The server: `lexi_big/` + `server.py` (deploy with `docs/DEPLOY.md`)
 
 - `server.py` serves the **transformers** backend (Qwen2.5-7B Instruct) or fails
   fast with a clear message when it cannot start; `INFERENCE_BACKEND=mock` is
-  explicit only for tests and local proofs. It answers `POST /run` with
-  `{model:{id}, system, user, maxTokens}` and `{"text": "..."}` out, plus
-  `GET /healthz`.
-- Host adapters live in `lexi_big/providers/` (`local`, `private`, `render`);
-  the core never names a host.
+  explicit only for tests and local proofs. It answers `POST /run` and
+  `POST /stream` (SSE `start`/`token`/`done`/`error`) with the contract body
+  `{task, user, instruction?, document?, history?, maxTokens?}`, and
+  `GET /healthz`. Tasks: `chat`, `summarize`, `extract_tables`, `document_qa`.
+- Host adapters live in `lexi_big/providers/` (`local`, `private`, `render`,
+  `runpod`, `kaggle`); the core never names a host.
 - The reply `{text}` is exactly the shape `proEngine.ts` verifies; the client
   re-checks every quote against the pages, so a wrong answer is refused, not
   shown. Input is capped at 24,000 characters, temperature is 0, and stack

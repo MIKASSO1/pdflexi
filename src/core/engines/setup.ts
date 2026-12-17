@@ -5,7 +5,8 @@ import { getRouteContext } from "../router/routeContext.ts";
 import { beginRequest, endRequest, gate, splitMixed } from "../router/runGate.ts";
 import type { GateRefusalReason } from "../router/runGate.ts";
 import { listEngines, registerEngine, resolveEngine } from "./registry.ts";
-import { proRun } from "./proEngine.ts";
+import { proOwnerTestActive, proStream } from "./proEngine.ts";
+import type { ProDocument, ProHistoryTurn, ProRequest } from "./proEngine.ts";
 import { LEXI_SMALL_UNAVAILABLE, classifyChatIntent } from "../router/chatIntent.ts";
 
 export const capabilityMenu = buildMenu(registryJson).menu;
@@ -112,28 +113,50 @@ export async function runCapability(
 }
 
 // The chat turn: the one Pro capability the composer runs directly. It passes
-// the same gate as any run (plan, mode, duplicates), then sends the message
-// text to the Lexi Big server — text only, never a file.
-const CHAT_SYSTEM_PROMPT =
-  "You are Lexi, a careful assistant inside a PDF workspace. Answer clearly and briefly, in the language the user wrote in.";
-
+// the same gate as any run (plan, mode, duplicates), then streams the message
+// text to the Lexi Big server through the platform proxy — text only, never a
+// file; prompts live on the server.
 export type ChatTurnOutcome = {
   ok: boolean;
   text: string;
+  cancelled?: boolean;
+};
+
+export type ChatTurnOptions = {
+  onToken?: (text: string) => void;
+  onEvent?: (event: { type: "start" | "token" | "done" | "error" }) => void;
+  history?: ProHistoryTurn[];
+  /** A document task (summarize / extract_tables / document_qa) with its document. */
+  task?: "summarize" | "extract_tables" | "document_qa";
+  document?: ProDocument;
+  instruction?: string;
+  maxTokens?: number;
 };
 
 export async function runChatTurn(
   userText: string,
   capabilityId = "chat-pdf",
   signal?: AbortSignal,
+  options: ChatTurnOptions = {},
 ): Promise<ChatTurnOutcome> {
   // Greeting and ordinary conversation belong to Lexi Small only: no Pro gate,
   // no endpoint call, and no canned reply. Small browser chat is not ready, so
-  // it answers with an honest unavailable message.
-  if (classifyChatIntent(userText) === "smalltalk") {
+  // it answers with an honest unavailable message — except while the owner test
+  // unlock is active (validated server-side), when chat streams from Lexi Big.
+  if (
+    !options.task &&
+    classifyChatIntent(userText) === "smalltalk" &&
+    !proOwnerTestActive()
+  ) {
     return { ok: false, text: LEXI_SMALL_UNAVAILABLE };
   }
-  // Document work goes through the gate and then to the Lexi Big endpoint.
+  if (options.task && !options.document) {
+    return {
+      ok: false,
+      text: "Attach or open a document first, then ask me to summarize it, answer a question about it, or extract its tables.",
+    };
+  }
+  // Document work goes through the gate and then to the Lexi Big proxy.
   const allowed = gate(capabilityId, getRouteContext());
   if (allowed.action === "refuse") {
     return { ok: false, text: allowed.message };
@@ -143,13 +166,30 @@ export async function runChatTurn(
     return { ok: false, text: "That request is already running." };
   }
   try {
-    const answer = await proRun(
-      { system: CHAT_SYSTEM_PROMPT, user: userText },
+    const request: ProRequest = options.task
+      ? {
+          task: options.task,
+          user: userText,
+          ...(options.document ? { document: options.document } : {}),
+          ...(options.instruction ? { instruction: options.instruction } : {}),
+        }
+      : {
+          task: "chat",
+          user: userText,
+          ...(options.history && options.history.length > 0 ? { history: options.history } : {}),
+        };
+    if (options.maxTokens !== undefined) request.maxTokens = options.maxTokens;
+    const answer = await proStream(request, {
       signal,
-    );
-    return answer.ok
-      ? { ok: true, text: answer.text }
-      : { ok: false, text: answer.error };
+      onToken: options.onToken,
+      onEvent: options.onEvent,
+    });
+    if (answer.ok) return { ok: true, text: answer.text };
+    return {
+      ok: false,
+      text: answer.text && answer.cancelled ? answer.text : answer.error,
+      ...(answer.cancelled ? { cancelled: true } : {}),
+    };
   } finally {
     endRequest(capabilityId);
   }
