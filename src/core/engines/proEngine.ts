@@ -1,8 +1,8 @@
-// The seam between the browser and the serverless Pro pool.
+// The seam between the browser and the Lexi Big deployment.
 //
 // No endpoint is configured in this build, and none is invented here: with
 // `PRO_ENDPOINT` null every paid request is refused as unavailable rather than
-// run on Mini. Two rules this module exists to keep:
+// run on a stand-in. Two rules this module exists to keep:
 //
 // - Only metadata may leave the machine or be logged: service id, page count,
 //   time. Never file content, never extracted text.
@@ -13,17 +13,12 @@ export type ProAvailability = "awake" | "sleeping" | "unavailable";
 export const PRO_UNAVAILABLE_MESSAGE =
   "Pro is unavailable right now. Nothing was delivered and nothing was charged.";
 
-// The Modal Starter deployment. The URL is not a secret (a Modal web endpoint is
-// public by design and the app must be able to call it); the Modal *token* is the
-// secret, and it lives only on the server side of that endpoint, never here. The
-// value is injected at build time from the environment: set
-// VITE_MODAL_ENDPOINT_URL (or MODAL_ENDPOINT_URL for a non-Vite runner) when
-// building, or call configurePro() at runtime. An unset or placeholder value
-// keeps Pro refused as unavailable.
-export const MODAL_ENDPOINT_ENV_VARS = [
-  "VITE_MODAL_ENDPOINT_URL",
-  "MODAL_ENDPOINT_URL",
-] as const;
+// The Lexi Big deployment. The URL is not a secret; any token the server needs
+// lives only on the server side, never here. The frontend knows only the
+// endpoint URL, injected at build time from VITE_LEXI_BIG_ENDPOINT_URL when
+// building, or set with configurePro() at runtime. An unset or placeholder
+// value keeps Pro AI and Lexi Big refused as unavailable.
+export const PRO_ENDPOINT_ENV_VARS = ["VITE_LEXI_BIG_ENDPOINT_URL"] as const;
 
 // What a runner hands over when it could not resolve the secret ("{{vault.NAME}}"):
 // pointing the app at a host that cannot exist is worse than refusing.
@@ -34,7 +29,7 @@ const fromEnv = (): string | null => {
   // Node's test runner has no import.meta.env; Vite always does.
   const env = (import.meta as { env?: Record<string, string | undefined> }).env;
   if (env === undefined) return null;
-  for (const name of MODAL_ENDPOINT_ENV_VARS) {
+  for (const name of PRO_ENDPOINT_ENV_VARS) {
     const value = env[name];
     if (typeof value === "string" && !isPlaceholder(value)) {
       try {
@@ -51,7 +46,7 @@ const fromEnv = (): string | null => {
 
 let endpoint: string | null = fromEnv();
 
-/** Stores the Pro endpoint once the pool exists. Unset in this build. */
+/** Stores the Lexi Big endpoint once it exists. Unset in this build. */
 export function configurePro(next: string | null): void {
   endpoint = next && !isPlaceholder(next) ? normalizeEndpoint(next) : null;
 }
@@ -70,9 +65,9 @@ export function proEndpoint(): string | null {
   return endpoint;
 }
 
-/** The env var names the build reads the Modal Starter URL from, for the setup docs. */
-export function modalEnvVarNames(): readonly string[] {
-  return MODAL_ENDPOINT_ENV_VARS;
+/** The env var names the build reads the endpoint URL from, for the setup docs. */
+export function proEndpointEnvVars(): readonly string[] {
+  return PRO_ENDPOINT_ENV_VARS;
 }
 
 /**
@@ -99,7 +94,7 @@ export type ProRunResult =
   { ok: true; text: string } | { ok: false; error: string };
 
 /**
- * One Pro request: the exact shape modal_app.py answers — POST /run with
+ * One Pro request: the exact shape the Lexi Big server answers — POST /run with
  * {model, system, user, maxTokens}, back {"text"} or {"error"}. A failure is
  * returned as a clean sentence, never a stack trace, and nothing here sends
  * file content: the caller passes text only.
@@ -145,7 +140,7 @@ export async function proRun(
 
 export type ProHealth = "unconfigured" | "unreachable" | "ok";
 
-/** GET /healthz on the pool: reads the server's own state, wakes nothing. */
+/** GET /healthz on the Lexi Big server: reads its own state, wakes nothing. */
 export async function proHealth(): Promise<ProHealth> {
   if (!endpoint) return "unconfigured";
   try {

@@ -101,8 +101,9 @@ modified.
 
 ## Serverless, not a fixed server
 
-Pro scales to zero and is rented per request. Target: RunPod Serverless, Modal or
-HF Inference Endpoints running Qwen 7B quantised behind a single HTTPS endpoint.
+Pro scales to zero and is rented per request. Target: a GPU host running
+Qwen2.5-7B Instruct behind a single HTTPS endpoint, served by the Lexi Big
+server in `lexi_big/` (`docs/DEPLOY.md`).
 
 - Cold start of 20-30 seconds is expected; the router returns `wake: true` with
   `WAKE_MESSAGE` so the interface can show the wait instead of a blank spinner.
@@ -112,55 +113,35 @@ HF Inference Endpoints running Qwen 7B quantised behind a single HTTPS endpoint.
   router picks neither behind the user's back.
 
 No provider account was opened by the agent and no key is stored anywhere. The
-Modal Starter seam is now wired, and pointing it at a deployment is the owner's
-one paste:
+endpoint seam is wired, and pointing it at a deployment is the owner's one paste:
 
-## The Modal Starter seam (wired, awaiting the owner's URL)
+## The Lexi Big endpoint seam (wired, awaiting the owner's URL)
 
-- Env var: `VITE_MODAL_ENDPOINT_URL` (Vite build), or `MODAL_ENDPOINT_URL` for a
-  non-Vite runner. Set it to the Modal web-endpoint URL at build time, or call
-  `configurePro(url)` at runtime.
-- What goes in it: only the public endpoint URL Modal gives you, such as
-  `https://<workspace>--<app-name>-serve.modal.run`. That URL is not a secret.
-- What never goes in code, the repo or chat: the Modal token. It stays
-  server-side of that endpoint (Modal authenticates it); the app only ever
-  speaks HTTPS to the URL.
+- Env var: `VITE_LEXI_BIG_ENDPOINT_URL` (Vite build). Set it to the public
+  endpoint URL at build time, or call `configurePro(url)` at runtime.
+- What goes in it: only the public endpoint URL. That URL is not a secret; any
+  token the server needs stays server-side and never reaches the client.
 - Until a valid `https://` URL is set, `proEndpoint()` returns null,
-  `proAvailability()` is `unavailable`, and every paid request is refused with
-  `pro_unavailable` — no charge, no delivery. A placeholder like
-  `{{vault.NAME}}`, a non-https URL or junk is treated as unset.
-- The gate test in `tests/modal-starter-seam.test.mjs` proves both sides: refused
+  `proAvailability()` is `unavailable`, and every paid request and Lexi Big
+  chat turn is refused with `pro_unavailable` — no charge, no delivery, no
+  canned reply pretending to be a model. A placeholder like `{{vault.NAME}}`,
+  a non-https URL or junk is treated as unset.
+- The gate test in `tests/lexi-big-endpoint.test.mjs` proves both sides: refused
   while unset, allowed through to the `pro` engine once configured.
 
-## The server: `modal_app.py` + `ai.py` (in the repo root, deploy from your machine)
+## The server: `lexi_big/` + `server.py` (deploy with `docs/DEPLOY.md`)
 
-- `modal deploy modal_app.py` serves a **CPU-only** endpoint (scale to zero, no
-  GPU, no payment method) behind `POST /run` with
+- `server.py` serves the **transformers** backend (Qwen2.5-7B Instruct) or fails
+  fast with a clear message when it cannot start; `INFERENCE_BACKEND=mock` is
+  explicit only for tests and local proofs. It answers `POST /run` with
   `{model:{id}, system, user, maxTokens}` and `{"text": "..."}` out, plus
-  `GET /healthz`. The model work goes to Groq through `ai.py`, the single AI
-  seam; the endpoint contract does not change when the provider does.
-- Modal env: create a secret named **`pdflexi-groq`** in the Modal dashboard
-  holding `GROQ_API_KEY` (and `AI_PROVIDER=groq`; it is also the image default).
-  Never the key itself anywhere else.
-- Vercel env: only `VITE_MODAL_ENDPOINT_URL` (Production + Preview), set to the
-  public endpoint URL. No `GROQ_API_KEY` in Vercel, and never with a `VITE_`
-  prefix.
+  `GET /healthz`.
+- Host adapters live in `lexi_big/providers/` (`local`, `private`, `render`);
+  the core never names a host.
 - The reply `{text}` is exactly the shape `proEngine.ts` verifies; the client
   re-checks every quote against the pages, so a wrong answer is refused, not
-  shown. Input is capped at 24,000 characters, temperature is 0, stack traces
-  never reach the client, and a Groq 429 comes back as a clear error message.
-- No token or key is in the files: Modal authenticates the deployment to your
-  account, and the public URL is the only value the app needs.
-- `modal deploy` (not `modal serve`) gives a persistent URL that survives
-  restarts; `modal serve` is a dev tunnel that changes every run.
-
-## Switching to our owned Qwen 7B later (2 steps, no site rebuild)
-
-1. Set `AI_PROVIDER=local` and `LOCAL_MODEL_URL=<your Qwen 7B server URL>` in
-   the Modal dashboard (replace the secret's vars) and redeploy
-   `modal_app.py` — the `/run` contract and health check are unchanged.
-2. Replace the Groq call inside `ai.py` (`_ask_local`) with the local POST;
-   nothing else — no site code, no Vercel env, no rebuild — changes.
+  shown. Input is capped at 24,000 characters, temperature is 0, and stack
+  traces never reach the client.
 
 ## Pricing proposal — not applied
 

@@ -1,16 +1,16 @@
-// The Modal Starter seam. No real endpoint is configured in this build and none is
-// invented: the seam exists so the owner can point the app at their Modal deployment
-// with one env var, and until then every paid request is refused as unavailable.
-// The URL is not a secret; the Modal token lives server-side and never reaches
-// this code, this repo or this chat.
+// The Lexi Big endpoint seam. No real endpoint is configured in this build and none
+// is invented: the seam exists so the owner can point the app at the Lexi Big
+// deployment with one env var, and until then every paid request is refused as
+// unavailable. The URL is not a secret; any server token stays server-side and
+// never reaches this code, this repo or this chat.
 
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
-  MODAL_ENDPOINT_ENV_VARS,
+  PRO_ENDPOINT_ENV_VARS,
   PRO_UNAVAILABLE_MESSAGE,
   configurePro,
-  modalEnvVarNames,
+  proEndpointEnvVars,
   proAvailability,
   proAvailable,
   proEndpoint,
@@ -28,12 +28,9 @@ test.afterEach(() => {
   resetRouteContext();
 });
 
-test("the seam names its two env vars and starts unconfigured", () => {
-  assert.deepEqual(
-    [...MODAL_ENDPOINT_ENV_VARS],
-    ["VITE_MODAL_ENDPOINT_URL", "MODAL_ENDPOINT_URL"],
-  );
-  assert.deepEqual(modalEnvVarNames(), MODAL_ENDPOINT_ENV_VARS);
+test("the seam names one endpoint env var and starts unconfigured", () => {
+  assert.deepEqual([...PRO_ENDPOINT_ENV_VARS], ["VITE_LEXI_BIG_ENDPOINT_URL"]);
+  assert.deepEqual(proEndpointEnvVars(), PRO_ENDPOINT_ENV_VARS);
   configurePro(null);
   assert.equal(proEndpoint(), null);
   assert.equal(proAvailability(), "unavailable");
@@ -41,16 +38,16 @@ test("the seam names its two env vars and starts unconfigured", () => {
 });
 
 test("configurePro stores an https URL and strips trailing slashes", () => {
-  configurePro("https://mnt-pool-abc.modal.run/");
-  assert.equal(proEndpoint(), "https://mnt-pool-abc.modal.run");
+  configurePro("https://lexi-big.example.com/");
+  assert.equal(proEndpoint(), "https://lexi-big.example.com");
   assert.equal(proAvailability(), "awake");
   assert.equal(proAvailable(), true);
 });
 
 test("configurePro refuses non-https values, placeholders and junk", () => {
   const cases = [
-    "http://mnt-pool-abc.modal.run",
-    "{{vault.MODAL_TOKEN}}",
+    "http://lexi-big.example.com",
+    "{{vault.LEXI_BIG_TOKEN}}",
     "",
     "   ",
     "not a url",
@@ -79,7 +76,7 @@ test("the gate refuses paid work with the standing message while the seam is uns
 });
 
 test("the gate lets a paid request through once the seam is configured, still pro, never Mini", () => {
-  configurePro("https://mnt-pool-abc.modal.run");
+  configurePro("https://lexi-big.example.com");
   setRouteContext({ plan: "pro", mode: "server", device: "unknown" });
   const decision = gate("edit-text-ai", {
     plan: "pro",
@@ -101,7 +98,7 @@ test("a run while the seam is unset delivers nothing and charges nothing", async
       files: [{ name: "a.pdf", bytes: new Uint8Array(8) }],
       instructions: "change the rent",
     },
-    "modal starter gate",
+    "lexi big gate",
   );
   assert.equal(outcome.status, "unavailable");
   assert.equal(outcome.ok, false);
@@ -110,7 +107,7 @@ test("a run while the seam is unset delivers nothing and charges nothing", async
 });
 
 test("Pro metadata still carries no document text once an endpoint exists", () => {
-  configurePro("https://mnt-pool-abc.modal.run");
+  configurePro("https://lexi-big.example.com");
   const metadata = proRunMetadata("edit-text-ai", 3, 1700000000000);
   assert.deepEqual(Object.keys(metadata).sort(), [
     "capabilityId",
@@ -119,10 +116,10 @@ test("Pro metadata still carries no document text once an endpoint exists", () =
   ]);
   const serialized = JSON.stringify(metadata);
   assert.equal(serialized.toLowerCase().includes("token"), false);
-  assert.equal(serialized.includes("modal.run"), false);
+  assert.equal(serialized.includes("example.com"), false);
 });
 
-test("proRun posts the modal_app.py shape and returns {text}", async () => {
+test("proRun posts the /run contract shape and returns {text}", async () => {
   const calls = [];
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
@@ -130,13 +127,13 @@ test("proRun posts the modal_app.py shape and returns {text}", async () => {
     return new Response(JSON.stringify({ text: "hello" }), { status: 200 });
   };
   try {
-    configurePro("https://example.modal.run");
+    configurePro("https://lexi-big.example.com");
     const { proRun } = await import("../src/core/engines/proEngine.ts");
     const out = await proRun({ system: "s", user: "u" });
     assert.equal(out.ok, true);
     assert.equal(out.ok === true && out.text, "hello");
     assert.equal(calls.length, 1);
-    assert.equal(calls[0].url, "https://example.modal.run/run");
+    assert.equal(calls[0].url, "https://lexi-big.example.com/run");
     const body = JSON.parse(calls[0].init.body);
     assert.deepEqual(Object.keys(body).sort(), [
       "maxTokens",
@@ -155,7 +152,7 @@ test("proRun maps a server error and a network failure to clean sentences", asyn
   globalThis.fetch = async () =>
     new Response(JSON.stringify({ error: "rate limited" }), { status: 429 });
   try {
-    configurePro("https://example.modal.run");
+    configurePro("https://lexi-big.example.com");
     const { proRun } = await import("../src/core/engines/proEngine.ts");
     const out = await proRun({ system: "s", user: "u" });
     assert.deepEqual(out, { ok: false, error: "rate limited" });
@@ -167,7 +164,7 @@ test("proRun maps a server error and a network failure to clean sentences", asyn
     throw new Error("down");
   };
   try {
-    configurePro("https://example.modal.run");
+    configurePro("https://lexi-big.example.com");
     const { proRun } = await import("../src/core/engines/proEngine.ts");
     const out = await proRun({ system: "s", user: "u" });
     assert.equal(out.ok, false);
@@ -187,7 +184,7 @@ test("runChatTurn refuses a real tool request through the gate before any fetch"
     return new Response(JSON.stringify({ text: "x" }), { status: 200 });
   };
   try {
-    configurePro("https://example.modal.run");
+    configurePro("https://lexi-big.example.com");
     setRouteContext({ plan: "free" });
     const { runChatTurn } = await import("../src/core/engines/setup.ts");
     // "hi" was the input here until the greeting stopped being a tool run: a
@@ -202,7 +199,7 @@ test("runChatTurn refuses a real tool request through the gate before any fetch"
   }
 });
 
-test("a greeting in the Sign workspace is answered by Lexi Small, not the Pro gate", async () => {
+test("a free greeting is chat, not a tool run: no gate, no endpoint, honest unavailable", async () => {
   let fetched = false;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => {
@@ -210,8 +207,7 @@ test("a greeting in the Sign workspace is answered by Lexi Small, not the Pro ga
     return new Response(JSON.stringify({ text: "x" }), { status: 200 });
   };
   try {
-    configurePro("https://example.modal.run");
-    // Guest session with nothing left: the exact state on the live screenshot.
+    configurePro("https://lexi-big.example.com");
     setRouteContext({
       plan: "free",
       credits: 0,
@@ -219,23 +215,68 @@ test("a greeting in the Sign workspace is answered by Lexi Small, not the Pro ga
       device: "unknown",
     });
     const { runChatTurn } = await import("../src/core/engines/setup.ts");
-    const out = await runChatTurn("مرحبا من أنت");
-    assert.equal(out.ok, true, "a greeting is never refused");
-    assert.notEqual(
-      out.text,
-      "This is a Pro service. Upgrade to Pro to run it.",
-    );
-    assert.match(out.text, /Lexi/, "the answer says who Lexi is");
-    assert.match(out.text, /[\u0600-\u06FF]/, "Arabic is answered in Arabic");
-    assert.match(out.text, /Pro/, "it explains what needs Pro");
-    assert.doesNotMatch(
-      out.text,
-      /Upgrade to Pro to run it/,
-      "it is not a gate message",
-    );
-    assert.equal(fetched, false, "no POST /run, no Modal call");
+    const { LEXI_SMALL_UNAVAILABLE, classifyChatIntent } =
+      await import("../src/core/router/chatIntent.ts");
+    for (const message of [
+      "مرحبا من أنت",
+      "hello, who are you?",
+      "bonjour",
+      "what can you do",
+    ]) {
+      assert.equal(classifyChatIntent(message), "smalltalk", message);
+      const out = await runChatTurn(message);
+      assert.equal(out.ok, false, message);
+      assert.equal(out.text, LEXI_SMALL_UNAVAILABLE, message);
+      assert.doesNotMatch(
+        out.text,
+        /Pro service|Upgrade to Pro to run it/,
+        "a greeting never meets the Pro gate",
+      );
+      assert.doesNotMatch(
+        out.text,
+        /merge, split|دمج|fusionne/i,
+        "no canned capability list",
+      );
+      assert.doesNotMatch(out.text, /أنا Lexi|I’m Lexi|je suis Lexi/);
+    }
+    assert.equal(fetched, false, "no POST /run for chat intent");
   } finally {
     globalThis.fetch = originalFetch;
+    configurePro(null);
+  }
+});
+
+test("a document tool request goes to the gate, and with an empty endpoint is honestly unavailable", async () => {
+  let fetched = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    fetched = true;
+    return new Response(JSON.stringify({ text: "x" }), { status: 200 });
+  };
+  try {
+    const { classifyChatIntent } =
+      await import("../src/core/router/chatIntent.ts");
+    const { runChatTurn } = await import("../src/core/engines/setup.ts");
+    const request = "summarize this contract and list the risks";
+    assert.equal(classifyChatIntent(request), "request");
+    configurePro("https://lexi-big.example.com");
+    setRouteContext({ plan: "free" });
+    const gated = await runChatTurn(request);
+    assert.equal(gated.ok, false);
+    assert.equal(
+      gated.text,
+      "This is a Pro service. Upgrade to Pro to run it.",
+    );
+    assert.equal(fetched, false);
+    configurePro(null);
+    setRouteContext({ plan: "pro", mode: "server", device: "unknown" });
+    const empty = await runChatTurn(request);
+    assert.equal(empty.ok, false);
+    assert.equal(empty.text, PRO_UNAVAILABLE_MESSAGE);
+    assert.equal(fetched, false, "no POST /run while the endpoint is unset");
+  } finally {
+    globalThis.fetch = originalFetch;
+    configurePro(null);
   }
 });
 
@@ -247,7 +288,7 @@ test("a real tool request still meets the Pro gate on a free plan", async () => 
     return new Response(JSON.stringify({ text: "x" }), { status: 200 });
   };
   try {
-    configurePro("https://example.modal.run");
+    configurePro("https://lexi-big.example.com");
     setRouteContext({
       plan: "free",
       credits: 0,

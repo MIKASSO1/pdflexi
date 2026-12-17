@@ -1,11 +1,10 @@
-// Lexi Small: the free greeter answers conversation, not work. A chat message is
-// only a tool request when it asks for something done to a file; a greeting, an
-// identity question ("who are you"), small talk, thanks or "what can you do" is
-// answered in the browser, in the user's language, with no gate, no run count and
-// no call to the Pro pool. The workspace a message is typed in changes nothing:
-// the placeholder "Ask Lexi to sign…" does not make a greeting a Sign request.
+// Chat intent: conversation or document work. A message is a tool request only
+// when it asks for something done to a file; a greeting, an identity question
+// ("who are you"), small talk, thanks or "what can you do" is chat and belongs
+// to Lexi Small only. The workspace a message is typed in changes nothing: the
+// placeholder "Ask Lexi to sign…" does not make a greeting a Sign request.
 //
-// Pure text in, pure text out — no model, no network, no state.
+// Pure text in, pure text out — no model, no network, no state, no canned reply.
 
 export type ChatIntent = "smalltalk" | "request";
 
@@ -195,7 +194,6 @@ const ARABIC_SMALLTALK_MARKERS = [
   "شكر",
 ];
 
-const ARABIC_SCRIPT = /[\u0600-\u06FF]/;
 const LATIN_WORD = /[a-z]+/g;
 
 /** Lower case, drop Arabic diacritics and tatweel, and bring the Latin words out. */
@@ -232,41 +230,6 @@ export function classifyChatIntent(text: string): ChatIntent {
   return hasSmalltalk(normalised, words) ? "smalltalk" : "request";
 }
 
-const ARABIC_REPLY =
-  "مرحبًا، أنا Lexi، المساعد المجاني داخل مساحة العمل. لست أداة مدفوعة: يمكنني دمج ملفات PDF وتقسيمها وضغطها وتحويلها وتدويرها وترتيب صفحاتها، وإضافة علامة مائية أو أرقام صفحات، وحمايتها أو فتحها، وتوقيعها، وتحرير نصها، والتعرف الضوئي على الحروف، واستخراج الصور والجداول وحجب بعض الأجزاء. أما أدوات Pro فهي منفصلة وتحتاج خطة Pro: تلخيص العقود وتحليل مخاطرها، تعبئة النماذج، ترجمة التصميم، مقارنة العقود، وأسئلة الاختبار. أرفق ملفك واذكر ما تريد عمله به، وسأبدأ.";
-
-const FRENCH_REPLY =
-  "Bonjour, je suis Lexi, l’assistante gratuite de cet espace de travail. Je ne suis pas un outil Pro : je fusionne, divise, compresse, convertis et fais pivoter les PDF, j’ajoute un filigrane ou une numérotation, je protège ou déverrouille, je signe, je modifie le texte, je fais de la reconnaissance de caractères et j’extrais images et tableaux. Les outils Pro sont à part et demandent une offre Pro : résumés de contrats, analyse des risques, formulaires, traduction de mise en page, comparaison de contrats et quiz. Joignez votre fichier et dites-moi ce qu’il faut faire.";
-
-const ENGLISH_REPLY =
-  "Hi — I’m Lexi, the free assistant inside this workspace. I’m not a Pro tool: I can merge, split, compress, convert, rotate and reorder PDFs, add a watermark or page numbers, protect or unlock, sign, edit the text, read scanned pages with OCR, and extract images and tables. Pro tools are separate and need a Pro plan: contract summaries and risk checks, form filling, layout translation, contract comparison and quizzes. Attach your file and say what to do with it, and I’ll start.";
-
-const FRENCH_MARKERS = [
-  "bonjour",
-  "salut",
-  "bonsoir",
-  "merci",
-  "qui es tu",
-  "que peux tu",
-  "comment vas tu",
-  "comment allez",
-];
-
-/**
- * The greeter's answer in the user's language: Arabic script gets Arabic Fusha,
- * a French greeting gets French, everything else gets English. Null for a real
- * request, so the caller keeps the gate exactly as it was.
- */
-export function lexiSmallReply(text: string): string | null {
-  if (classifyChatIntent(text) !== "smalltalk") return null;
-  if (ARABIC_SCRIPT.test(text)) return ARABIC_REPLY;
-  const normalised = normalise(text);
-  const words = latinWords(normalised);
-  if (
-    FRENCH_MARKERS.some((marker) =>
-      marker.includes(" ") ? normalised.includes(marker) : words.has(marker),
-    )
-  )
-    return FRENCH_REPLY;
-  return ENGLISH_REPLY;
-}
+/** Lexi Small browser chat is not ready: one honest answer, no capability list. */
+export const LEXI_SMALL_UNAVAILABLE =
+  "Lexi Small chat is not available in this build yet. Upload a document and ask for a tool to run it, or come back when chat is ready.";

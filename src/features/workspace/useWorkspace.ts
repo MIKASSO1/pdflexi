@@ -9,6 +9,7 @@ import { useWorkspaceExport } from "./hooks/useWorkspaceExport";
 import { useWorkspaceLayout } from "./hooks/useWorkspaceLayout";
 import { useWorkspaceQueue } from "./hooks/useWorkspaceQueue";
 import { useWorkspaceTools } from "./hooks/useWorkspaceTools";
+import { runChatTurn } from "../../core/engines/setup.ts";
 
 const isPhoneWidth = () => window.innerWidth < 900;
 
@@ -81,9 +82,17 @@ export function useWorkspace(
   useEffect(() => {
     if (consumedInitial.current) return;
     consumedInitial.current = true;
+    const replyToInitialMsg = (text: string) => {
+      void runChatTurn(text).then((turn) => {
+        if (turn.text) chat.setWsMsgs((p) => [...p, { role: "lexi" as const, text: turn.text }]);
+      });
+    };
     if (initialFile) {
       document_.loadFileForEdit(initialFile);
-      if (initialMsg) chat.setWsMsgs((p) => [...p, { role: "user" as const, text: initialMsg }]);
+      if (initialMsg) {
+        chat.setWsMsgs((p) => [...p, { role: "user" as const, text: initialMsg }]);
+        replyToInitialMsg(initialMsg);
+      }
     } else if (initialMsg !== undefined) {
       if (isPhoneWidth()) layout.setWsMobileTab("lexi");
       chat.setWsMsgs([
@@ -91,6 +100,7 @@ export function useWorkspace(
         { role: "lexi", text: `Ready to edit — ask me to sign, compress, merge or split this file.` },
         ...(initialMsg ? [{ role: "user" as const, text: initialMsg }] : []),
       ]);
+      if (initialMsg) replyToInitialMsg(initialMsg);
     }
     onConsumed?.();
   }, []);

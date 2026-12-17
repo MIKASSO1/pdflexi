@@ -116,6 +116,31 @@ test("the editor chunk shows a loading placeholder, never a blank page", () => {
   assert.match(app, /<Suspense[\s\S]*?fallback=\{[\s\S]*?<div[\s\S]*?Opening the workspace/);
 });
 
+// Regression: Enter in the home composer did nothing, so the message never reached
+// the workspace hand-off at all.
+test("Enter in the home composer sends the message", () => {
+  assert.match(
+    homePage,
+    /onKeyDown=\{e => \{ if \(e\.key === "Enter" && !e\.shiftKey && !e\.nativeEvent\.isComposing\) \{ e\.preventDefault\(\); handleSend\(\); \} \}\}/,
+  );
+});
+
+// Regression: a message sent from the homepage opens the workspace with initialMsg
+// but never ran it through the chat router, so a greeting got no reply at all.
+test("a homepage hand-off message runs through the chat router", () => {
+  const workspace = read("src/features/workspace/useWorkspace.ts");
+  assert.match(workspace, /import \{ runChatTurn \} from "\.\.\/\.\.\/core\/engines\/setup\.ts"/);
+  assert.match(
+    workspace,
+    /if \(initialMsg\) \{\s*chat\.setWsMsgs\(\(p\) => \[\.\.\.p, \{ role: "user" as const, text: initialMsg \}\]\);\s*replyToInitialMsg\(initialMsg\);/,
+  );
+  assert.match(
+    workspace,
+    /if \(initialMsg\) replyToInitialMsg\(initialMsg\);/,
+  );
+  assert.match(workspace, /void runChatTurn\(text\)\.then\(\(turn\) =>/);
+});
+
 // Regression: the SECTION 6 cards used plain green line icons, so they read as
 // uncoloured next to the emoji icons in the other sections.
 test("section 6 icons are coloured chips", () => {

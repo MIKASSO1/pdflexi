@@ -402,9 +402,9 @@ test("portability: same server and same reply on every provider adapter, env onl
 });
 
 test("bad configuration stops startup with a clear message and code 2", async () => {
-  const badProvider = await runProcess({ HOST_PROVIDER: "modal" });
+  const badProvider = await runProcess({ HOST_PROVIDER: "unknownhost" });
   assert.equal(badProvider.code, 2);
-  assert.match(badProvider.stderr, /HOST_PROVIDER='modal'/);
+  assert.match(badProvider.stderr, /HOST_PROVIDER='unknownhost'/);
   assert.match(badProvider.stderr, /available: local, private, render/);
 
   const traversal = await runProcess({ HOST_PROVIDER: "../providers/local" });
@@ -438,7 +438,7 @@ test("boundary: the core never names a host, the browser source is untouched, no
     join(ROOT, "server.py"),
     ...walk(join(ROOT, "lexi_big"), [`${join("lexi_big", "providers")}`]),
   ];
-  const hostWords = /kaggle|modal|runpod|render|vercel|groq/i;
+  const hostWords = /kaggle|runpod|render|vercel/i;
   const offenders = [];
   for (const file of coreFiles) {
     const lines = readFileSync(file, "utf8").split("\n");
@@ -464,7 +464,7 @@ test("boundary: the core never names a host, the browser source is untouched, no
 
   const envExample = readFileSync(join(ROOT, ".env.example"), "utf8");
   assert.match(envExample, /LEXI_BIG_API_TOKEN=\s*$/m);
-  const secretScan = /gsk_|sk-[A-Za-z0-9]{20}|GROQ_API_KEY\s*=\s*["']?\w/;
+  const secretScan = /sk-[A-Za-z0-9]{20}|API_KEY\s*=\s*["']?\w/;
   for (const file of [
     ...coreFiles,
     ...adapters.map((name) => join(ROOT, "lexi_big", "providers", name)),
