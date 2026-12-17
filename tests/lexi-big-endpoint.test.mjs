@@ -199,30 +199,7 @@ test("runChatTurn refuses a real tool request through the gate before any fetch"
   }
 });
 
-test("chat on a Pro plan with no endpoint is honestly unavailable, never a canned answer", async () => {
-  let fetched = false;
-  const originalFetch = globalThis.fetch;
-  globalThis.fetch = async () => {
-    fetched = true;
-    return new Response(JSON.stringify({ text: "x" }), { status: 200 });
-  };
-  try {
-    configurePro(null);
-    setRouteContext({ plan: "pro", mode: "server", device: "unknown" });
-    const { runChatTurn } = await import("../src/core/engines/setup.ts");
-    for (const message of ["مرحبا من أنت", "hello, who are you?", "bonjour"]) {
-      const out = await runChatTurn(message);
-      assert.equal(out.ok, false, message);
-      assert.equal(out.text, PRO_UNAVAILABLE_MESSAGE, message);
-      assert.doesNotMatch(out.text, /أنا Lexi|I’m Lexi|je suis Lexi/, message);
-    }
-    assert.equal(fetched, false, "no POST /run while the endpoint is unset");
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test("chat on a free plan still meets the Pro gate before any fetch", async () => {
+test("a free greeting is chat, not a tool run: no gate, no endpoint, honest unavailable", async () => {
   let fetched = false;
   const originalFetch = globalThis.fetch;
   globalThis.fetch = async () => {
@@ -238,12 +215,68 @@ test("chat on a free plan still meets the Pro gate before any fetch", async () =
       device: "unknown",
     });
     const { runChatTurn } = await import("../src/core/engines/setup.ts");
-    const out = await runChatTurn("مرحبا من أنت");
-    assert.equal(out.ok, false);
-    assert.equal(out.text, "This is a Pro service. Upgrade to Pro to run it.");
-    assert.equal(fetched, false);
+    const { LEXI_SMALL_UNAVAILABLE, classifyChatIntent } =
+      await import("../src/core/router/chatIntent.ts");
+    for (const message of [
+      "مرحبا من أنت",
+      "hello, who are you?",
+      "bonjour",
+      "what can you do",
+    ]) {
+      assert.equal(classifyChatIntent(message), "smalltalk", message);
+      const out = await runChatTurn(message);
+      assert.equal(out.ok, false, message);
+      assert.equal(out.text, LEXI_SMALL_UNAVAILABLE, message);
+      assert.doesNotMatch(
+        out.text,
+        /Pro service|Upgrade to Pro to run it/,
+        "a greeting never meets the Pro gate",
+      );
+      assert.doesNotMatch(
+        out.text,
+        /merge, split|دمج|fusionne/i,
+        "no canned capability list",
+      );
+      assert.doesNotMatch(out.text, /أنا Lexi|I’m Lexi|je suis Lexi/);
+    }
+    assert.equal(fetched, false, "no POST /run for chat intent");
   } finally {
     globalThis.fetch = originalFetch;
+    configurePro(null);
+  }
+});
+
+test("a document tool request goes to the gate, and with an empty endpoint is honestly unavailable", async () => {
+  let fetched = false;
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => {
+    fetched = true;
+    return new Response(JSON.stringify({ text: "x" }), { status: 200 });
+  };
+  try {
+    const { classifyChatIntent } =
+      await import("../src/core/router/chatIntent.ts");
+    const { runChatTurn } = await import("../src/core/engines/setup.ts");
+    const request = "summarize this contract and list the risks";
+    assert.equal(classifyChatIntent(request), "request");
+    configurePro("https://lexi-big.example.com");
+    setRouteContext({ plan: "free" });
+    const gated = await runChatTurn(request);
+    assert.equal(gated.ok, false);
+    assert.equal(
+      gated.text,
+      "This is a Pro service. Upgrade to Pro to run it.",
+    );
+    assert.equal(fetched, false);
+    configurePro(null);
+    setRouteContext({ plan: "pro", mode: "server", device: "unknown" });
+    const empty = await runChatTurn(request);
+    assert.equal(empty.ok, false);
+    assert.equal(empty.text, PRO_UNAVAILABLE_MESSAGE);
+    assert.equal(fetched, false, "no POST /run while the endpoint is unset");
+  } finally {
+    globalThis.fetch = originalFetch;
+    configurePro(null);
   }
 });
 

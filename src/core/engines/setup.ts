@@ -6,6 +6,7 @@ import { beginRequest, endRequest, gate, splitMixed } from "../router/runGate.ts
 import type { GateRefusalReason } from "../router/runGate.ts";
 import { listEngines, registerEngine, resolveEngine } from "./registry.ts";
 import { proRun } from "./proEngine.ts";
+import { LEXI_SMALL_UNAVAILABLE, classifyChatIntent } from "../router/chatIntent.ts";
 
 export const capabilityMenu = buildMenu(registryJson).menu;
 
@@ -126,9 +127,13 @@ export async function runChatTurn(
   capabilityId = "chat-pdf",
   signal?: AbortSignal,
 ): Promise<ChatTurnOutcome> {
-  // Every chat turn goes through the gate and then to the Lexi Big endpoint.
-  // There is no canned reply here: with no endpoint configured, Pro AI and
-  // Lexi Big are refused honestly as unavailable.
+  // Greeting and ordinary conversation belong to Lexi Small only: no Pro gate,
+  // no endpoint call, and no canned reply. Small browser chat is not ready, so
+  // it answers with an honest unavailable message.
+  if (classifyChatIntent(userText) === "smalltalk") {
+    return { ok: false, text: LEXI_SMALL_UNAVAILABLE };
+  }
+  // Document work goes through the gate and then to the Lexi Big endpoint.
   const allowed = gate(capabilityId, getRouteContext());
   if (allowed.action === "refuse") {
     return { ok: false, text: allowed.message };
