@@ -116,6 +116,15 @@ test("the editor chunk shows a loading placeholder, never a blank page", () => {
   assert.match(app, /<Suspense[\s\S]*?fallback=\{[\s\S]*?<div[\s\S]*?Opening the workspace/);
 });
 
+// Regression: Enter in the home composer did nothing, so the message never reached
+// the workspace hand-off at all.
+test("Enter in the home composer sends the message", () => {
+  assert.match(
+    homePage,
+    /onKeyDown=\{e => \{ if \(e\.key === "Enter" && !e\.shiftKey && !e\.nativeEvent\.isComposing\) \{ e\.preventDefault\(\); handleSend\(\); \} \}\}/,
+  );
+});
+
 // Regression: a message sent from the homepage opens the workspace with initialMsg
 // but never ran it through the chat router, so a greeting got no reply at all.
 test("a homepage hand-off message runs through the chat router", () => {
