@@ -71,8 +71,7 @@ export function ChatModeSelect({
     setOwnMode(next);
     onModeChange?.(next);
     if (next !== "local") setNotice(null);
-    else if (tier === "strong") setNotice(LOCAL_NOTICE);
-    else setNotice(`${SLOW_DEVICE_MESSAGE} ${LOCAL_NOTICE}`);
+    else setNotice(tier === "strong" ? LOCAL_NOTICE : SLOW_DEVICE_MESSAGE);
   };
 
   const pick = (next: ChatMode) => {
