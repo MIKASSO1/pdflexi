@@ -45,7 +45,11 @@ costs the user nothing.
 ## Modes
 
 `server` = the serverless Pro pool, for any device. `local` = Pro on the user's
-own machine, file never leaves the device.
+own machine, file never leaves the device. Local mode never calls Lexi Big on
+the server: chat stays on Lexi Small, and Pro tasks use the Large Local device
+gate. The owner test unlock (validated server-side) bypasses only the plan and
+credit refusals for `chat-pdf` and the three document tasks in Server mode;
+availability, device and duplicate checks still apply.
 
 Device tiers, measured from `navigator.deviceMemory` and `hardwareConcurrency`:
 

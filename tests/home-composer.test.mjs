@@ -30,6 +30,16 @@ test("workspace chat renders the same two-mode control", () => {
   assert.doesNotMatch(usage, /menuPlacement/);
 });
 
+// Regression: the absolutely positioned mode notice covered the owner-test row
+// ("Owner test unlocked" / Clear) at 390px, so Clear could not be seen or tapped.
+test("workspace mode notice renders in flow so it never covers the owner-test row", () => {
+  const usage = workspaceComposer.match(/<ChatModeSelect[^>]*\/>/)?.[0] ?? "";
+  assert.match(usage, /noticeInline/);
+  assert.match(modeSelect, /position: noticeInline \? "static" : "absolute"/);
+  assert.match(modeSelect, /className="modeSelectStack"/);
+  assert.match(modeSelect, /\{noticeNode\}\s*\{control\}/);
+});
+
 // Regression: the phone suggestion row was replaced by fixed two-up pages driven
 // by arrow buttons, so nothing could be dragged. It must be one small row again,
 // scrolled horizontally by finger, with no paging arrows in the page.

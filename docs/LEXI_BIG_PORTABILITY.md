@@ -48,6 +48,12 @@ body: `{task, user, instruction?, document?, history?, maxTokens?}`.
 - `proRun()` → `POST /api/lexi-big/run` (one answer).
 - `proStream()` → `POST /api/lexi-big/stream`: SSE events `start`, `token`,
   `done`, `error`; `AbortSignal` cancels the request (the proxy cancels upstream).
+- Error codes are one taxonomy in proxy, UI and tests: `small_unavailable`,
+  `owner_locked`, `proxy_unconfigured`, `upstream_unreachable`,
+  `upstream_rejected`, `upstream_timeout`. A bridge failure never shows as
+  `small_unavailable`, and a Lexi Small reply never carries a bridge code.
+  Owner-unlocked Server mode routes all chat (greetings and identity too) to
+  Lexi Big via `/api/lexi-big`; Local mode keeps Small routing.
 - Errors become clean sentences: not connected, unreachable, loading, busy,
   model unavailable, document too large, unsupported task, stopped.
 
@@ -127,30 +133,49 @@ token. A shorter or placeholder value is ignored (owner test stays unavailable).
   composer). The browser sends it in the `X-Lexi-Big-Owner-Test` header to
   `/api/lexi-big/healthz`, `/run` and `/stream`.
 - The proxy validates it server-side on every request with a constant-time
-  compare. A wrong token gets `403 owner_test_rejected` before any upstream
-  call, after a fixed 250 ms delay so guessing is slow.
-  Env absent: `403 owner_test_unavailable`. Health/status responses expose only
+  compare. A wrong token gets `403 owner_locked` ("not accepted") before any
+  upstream call, after a fixed 250 ms delay so guessing is slow.
+  Env absent: `403 owner_locked` ("not enabled"). Health/status responses expose only
   booleans (`ownerTestAvailable`, `ownerTestUnlocked`) — never the token or URL.
-- Only after the server accepts the token does the browser relax the plan check
-  for `chat-pdf`, `summarize`, `document-qa` and `extract-tables`; availability
-  and duplicate-run gate checks still apply, and all proxy payload, token,
-  timeout, cancellation and error rules stay the same. No pricing or plan
+- Only after the server accepts the token does the browser relax the plan and
+  credit refusals for `chat-pdf`, `summarize`, `document-qa` and
+  `extract-tables`, so an owner account with zero credits can test; availability,
+  device and duplicate-run gate checks still apply, and all proxy payload, token,
+  timeout, cancellation, rate and error rules stay the same. No pricing or plan
   copy is added.
+- Mode rule: **Local never calls Lexi Big on the server.** In Local mode chat
+  stays on Lexi Small (currently the honest unavailable message), and document
+  tasks use the Local Large device gate; when the Local Large chat runtime is not
+  built, the UI says so and sends no proxy request. Owner-unlocked Server mode
+  routes all chat to Lexi Big through `/api/lexi-big`.
 - The token is kept in the tab's `sessionStorage` only (cleared when the tab
   closes or on "Clear"). Page load re-validates it on the server; if the server
   rotated or removed it, the unlock drops and the Pro gate locks again.
 
-Local steps:
+Owner runbook (local, exact):
 
-1. Start the model server (mock or the Kaggle bridge): `INFERENCE_BACKEND=mock
-LEXI_BIG_API_TOKEN=<upstream token> HOST=127.0.0.1 PORT=18080 python3 server.py`
-2. Start the site with the proxy env: `LEXI_BIG_ENDPOINT_URL=http://127.0.0.1:18080
-LEXI_BIG_BEARER_TOKEN=<upstream token> LEXI_BIG_OWNER_TEST_TOKEN=<24+ char owner
-token> npm run dev`
-3. Open the site, workspace: the Pro gate shows "This is a Pro service.
-   Upgrade to Pro to run it." Click "Owner test", type the owner token, "Unlock".
-   Run chat and a PDF task (summarize / QA / extract tables), then "Clear".
-4. To rotate, change `LEXI_BIG_OWNER_TEST_TOKEN` on the server and restart;
+1. Start the model server (mock for browser evidence, or the Kaggle bridge):
+   `INFERENCE_BACKEND=mock LEXI_BIG_API_TOKEN=<24+ char upstream token>
+HOST=127.0.0.1 PORT=18080 python3 server.py`
+   The token is at least 24 characters; the server reads it from the
+   environment and never logs it.
+2. Start the site with the proxy env (server-side only):
+   `LEXI_BIG_ENDPOINT_URL=http://127.0.0.1:18080
+LEXI_BIG_BEARER_TOKEN=<same upstream token>
+LEXI_BIG_OWNER_TEST_TOKEN=<24+ char owner token> npm run dev`
+3. Open the site, open Workspace. Locked state: the Pro gate shows "This is a
+   Pro service. Upgrade to Pro to run it." and the owner panel is hidden when
+   `ownerTestAvailable` is false.
+4. Click "Owner test", type the owner token, click "Unlock". A wrong token is
+   rejected with `owner_locked`; the accepted state shows "Owner test unlocked".
+5. With Server mode selected (works on a free account with 0 credits), send
+   `hello` (greeting), a document question (QA), `summarize` and extract tables:
+   each reaches the mock Lexi Big reply through `/api/lexi-big/stream`.
+6. Select Local mode and send `hello`: it stays Lexi Small and returns
+   `small_unavailable`; no `/api/lexi-big` request is made.
+7. Click "Clear", stop the mock server, and unset the three env vars. Production
+   keeps no owner token.
+8. To rotate, change `LEXI_BIG_OWNER_TEST_TOKEN` on the server and restart;
    the old unlock is rejected on the next health read.
 
 Vercel Preview steps: add `LEXI_BIG_ENDPOINT_URL`, `LEXI_BIG_BEARER_TOKEN` and

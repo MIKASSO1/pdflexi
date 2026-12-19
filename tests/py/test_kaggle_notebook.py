@@ -166,6 +166,17 @@ class NotebookContentTests(unittest.TestCase):
         self.assertNotIn("vercel.com", self.text)
         self.assertNotIn("VERCEL", self.text)
 
+    def test_bridge_contract_uses_healthz_run_stream_and_never_chat(self):
+        self.assertIn("from lexi_big.http_server import create_app", self.text)
+        self.assertIn("uvicorn.Server(", self.text)
+        self.assertIn("access_log=False", self.text)
+        self.assertNotIn("/chat", self.text)
+        self.assertNotIn("VITE_MODAL_ENDPOINT_URL", self.text)
+        source = (ROOT / "lexi_big" / "http_server.py").read_text(encoding="utf-8")
+        for route in ('"/healthz"', '"/run"', '"/stream"'):
+            self.assertIn(route, source)
+        self.assertNotIn('"/chat"', source)
+
     def test_temporary_bridge_has_shutdown_rotation_and_no_logging(self):
         for phrase in (
             "stop_temp_bridge",
