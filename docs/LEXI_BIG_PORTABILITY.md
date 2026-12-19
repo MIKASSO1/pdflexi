@@ -135,8 +135,16 @@ token. A shorter or placeholder value is ignored (owner test stays unavailable).
 - The proxy validates it server-side on every request with a constant-time
   compare. A wrong token gets `403 owner_locked` ("not accepted") before any
   upstream call, after a fixed 250 ms delay so guessing is slow.
-  Env absent: `403 owner_locked` ("not enabled"). Health/status responses expose only
-  booleans (`ownerTestAvailable`, `ownerTestUnlocked`) — never the token or URL.
+  Env absent: `403 owner_locked` ("not enabled"). Health/status responses expose
+  `ownerTestAvailable`, `ownerTestUnlocked`, the fixed `ownerTestMinLength`
+  (24) and `ownerTestProblem` (`"missing"`, `"placeholder"`, `"too_short"` or
+  `null`) — never the token or URL.
+- Where the entry appears: the "Owner test" row is at the top of the workspace
+  composer (`WorkspaceComposer.tsx`) whenever `ownerTestAvailable` or
+  `ownerTestUnlocked` is true, before and after a document is queued or moved
+  into the editing area; it does not depend on upload state and is never in
+  Advanced Tools. The composer reads `GET /api/lexi-big/healthz` once when it
+  mounts.
 - Only after the server accepts the token does the browser relax the plan and
   credit refusals for `chat-pdf`, `summarize`, `document-qa` and
   `extract-tables`, so an owner account with zero credits can test; availability,
@@ -178,11 +186,32 @@ LEXI_BIG_OWNER_TEST_TOKEN=<24+ char owner token> npm run dev`
 8. To rotate, change `LEXI_BIG_OWNER_TEST_TOKEN` on the server and restart;
    the old unlock is rejected on the next health read.
 
-Vercel Preview steps: add `LEXI_BIG_ENDPOINT_URL`, `LEXI_BIG_BEARER_TOKEN` and
-`LEXI_BIG_OWNER_TEST_TOKEN` to the Preview environment only (never Production),
-redeploy the preview, unlock in the preview, run chat and PDF tasks, "Clear",
-then remove the three Preview env vars and stop/rotate the bridge token.
-Production stays locked.
+Vercel Preview steps (missing "Owner test" entry):
+
+1. In Project Settings > Environment Variables, set `LEXI_BIG_ENDPOINT_URL`,
+   `LEXI_BIG_BEARER_TOKEN` and `LEXI_BIG_OWNER_TEST_TOKEN` with the **Preview**
+   scope ticked (an entry scoped only to Production or Development is absent
+   from Preview). `LEXI_BIG_OWNER_TEST_TOKEN` must be at least 24 characters and
+   must not be a `{{...}}` placeholder; otherwise it is ignored on purpose.
+2. Redeploy the Preview branch from Deploys (editing env vars does not update
+   an existing deployment).
+3. Open the Preview with the branch deployment URL and check
+   `/api/lexi-big/healthz` in the same browser session:
+   - `ownerTestAvailable: true`, `ownerTestProblem: null` → the "Owner test"
+     row shows at the top of the workspace composer (also before any upload).
+   - `ownerTestAvailable: false` with `ownerTestProblem: "missing"` → the
+     variable is not in Preview scope or the deployment predates it.
+   - `ownerTestProblem: "placeholder"` or `"too_short"` → fix the value and
+     redeploy.
+   - `configured: false` → the endpoint URL or bearer token is missing/invalid
+     for Preview; the owner panel stays hidden because the proxy cannot verify
+     the token.
+     An external `curl` to a protected Preview may get a Vercel 302 login page
+     instead of JSON; this is deployment protection, not a proxy error, and does
+     not affect the same-origin request from the Preview page.
+4. Unlock in the Preview, run chat and PDF tasks, click "Clear", then remove the
+   three Preview env vars and stop/rotate the bridge token. Production stays
+   locked.
 
 ## Tests
 

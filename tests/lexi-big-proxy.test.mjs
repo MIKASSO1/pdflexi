@@ -11,6 +11,7 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import {
+  OWNER_TEST_MIN_LENGTH,
   PROXY_NOT_CONFIGURED_MESSAGE,
   PROXY_ROUTE,
   UPSTREAM_BAD_RESPONSE_MESSAGE,
@@ -18,6 +19,7 @@ import {
   UPSTREAM_UNAUTHORIZED_MESSAGE,
   UPSTREAM_UNREACHABLE_MESSAGE,
   handleProxy,
+  ownerTestProblemFor,
   readProxyConfig,
   validatePayload,
 } from "../server/lexiBigProxy.ts";
@@ -105,6 +107,8 @@ test("unconfigured proxy: healthz says not configured, run/stream refuse without
     configured: false,
     ownerTestAvailable: false,
     ownerTestUnlocked: false,
+    ownerTestMinLength: 24,
+    ownerTestProblem: "missing",
   });
 
   for (const route of ["run", "stream"]) {
@@ -384,6 +388,8 @@ test("healthz: configured proxy forwards and reports only status/backend/modelPr
     modelProvider: "qwen",
     ownerTestAvailable: false,
     ownerTestUnlocked: false,
+    ownerTestMinLength: 24,
+    ownerTestProblem: "missing",
   });
 
   const down = await handleProxy(
@@ -560,6 +566,8 @@ test("contract: proxy + real mock server — healthz, chat stream, summarize, QA
     modelProvider: "mock",
     ownerTestAvailable: false,
     ownerTestUnlocked: false,
+    ownerTestMinLength: 24,
+    ownerTestProblem: "missing",
   });
 
   const pages = [
@@ -902,4 +910,39 @@ test("owner test: contract with real mock server — unlocked chat stream and PD
   const allLogs = JSON.stringify(logs);
   assert.equal(allLogs.includes(TEST_OWNER_TOKEN), false);
   assert.equal(allLogs.includes(upstreamToken), false);
+});
+
+test("owner test: healthz explains why it is off without echoing the token", async () => {
+  const fetchImpl = async () => jsonRes({ ok: true, status: "mock" });
+  const cases = [
+    [{}, "missing"],
+    [
+      { LEXI_BIG_OWNER_TEST_TOKEN: "{{vault.LEXI_BIG_OWNER_TEST_TOKEN}}" },
+      "placeholder",
+    ],
+    [
+      { LEXI_BIG_OWNER_TEST_TOKEN: "x".repeat(OWNER_TEST_MIN_LENGTH - 1) },
+      "too_short",
+    ],
+    [{ LEXI_BIG_OWNER_TEST_TOKEN: TEST_OWNER_TOKEN }, null],
+  ];
+  for (const [extra, expected] of cases) {
+    const env = { ...ENV, ...extra };
+    const body = await (
+      await handleProxy(new Request(`https://x.test${PROXY_ROUTE}/healthz`), {
+        env,
+        fetchImpl,
+      })
+    ).json();
+    assert.equal(body.ownerTestProblem, expected, JSON.stringify(extra));
+    assert.equal(body.ownerTestMinLength, OWNER_TEST_MIN_LENGTH);
+    assert.equal(body.ownerTestAvailable, expected === null);
+    assert.equal(
+      JSON.stringify(body).includes(TEST_OWNER_TOKEN),
+      false,
+      "healthz must never echo the token",
+    );
+  }
+  assert.equal(ownerTestProblemFor(""), "missing");
+  assert.equal(ownerTestProblemFor("x".repeat(OWNER_TEST_MIN_LENGTH)), null);
 });

@@ -159,3 +159,19 @@ test("section 6 icons are coloured chips", () => {
   assert.match(mobileCss, /\.splitGrid \.glowCard:nth-child\(1\) \.sec6Badge \{ background: #DBEAFE; color: #2563EB/);
   assert.match(mobileCss, /\.splitGrid \.glowCard:nth-child\(3\) \.sec6Badge \{ background: #DCFCE7; color: #15803D/);
 });
+
+// Regression: the Owner test entry vanished in the Preview workspace. It must
+// depend only on the owner-test availability flags, never on an uploaded or
+// editing document, and those flags must be read once when the composer mounts.
+test("workspace Owner test entry renders whenever available, with or without a document", () => {
+  const composer = read("src/features/workspace/WorkspaceComposer.tsx");
+  assert.match(composer, /\{\(owner\.available \|\| owner\.unlocked\) && \(/);
+  assert.match(
+    composer,
+    /useEffect\(\(\) => \{\s*void proHealthDetailed\(\)\.then\(\(\) => setOwner\(ownerTestStatus\(\)\)\);\s*\}, \[\]\);/,
+  );
+  assert.doesNotMatch(
+    composer,
+    /\{\((?:wsFiles\.length|queueFiles\.length|editing|pdfFile)[^)]*\) && \(owner\.available/,
+  );
+});
