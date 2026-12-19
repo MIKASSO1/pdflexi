@@ -48,6 +48,12 @@ body: `{task, user, instruction?, document?, history?, maxTokens?}`.
 - `proRun()` → `POST /api/lexi-big/run` (one answer).
 - `proStream()` → `POST /api/lexi-big/stream`: SSE events `start`, `token`,
   `done`, `error`; `AbortSignal` cancels the request (the proxy cancels upstream).
+- Error codes are one taxonomy in proxy, UI and tests: `small_unavailable`,
+  `owner_locked`, `proxy_unconfigured`, `upstream_unreachable`,
+  `upstream_rejected`, `upstream_timeout`. A bridge failure never shows as
+  `small_unavailable`, and a Lexi Small reply never carries a bridge code.
+  Owner-unlocked Server mode routes all chat (greetings and identity too) to
+  Lexi Big via `/api/lexi-big`; Local mode keeps Small routing.
 - Errors become clean sentences: not connected, unreachable, loading, busy,
   model unavailable, document too large, unsupported task, stopped.
 
@@ -127,9 +133,9 @@ token. A shorter or placeholder value is ignored (owner test stays unavailable).
   composer). The browser sends it in the `X-Lexi-Big-Owner-Test` header to
   `/api/lexi-big/healthz`, `/run` and `/stream`.
 - The proxy validates it server-side on every request with a constant-time
-  compare. A wrong token gets `403 owner_test_rejected` before any upstream
-  call, after a fixed 250 ms delay so guessing is slow.
-  Env absent: `403 owner_test_unavailable`. Health/status responses expose only
+  compare. A wrong token gets `403 owner_locked` ("not accepted") before any
+  upstream call, after a fixed 250 ms delay so guessing is slow.
+  Env absent: `403 owner_locked` ("not enabled"). Health/status responses expose only
   booleans (`ownerTestAvailable`, `ownerTestUnlocked`) — never the token or URL.
 - Only after the server accepts the token does the browser relax the plan check
   for `chat-pdf`, `summarize`, `document-qa` and `extract-tables`; availability

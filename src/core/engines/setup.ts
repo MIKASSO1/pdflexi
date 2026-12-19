@@ -6,7 +6,12 @@ import { beginRequest, endRequest, gate, splitMixed } from "../router/runGate.ts
 import type { GateRefusalReason } from "../router/runGate.ts";
 import { listEngines, registerEngine, resolveEngine } from "./registry.ts";
 import { proOwnerTestActive, proStream } from "./proEngine.ts";
-import type { ProDocument, ProHistoryTurn, ProRequest } from "./proEngine.ts";
+import type {
+  ChatErrorCode,
+  ProDocument,
+  ProHistoryTurn,
+  ProRequest,
+} from "./proEngine.ts";
 import { LEXI_SMALL_UNAVAILABLE, classifyChatIntent } from "../router/chatIntent.ts";
 
 export const capabilityMenu = buildMenu(registryJson).menu;
@@ -119,6 +124,7 @@ export async function runCapability(
 export type ChatTurnOutcome = {
   ok: boolean;
   text: string;
+  code?: ChatErrorCode;
   cancelled?: boolean;
 };
 
@@ -139,16 +145,19 @@ export async function runChatTurn(
   signal?: AbortSignal,
   options: ChatTurnOptions = {},
 ): Promise<ChatTurnOutcome> {
-  // Greeting and ordinary conversation belong to Lexi Small only: no Pro gate,
-  // no endpoint call, and no canned reply. Small browser chat is not ready, so
-  // it answers with an honest unavailable message — except while the owner test
-  // unlock is active (validated server-side), when chat streams from Lexi Big.
+  // Greeting and ordinary conversation belong to Lexi Small in Local mode: no
+  // Pro gate, no endpoint call, and no canned reply. Small browser chat is not
+  // ready, so it answers with an honest unavailable message. Owner-unlocked
+  // Server mode is the exception: the owner test unlock (validated server-side)
+  // routes all chat, including greetings and identity questions, to Lexi Big.
+  const ownerServerChat =
+    getRouteContext().mode === "server" && proOwnerTestActive();
   if (
     !options.task &&
     classifyChatIntent(userText) === "smalltalk" &&
-    !proOwnerTestActive()
+    !ownerServerChat
   ) {
-    return { ok: false, text: LEXI_SMALL_UNAVAILABLE };
+    return { ok: false, text: LEXI_SMALL_UNAVAILABLE, code: "small_unavailable" };
   }
   if (options.task && !options.document) {
     return {
@@ -159,7 +168,9 @@ export async function runChatTurn(
   // Document work goes through the gate and then to the Lexi Big proxy.
   const allowed = gate(capabilityId, getRouteContext());
   if (allowed.action === "refuse") {
-    return { ok: false, text: allowed.message };
+    const code: ChatErrorCode | undefined =
+      allowed.reason === "upgrade_required" ? "owner_locked" : undefined;
+    return { ok: false, text: allowed.message, ...(code ? { code } : {}) };
   }
   if (signal?.aborted) return { ok: false, text: "" };
   if (!beginRequest(capabilityId)) {
@@ -188,7 +199,11 @@ export async function runChatTurn(
     return {
       ok: false,
       text: answer.text && answer.cancelled ? answer.text : answer.error,
-      ...(answer.cancelled ? { cancelled: true } : {}),
+      ...(answer.cancelled
+        ? { cancelled: true }
+        : answer.code && answer.code !== "cancelled"
+          ? { code: answer.code }
+          : {}),
     };
   } finally {
     endRequest(capabilityId);

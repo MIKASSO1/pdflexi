@@ -115,7 +115,7 @@ test("unconfigured proxy: healthz says not configured, run/stream refuse without
     assert.equal(res.status, 503);
     const body = await res.json();
     assert.equal(body.ok, false);
-    assert.equal(body.error.code, "pro_unavailable");
+    assert.equal(body.error.code, "proxy_unconfigured");
     assert.equal(body.error.message, PROXY_NOT_CONFIGURED_MESSAGE);
   }
   assert.equal(calls, 0);
@@ -299,7 +299,8 @@ test("run: upstream failures map to clean proxy errors", async () => {
   );
   assert.equal(unauthorized.status, 502);
   const unauthBody = await unauthorized.json();
-  assert.equal(unauthBody.error.code, "unauthorized");
+  assert.equal(unauthBody.error.code, "upstream_rejected");
+  assert.equal(unauthBody.error.upstreamCode, "unauthorized");
   assert.equal(unauthBody.error.message, UPSTREAM_UNAUTHORIZED_MESSAGE);
 
   const busy = await handleProxy(post("run", { task: "chat", user: "hi" }), {
@@ -311,7 +312,9 @@ test("run: upstream failures map to clean proxy errors", async () => {
       ),
   });
   assert.equal(busy.status, 503);
-  assert.equal((await busy.json()).error.code, "model_busy");
+  const busyBody = await busy.json();
+  assert.equal(busyBody.error.code, "upstream_rejected");
+  assert.equal(busyBody.error.upstreamCode, "model_busy");
 
   const html = await handleProxy(post("run", { task: "chat", user: "hi" }), {
     env,
@@ -349,7 +352,9 @@ test("run: upstream failures map to clean proxy errors", async () => {
       }),
   });
   assert.equal(slow.status, 504);
-  assert.equal((await slow.json()).error.message, UPSTREAM_TIMEOUT_MESSAGE);
+  const slowBody = await slow.json();
+  assert.equal(slowBody.error.code, "upstream_timeout");
+  assert.equal(slowBody.error.message, UPSTREAM_TIMEOUT_MESSAGE);
 });
 
 test("healthz: configured proxy forwards and reports only status/backend/modelProvider", async () => {
@@ -474,7 +479,11 @@ test("stream: a non-SSE upstream error becomes a JSON proxy error", async () => 
   assert.equal(res.status, 503);
   assert.deepEqual(await res.json(), {
     ok: false,
-    error: { code: "model_busy", message: "busy" },
+    error: {
+      code: "upstream_rejected",
+      message: "busy",
+      upstreamCode: "model_busy",
+    },
   });
 });
 
@@ -632,7 +641,7 @@ test("contract: proxy + real mock server — healthz, chat stream, summarize, QA
     },
   );
   assert.equal(badTokenRes.status, 502);
-  assert.equal((await badTokenRes.json()).error.code, "unauthorized");
+  assert.equal((await badTokenRes.json()).error.code, "upstream_rejected");
 
   // the proxy logged metadata only
   for (const entry of logs) {
@@ -703,7 +712,7 @@ test("owner test: absent env means unavailable and the normal refusal is unchang
       },
     );
     assert.equal(res.status, 403);
-    assert.equal((await res.json()).error.code, "owner_test_unavailable");
+    assert.equal((await res.json()).error.code, "owner_locked");
   }
   assert.equal(upstreamCalls, 0);
 });
@@ -756,7 +765,7 @@ test("owner test: server validates the token on healthz, run and stream; wrong i
       { env: ownerEnv, fetchImpl },
     );
     assert.equal(rejected.status, 403);
-    assert.equal((await rejected.json()).error.code, "owner_test_rejected");
+    assert.equal((await rejected.json()).error.code, "owner_locked");
   }
   // each wrong token attempt is delayed (250 ms) before the 403
   assert.ok(Date.now() - wrongStarted >= 400);
@@ -860,7 +869,7 @@ test("owner test: contract with real mock server — unlocked chat stream and PD
     { "X-Lexi-Big-Owner-Test": "wrong-token-0123456789abcdef" },
   );
   assert.equal(wrong.status, 403);
-  assert.equal((await wrong.json()).error.code, "owner_test_rejected");
+  assert.equal((await wrong.json()).error.code, "owner_locked");
 
   const ownerHeader = { "X-Lexi-Big-Owner-Test": TEST_OWNER_TOKEN };
   const streamRes = await call(

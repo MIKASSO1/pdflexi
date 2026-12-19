@@ -207,7 +207,7 @@ test("proRun maps contract errors and network failures to clean sentences", asyn
     assert.deepEqual(await proRun({ task: "chat", user: "hi" }), {
       ok: false,
       error: PROXY_BUSY_MESSAGE,
-      code: "model_busy",
+      code: "upstream_rejected",
     });
     globalThis.fetch = async () =>
       jsonResponse(
@@ -217,6 +217,10 @@ test("proRun maps contract errors and network failures to clean sentences", asyn
     const unknownCode = await proRun({ task: "chat", user: "hi" });
     assert.equal(unknownCode.ok, false);
     assert.equal(unknownCode.ok === false && unknownCode.error, "rate limited");
+    assert.equal(
+      unknownCode.ok === false && unknownCode.code,
+      "upstream_rejected",
+    );
     globalThis.fetch = async () =>
       jsonResponse(
         { ok: false, error: { code: "pro_unavailable", message: "x" } },
@@ -227,6 +231,10 @@ test("proRun maps contract errors and network failures to clean sentences", asyn
       notConnected.ok === false && notConnected.error,
       PROXY_NOT_CONNECTED_MESSAGE,
     );
+    assert.equal(
+      notConnected.ok === false && notConnected.code,
+      "proxy_unconfigured",
+    );
     globalThis.fetch = async () => {
       throw new Error("down");
     };
@@ -236,6 +244,7 @@ test("proRun maps contract errors and network failures to clean sentences", asyn
       offline.ok === false && offline.error,
       PROXY_UNREACHABLE_MESSAGE,
     );
+    assert.equal(offline.ok === false && offline.code, "upstream_unreachable");
     assert.equal(offline.ok === false && offline.error.includes("down"), false);
   } finally {
     globalThis.fetch = originalFetch;
@@ -254,6 +263,7 @@ test("proRun refuses before any fetch while the proxy is not configured", async 
     const out = await proRun({ task: "chat", user: "hi" });
     assert.equal(out.ok, false);
     assert.equal(out.ok === false && out.error, PRO_UNAVAILABLE_MESSAGE);
+    assert.equal(out.ok === false && out.code, "proxy_unconfigured");
     assert.equal(fetched, false);
   } finally {
     globalThis.fetch = originalFetch;
@@ -307,7 +317,7 @@ test("proStream maps an SSE error event and a non-stream error body", async () =
     assert.deepEqual(out, {
       ok: false,
       error: PROXY_LOADING_MESSAGE,
-      code: "model_loading",
+      code: "upstream_rejected",
       text: "par",
     });
 
@@ -407,9 +417,134 @@ test("a free greeting is chat, not a tool run: no gate, no proxy call, honest un
     );
     assert.equal(out.ok, false);
     assert.equal(out.text, LEXI_SMALL_UNAVAILABLE);
+    assert.equal(out.code, "small_unavailable");
     assert.equal(fetched, false);
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("owner-unlocked Server mode routes greeting and identity chat to Lexi Big; Local mode stays Small", async () => {
+  await proxyReady();
+  const { restore } = ownerHealthStub({ available: true });
+  try {
+    assert.deepEqual(await unlockOwnerTest(OWNER_FIXTURE), { ok: true });
+  } finally {
+    restore();
+  }
+  const calls = [];
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), body: JSON.parse(init.body) });
+    return sseResponse([
+      'event: start\ndata: {"ok":true}\n\n',
+      'event: token\ndata: {"text":"Hello from Big"}\n\n',
+      'event: done\ndata: {"ok":true,"text":"Hello from Big"}\n\n',
+    ]);
+  };
+  try {
+    setRouteContext({
+      plan: "free",
+      credits: 5,
+      mode: "server",
+      device: "unknown",
+    });
+    const greeting = await runChatTurn("hello");
+    assert.equal(greeting.ok, true);
+    assert.equal(greeting.text, "Hello from Big");
+    assert.equal(greeting.code, undefined);
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].body.user, "hello");
+
+    const identity = await runChatTurn("who are you?");
+    assert.equal(identity.ok, true);
+    assert.equal(calls.length, 2);
+
+    setRouteContext({
+      plan: "free",
+      credits: 5,
+      mode: "local",
+      device: "unknown",
+    });
+    const local = await runChatTurn("hello");
+    assert.equal(local.ok, false);
+    assert.equal(local.code, "small_unavailable");
+    assert.equal(calls.length, 2);
+  } finally {
+    restore();
+    globalThis.fetch = originalFetch;
+    clearOwnerTest();
+  }
+});
+
+test("owner-unlocked bridge failure carries an upstream code, never small_unavailable", async () => {
+  await proxyReady();
+  const { restore } = ownerHealthStub({ available: true });
+  try {
+    assert.deepEqual(await unlockOwnerTest(OWNER_FIXTURE), { ok: true });
+  } finally {
+    restore();
+  }
+  const originalFetch = globalThis.fetch;
+  try {
+    setRouteContext({
+      plan: "free",
+      credits: 5,
+      mode: "server",
+      device: "unknown",
+    });
+    globalThis.fetch = async () => {
+      throw new TypeError("fetch failed");
+    };
+    const unreachable = await runChatTurn("hello");
+    assert.equal(unreachable.ok, false);
+    assert.equal(unreachable.code, "upstream_unreachable");
+    assert.notEqual(unreachable.text, "Lexi Small chat is not available yet.");
+
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { ok: false, error: { code: "owner_locked", message: "x" } },
+        403,
+      );
+    const locked = await runChatTurn("hello");
+    assert.equal(locked.ok, false);
+    assert.equal(locked.code, "owner_locked");
+
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { ok: false, error: { code: "proxy_unconfigured", message: "x" } },
+        503,
+      );
+    const unconfigured = await runChatTurn("hello");
+    assert.equal(unconfigured.ok, false);
+    assert.equal(unconfigured.code, "proxy_unconfigured");
+
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { ok: false, error: { code: "upstream_timeout", message: "x" } },
+        504,
+      );
+    const timeout = await runChatTurn("hello");
+    assert.equal(timeout.ok, false);
+    assert.equal(timeout.code, "upstream_timeout");
+
+    globalThis.fetch = async () =>
+      jsonResponse(
+        { ok: false, error: { code: "upstream_rejected", message: "x" } },
+        502,
+      );
+    const rejected = await runChatTurn("hello");
+    assert.equal(rejected.ok, false);
+    assert.equal(rejected.code, "upstream_rejected");
+  } finally {
+    globalThis.fetch = originalFetch;
+    setRouteContext({
+      plan: "free",
+      credits: 5,
+      mode: "server",
+      device: "unknown",
+    });
+    clearOwnerTest();
   }
 });
 

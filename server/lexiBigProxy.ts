@@ -18,6 +18,14 @@ import { timingSafeEqual } from "node:crypto";
 
 export const PROXY_ROUTE = "/api/lexi-big";
 export const OWNER_TEST_HEADER = "X-Lexi-Big-Owner-Test";
+export const CHAT_TAXONOMY_CODES = [
+  "small_unavailable",
+  "owner_locked",
+  "proxy_unconfigured",
+  "upstream_unreachable",
+  "upstream_rejected",
+  "upstream_timeout",
+];
 export const OWNER_TEST_MIN_LENGTH = 24;
 
 export const OWNER_TEST_UNAVAILABLE_MESSAGE =
@@ -171,8 +179,12 @@ export function proxyError(
   code: string,
   message: string,
   status: number,
+  upstreamCode?: string,
 ): Response {
-  return new Response(JSON.stringify({ ok: false, error: { code, message } }), {
+  const error = upstreamCode
+    ? { code, message, upstreamCode }
+    : { code, message };
+  return new Response(JSON.stringify({ ok: false, error }), {
     status,
     headers: {
       "Content-Type": "application/json; charset=utf-8",
@@ -368,7 +380,12 @@ function mapUpstreamStatus(status: number, body: unknown): Response {
     });
   }
   if (status === 401 || status === 403) {
-    return proxyError("unauthorized", UPSTREAM_UNAUTHORIZED_MESSAGE, 502);
+    return proxyError(
+      "upstream_rejected",
+      UPSTREAM_UNAUTHORIZED_MESSAGE,
+      502,
+      "unauthorized",
+    );
   }
   if (
     isPlainObject(body) &&
@@ -376,19 +393,40 @@ function mapUpstreamStatus(status: number, body: unknown): Response {
     isPlainObject(body.error) &&
     typeof body.error.code === "string"
   ) {
-    return new Response(JSON.stringify(body), {
+    const upstreamCode = body.error.code;
+    const clean = CHAT_TAXONOMY_CODES.includes(upstreamCode)
+      ? upstreamCode
+      : "upstream_rejected";
+    if (clean !== "upstream_rejected") {
+      return new Response(JSON.stringify(body), {
+        status: status >= 400 && status < 600 ? status : 502,
+        headers: JSON_HEADERS,
+      });
+    }
+    const rejected = {
+      ok: false,
+      error: {
+        code: "upstream_rejected",
+        message:
+          typeof body.error.message === "string" && body.error.message.trim()
+            ? body.error.message
+            : UPSTREAM_BAD_RESPONSE_MESSAGE,
+        ...(CHAT_TAXONOMY_CODES.includes(upstreamCode) ? {} : { upstreamCode }),
+      },
+    };
+    return new Response(JSON.stringify(rejected), {
       status: status >= 400 && status < 600 ? status : 502,
       headers: JSON_HEADERS,
     });
   }
   if (status >= 400 && status < 500) {
     return proxyError(
-      "invalid_request",
+      "upstream_rejected",
       "Lexi Big rejected this request.",
       status,
     );
   }
-  return proxyError("model_unavailable", UPSTREAM_BAD_RESPONSE_MESSAGE, 502);
+  return proxyError("upstream_rejected", UPSTREAM_BAD_RESPONSE_MESSAGE, 502);
 }
 
 async function readBodyCapped(
@@ -581,7 +619,13 @@ export async function handleProxy(
         healthJson({
           ok: false,
           configured: true,
-          error: { code: "upstream_unreachable", message },
+          error: {
+            code:
+              upstream.error === "timeout"
+                ? "upstream_timeout"
+                : "upstream_unreachable",
+            message,
+          },
         }),
       );
     }
@@ -592,7 +636,7 @@ export async function handleProxy(
           ok: false,
           configured: true,
           error: {
-            code: "upstream_unreachable",
+            code: "upstream_rejected",
             message: UPSTREAM_BAD_RESPONSE_MESSAGE,
           },
         }),
@@ -622,25 +666,19 @@ export async function handleProxy(
   if (suppliedOwner !== "") {
     if (config.ownerTestToken === "") {
       return done(
-        proxyError(
-          "owner_test_unavailable",
-          OWNER_TEST_UNAVAILABLE_MESSAGE,
-          403,
-        ),
+        proxyError("owner_locked", OWNER_TEST_UNAVAILABLE_MESSAGE, 403),
       );
     }
     if (!ownerTestMatches(config.ownerTestToken, suppliedOwner)) {
       await new Promise((resolve) =>
         setTimeout(resolve, OWNER_TEST_REJECTED_DELAY_MS),
       );
-      return done(
-        proxyError("owner_test_rejected", OWNER_TEST_REJECTED_MESSAGE, 403),
-      );
+      return done(proxyError("owner_locked", OWNER_TEST_REJECTED_MESSAGE, 403));
     }
   }
   if (!configured) {
     return done(
-      proxyError("pro_unavailable", PROXY_NOT_CONFIGURED_MESSAGE, 503),
+      proxyError("proxy_unconfigured", PROXY_NOT_CONFIGURED_MESSAGE, 503),
     );
   }
   const raw = await readBodyCapped(request, config.maxBodyBytes);
@@ -680,7 +718,9 @@ export async function handleProxy(
         : UPSTREAM_UNREACHABLE_MESSAGE;
     return done(
       proxyError(
-        "upstream_unreachable",
+        upstream.error === "timeout"
+          ? "upstream_timeout"
+          : "upstream_unreachable",
         message,
         upstream.error === "timeout" ? 504 : 502,
       ),

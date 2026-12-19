@@ -27,7 +27,7 @@ export type ProRunResult =
   | {
       ok: false;
       error: string;
-      code?: string;
+      code?: ChatErrorCode | "cancelled";
       cancelled?: boolean;
       text?: string;
     };
@@ -146,12 +146,53 @@ export const PROXY_BUSY_MESSAGE =
 export const PROXY_LOADING_MESSAGE =
   "Lexi Big is still loading its model. Try again in a moment.";
 
+// The UI-facing error taxonomy. Every chat failure carries one of these codes;
+// messages never include an endpoint URL, token or header value.
+export const CHAT_ERROR_CODES = [
+  "small_unavailable",
+  "owner_locked",
+  "proxy_unconfigured",
+  "upstream_unreachable",
+  "upstream_rejected",
+  "upstream_timeout",
+] as const;
+export type ChatErrorCode = (typeof CHAT_ERROR_CODES)[number];
+
+/** Maps a proxy/server error code (including retired wire codes) to the taxonomy. */
+export function taxonomyCode(
+  code: string | undefined,
+): ChatErrorCode | undefined {
+  if (!code) return undefined;
+  if (code === "cancelled" || code === "small_unavailable") return undefined;
+  if ((CHAT_ERROR_CODES as readonly string[]).includes(code))
+    return code as ChatErrorCode;
+  if (
+    code === "owner_test_rejected" ||
+    code === "owner_test_unavailable" ||
+    code === "upgrade_required"
+  )
+    return "owner_locked";
+  if (
+    code === "pro_unavailable" ||
+    code === "proxy_unconfigured" ||
+    code === "not_found"
+  )
+    return "proxy_unconfigured";
+  if (code === "upstream_unreachable") return "upstream_unreachable";
+  if (code === "upstream_timeout") return "upstream_timeout";
+  return "upstream_rejected";
+}
+
 // Clean sentences for the contract error codes; an unknown code keeps the
 // server's own sentence when it has one.
 const FRIENDLY_ERRORS: Record<string, string> = {
+  proxy_unconfigured: PROXY_NOT_CONNECTED_MESSAGE,
   pro_unavailable: PROXY_NOT_CONNECTED_MESSAGE,
   unauthorized: PROXY_NOT_CONNECTED_MESSAGE,
   upstream_unreachable: PROXY_UNREACHABLE_MESSAGE,
+  upstream_timeout: "Lexi Big took too long to answer. Try again in a moment.",
+  upstream_rejected:
+    "Lexi Big did not accept the request. Nothing was delivered and nothing was charged.",
   model_loading: PROXY_LOADING_MESSAGE,
   model_busy: PROXY_BUSY_MESSAGE,
   model_unavailable:
@@ -160,6 +201,7 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   unsupported_task: "That Pro task is not supported by this server.",
   invalid_request: "That request could not be sent to Lexi Big.",
   not_found: PROXY_NOT_CONNECTED_MESSAGE,
+  owner_locked: OWNER_TEST_UNAVAILABLE_MESSAGE,
   owner_test_rejected: OWNER_TEST_REJECTED_MESSAGE,
   owner_test_unavailable: OWNER_TEST_UNAVAILABLE_MESSAGE,
 };
@@ -167,7 +209,10 @@ const FRIENDLY_ERRORS: Record<string, string> = {
 export function friendlyProError(
   code: string | undefined,
   message?: string,
+  upstreamCode?: string,
 ): string {
+  if (upstreamCode && FRIENDLY_ERRORS[upstreamCode])
+    return FRIENDLY_ERRORS[upstreamCode];
   if (code && FRIENDLY_ERRORS[code]) return FRIENDLY_ERRORS[code];
   const clean = (message ?? "").trim();
   return clean.length > 0 ? clean : PROXY_UNREACHABLE_MESSAGE;
@@ -313,15 +358,25 @@ type ErrorEnvelope = {
   markdown?: unknown;
 };
 
-function readEnvelopeError(data: unknown): { code?: string; message?: string } {
+function readEnvelopeError(data: unknown): {
+  code?: string;
+  message?: string;
+  upstreamCode?: string;
+} {
   if (data && typeof data === "object" && "error" in data) {
     const error = (data as { error?: unknown }).error;
     if (typeof error === "string") return { message: error };
     if (error && typeof error === "object") {
-      const { code, message } = error as { code?: unknown; message?: unknown };
+      const { code, message, upstreamCode } = error as {
+        code?: unknown;
+        message?: unknown;
+        upstreamCode?: unknown;
+      };
       return {
         code: typeof code === "string" ? code : undefined,
         message: typeof message === "string" ? message : undefined,
+        upstreamCode:
+          typeof upstreamCode === "string" ? upstreamCode : undefined,
       };
     }
   }
@@ -331,15 +386,20 @@ function readEnvelopeError(data: unknown): { code?: string; message?: string } {
 function failureFromEnvelope(
   data: unknown,
   status: number,
-): { ok: false; error: string; code?: string } {
-  const { code, message } = readEnvelopeError(data);
+): { ok: false; error: string; code?: ChatErrorCode } {
+  const { code, message, upstreamCode } = readEnvelopeError(data);
+  const mapped = taxonomyCode(code ?? upstreamCode);
   if (code || message) {
-    return { ok: false, error: friendlyProError(code, message), code };
+    return {
+      ok: false,
+      error: friendlyProError(code ?? upstreamCode, message, upstreamCode),
+      code: mapped,
+    };
   }
   return {
     ok: false,
     error: `The Pro server answered ${status}.`,
-    code: status >= 500 ? "upstream_unreachable" : "invalid_request",
+    code: status === 504 ? "upstream_timeout" : "upstream_rejected",
   };
 }
 
@@ -364,7 +424,11 @@ function successFromEnvelope(data: unknown): ProRunResult {
       result.markdown = envelope.markdown;
     return result;
   }
-  return { ok: false, error: "The Pro server answered without a message." };
+  return {
+    ok: false,
+    error: "The Pro server answered without a message.",
+    code: "upstream_rejected",
+  };
 }
 
 function isAbortError(error: unknown, signal?: AbortSignal): boolean {
@@ -384,7 +448,7 @@ export async function proRun(
     return {
       ok: false,
       error: PRO_UNAVAILABLE_MESSAGE,
-      code: "pro_unavailable",
+      code: "proxy_unconfigured",
     };
   try {
     const res = await fetch(`${PLATFORM_PROXY_ROUTE}/run`, {
@@ -460,12 +524,12 @@ export async function proStream(
     return {
       ok: false,
       error: PRO_UNAVAILABLE_MESSAGE,
-      code: "pro_unavailable",
+      code: "proxy_unconfigured",
     };
   let received = "";
   let doneResult: ProRunResult | null = null;
   const pendingError: {
-    current: { ok: false; error: string; code?: string } | null;
+    current: { ok: false; error: string; code?: ChatErrorCode } | null;
   } = { current: null };
   const getStreamError = () => pendingError.current;
   try {
@@ -517,15 +581,17 @@ export async function proStream(
           doneResult = {
             ok: false,
             error: "The Pro server answered without a message.",
+            code: "upstream_rejected",
           };
         }
       } else if (parsed.event === "error") {
         onEvent?.({ type: "error" });
-        const { code, message } = readEnvelopeError(data);
+        const { code, message, upstreamCode } = readEnvelopeError(data);
+        const mapped = taxonomyCode(code ?? upstreamCode);
         pendingError.current = {
           ok: false,
-          error: friendlyProError(code, message),
-          code,
+          error: friendlyProError(code ?? upstreamCode, message, upstreamCode),
+          code: mapped,
         };
       }
     };
