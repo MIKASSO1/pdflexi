@@ -28,6 +28,16 @@ export const CHAT_TAXONOMY_CODES = [
 ];
 export const OWNER_TEST_MIN_LENGTH = 24;
 
+// Why owner test mode is off, without ever echoing the configured value.
+export type OwnerTestProblem = "missing" | "placeholder" | "too_short" | null;
+
+export function ownerTestProblemFor(rawOwner: string): OwnerTestProblem {
+  if (rawOwner === "") return "missing";
+  if (isPlaceholder(rawOwner)) return "placeholder";
+  if (rawOwner.length < OWNER_TEST_MIN_LENGTH) return "too_short";
+  return null;
+}
+
 export const OWNER_TEST_UNAVAILABLE_MESSAGE =
   "Owner test mode is not enabled on this server.";
 export const OWNER_TEST_REJECTED_MESSAGE = "Owner test token was not accepted.";
@@ -74,6 +84,7 @@ export type ProxyConfig = {
   endpoint: string | null;
   token: string;
   ownerTestToken: string;
+  ownerTestProblem: OwnerTestProblem;
   maxBodyBytes: number;
   timeoutMs: number;
   problems: string[];
@@ -149,16 +160,13 @@ export function readProxyConfig(
   // Owner test token: absent by default; anything shorter than 24 characters is
   // ignored so owner test mode stays unavailable rather than weak.
   const rawOwner = (env.LEXI_BIG_OWNER_TEST_TOKEN ?? "").trim();
-  const ownerTestToken =
-    rawOwner === "" ||
-    isPlaceholder(rawOwner) ||
-    rawOwner.length < OWNER_TEST_MIN_LENGTH
-      ? ""
-      : rawOwner;
+  const ownerTestProblem = ownerTestProblemFor(rawOwner);
+  const ownerTestToken = ownerTestProblem === null ? rawOwner : "";
   return {
     endpoint,
     token,
     ownerTestToken,
+    ownerTestProblem,
     maxBodyBytes: readPositiveInt(
       env.LEXI_BIG_PROXY_MAX_BODY_BYTES,
       DEFAULT_MAX_BODY_BYTES,
@@ -583,13 +591,16 @@ export async function handleProxy(
   }
   const routeName = route.replace(/^\//, "");
   const configured = config.endpoint !== null && config.problems.length === 0;
-  // Booleans only: never the token, the endpoint URL or any header value.
+  // Booleans and a fixed reason code only: never the token, the endpoint URL or
+  // any header value.
   const ownerFlags = {
     ownerTestAvailable: config.ownerTestToken !== "",
     ownerTestUnlocked: ownerTestMatches(
       config.ownerTestToken,
       request.headers.get(OWNER_TEST_HEADER),
     ),
+    ownerTestMinLength: OWNER_TEST_MIN_LENGTH,
+    ownerTestProblem: config.ownerTestProblem,
   };
   const healthJson = (payload: Record<string, unknown>) =>
     new Response(JSON.stringify({ ...payload, ...ownerFlags }), {
