@@ -399,7 +399,7 @@ function failureFromEnvelope(
   return {
     ok: false,
     error: `The Pro server answered ${status}.`,
-    code: status === 504 ? "upstream_timeout" : "upstream_rejected",
+    code: "upstream_rejected",
   };
 }
 
