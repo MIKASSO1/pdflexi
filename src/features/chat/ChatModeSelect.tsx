@@ -20,6 +20,8 @@ export type ChatModeSelectProps = {
   onModeChange?: (mode: ChatMode) => void;
   /** Test seam: pass a measured tier instead of reading the browser. */
   device?: DeviceTier;
+  /** Render the notice in normal flow above the control so it never covers the composer. */
+  noticeInline?: boolean;
 };
 
 const PRO_LOCK_MESSAGE =
@@ -48,6 +50,7 @@ export function ChatModeSelect({
   mode,
   onModeChange,
   device,
+  noticeInline = false,
 }: ChatModeSelectProps) {
   const [ownMode, setOwnMode] = useState<ChatMode>(mode ?? "server");
   const [notice, setNotice] = useState<string | null>(null);
@@ -90,7 +93,51 @@ export function ChatModeSelect({
   const selectedSurface = isSun ? "#FFFFFF" : "rgba(255,255,255,0.16)";
   const locked = !isProPlan && !ownerUnlocked;
 
-  return (
+  const noticeNode = notice ? (
+    <div
+      role="status"
+      style={{
+        position: noticeInline ? "static" : "absolute",
+        bottom: noticeInline ? undefined : "calc(100% + 10px)",
+        right: noticeInline ? undefined : 0,
+        width: noticeInline ? "232px" : "244px",
+        maxWidth: "100%",
+        background: middleCard,
+        border: `1px solid ${middleCardBorder}`,
+        borderRadius: "10px",
+        boxShadow: "0 10px 26px rgba(0,0,0,0.35)",
+        padding: "10px 12px",
+        fontSize: "11px",
+        lineHeight: 1.5,
+        color:
+          notice === PRO_LOCK_MESSAGE ? (isSun ? "#B91C1C" : "#F87171") : middleMuted,
+        zIndex: 70,
+      }}
+    >
+      {notice}
+      {(notice === WEAK_DEVICE_MESSAGE || notice === SLOW_DEVICE_MESSAGE) && (
+        <button
+          type="button"
+          onClick={() => commit("server")}
+          style={{
+            display: "block",
+            marginTop: "6px",
+            padding: 0,
+            background: "transparent",
+            border: "none",
+            color: isSun ? "#1D4ED8" : "#93C5FD",
+            fontSize: "11px",
+            fontWeight: 600,
+            cursor: "pointer",
+          }}
+        >
+          {SWITCH_TO_SERVER}
+        </button>
+      )}
+    </div>
+  ) : null;
+
+  const control = (
     <div
       className="modeSelectWrap"
       role="group"
@@ -153,48 +200,25 @@ export function ChatModeSelect({
         </span>
       )}
 
-      {notice && (
-        <div
-          role="status"
-          style={{
-            position: "absolute",
-            bottom: "calc(100% + 10px)",
-            right: 0,
-            width: "244px",
-            background: middleCard,
-            border: `1px solid ${middleCardBorder}`,
-            borderRadius: "10px",
-            boxShadow: "0 10px 26px rgba(0,0,0,0.35)",
-            padding: "10px 12px",
-            fontSize: "11px",
-            lineHeight: 1.5,
-            color:
-              notice === PRO_LOCK_MESSAGE ? (isSun ? "#B91C1C" : "#F87171") : middleMuted,
-            zIndex: 70,
-          }}
-        >
-          {notice}
-          {(notice === WEAK_DEVICE_MESSAGE || notice === SLOW_DEVICE_MESSAGE) && (
-            <button
-              type="button"
-              onClick={() => commit("server")}
-              style={{
-                display: "block",
-                marginTop: "6px",
-                padding: 0,
-                background: "transparent",
-                border: "none",
-                color: isSun ? "#1D4ED8" : "#93C5FD",
-                fontSize: "11px",
-                fontWeight: 600,
-                cursor: "pointer",
-              }}
-            >
-              {SWITCH_TO_SERVER}
-            </button>
-          )}
-        </div>
-      )}
+      {!noticeInline && noticeNode}
+    </div>
+  );
+
+  if (!noticeInline) return control;
+
+  return (
+    <div
+      className="modeSelectStack"
+      style={{
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "flex-end",
+        gap: "6px",
+        minWidth: 0,
+      }}
+    >
+      {noticeNode}
+      {control}
     </div>
   );
 }

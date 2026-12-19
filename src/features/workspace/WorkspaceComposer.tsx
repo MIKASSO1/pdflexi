@@ -203,7 +203,7 @@ export function WorkspaceComposer({ ws }: { ws: WorkspaceState }) {
       <div style={{ display: "flex", alignItems: "center", gap: "8px" }}>
         <button onClick={() => { wsFileRef.current?.click(); }} title="Attach file" aria-label="Attach file" style={{ width: "34px", height: "34px", borderRadius: "999px", background: "transparent", color: "rgba(255,255,255,0.6)", border: "1px solid rgba(255,255,255,0.15)", cursor: "pointer", display: "grid", placeItems: "center", fontSize: "19px", flexShrink: 0 }}>+</button>
         <div style={{ flex: 1 }} />
-        <ChatModeSelect isSun={false} isProPlan={false} middleText="#FFFFFF" middleMuted="rgba(255,255,255,0.6)" middleCard="#18181E" middleCardBorder="rgba(255,255,255,0.12)" />
+        <ChatModeSelect isSun={false} isProPlan={false} noticeInline middleText="#FFFFFF" middleMuted="rgba(255,255,255,0.6)" middleCard="#18181E" middleCardBorder="rgba(255,255,255,0.12)" />
         <MicButton recording={speech.recording} onClick={() => speech.toggle(wsInput)} color="rgba(255,255,255,0.6)" size={34} />
         {(turnState === "starting" || turnState === "streaming") && (
           <span data-turn-state={turnState} aria-live="polite" style={{ fontSize: "11px", color: "rgba(255,255,255,0.6)", whiteSpace: "nowrap" }}>
