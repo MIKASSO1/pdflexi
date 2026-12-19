@@ -443,9 +443,10 @@ test("owner-unlocked Server mode routes greeting and identity chat to Lexi Big; 
     ]);
   };
   try {
+    // Owner test bypasses plan and credit refusals for testing.
     setRouteContext({
       plan: "free",
-      credits: 5,
+      credits: 0,
       mode: "server",
       device: "unknown",
     });
@@ -460,16 +461,41 @@ test("owner-unlocked Server mode routes greeting and identity chat to Lexi Big; 
     assert.equal(identity.ok, true);
     assert.equal(calls.length, 2);
 
+    const document = await runChatTurn(
+      "summarize this",
+      "chat-pdf",
+      undefined,
+      {
+        task: "summarize",
+        document: { pages: [{ page: 1, text: "hello" }] },
+      },
+    );
+    assert.equal(document.ok, true);
+    assert.equal(calls.length, 3);
+
     setRouteContext({
       plan: "free",
-      credits: 5,
+      credits: 0,
       mode: "local",
-      device: "unknown",
+      device: "strong",
     });
     const local = await runChatTurn("hello");
     assert.equal(local.ok, false);
     assert.equal(local.code, "small_unavailable");
-    assert.equal(calls.length, 2);
+    assert.equal(calls.length, 3);
+
+    const localTask = await runChatTurn(
+      "summarize this",
+      "chat-pdf",
+      undefined,
+      {
+        task: "summarize",
+        document: { pages: [{ page: 1, text: "hello" }] },
+      },
+    );
+    assert.equal(localTask.ok, false);
+    assert.match(localTask.text, /never calls Lexi Big on the server/);
+    assert.equal(calls.length, 3);
   } finally {
     restore();
     globalThis.fetch = originalFetch;

@@ -16,6 +16,10 @@ import { LEXI_SMALL_UNAVAILABLE, classifyChatIntent } from "../router/chatIntent
 
 export const capabilityMenu = buildMenu(registryJson).menu;
 
+/** Local mode never calls the server; the Local Large chat runtime is not built yet. */
+export const LOCAL_LARGE_UNAVAILABLE_MESSAGE =
+  "Local mode runs Large on your device and never calls Lexi Big on the server. The Local Large chat runtime is not available in this build yet.";
+
 // PERF: pdf-lib is heavy and only needed when a capability actually runs, so the
 // engine is loaded on first use instead of at page load (keeps pdf-lib out of
 // the initial bundle).
@@ -171,6 +175,12 @@ export async function runChatTurn(
     const code: ChatErrorCode | undefined =
       allowed.reason === "upgrade_required" ? "owner_locked" : undefined;
     return { ok: false, text: allowed.message, ...(code ? { code } : {}) };
+  }
+  // Local mode must never call Lexi Big on the server. When the gate chose the
+  // device path, no server request is made; the Local Large runtime is not wired
+  // into chat yet, so the answer says so instead of falling back to the proxy.
+  if (allowed.decision.location !== "cloud") {
+    return { ok: false, text: LOCAL_LARGE_UNAVAILABLE_MESSAGE };
   }
   if (signal?.aborted) return { ok: false, text: "" };
   if (!beginRequest(capabilityId)) {

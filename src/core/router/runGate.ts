@@ -69,14 +69,15 @@ export function gate(
   context: RouteContext,
 ): GateDecision {
   // Owner test mode is unlocked only after the proxy validated the token
-  // server-side on this page load; it bypasses only the plan refusal, never
-  // the Pro availability or duplicate checks.
+  // server-side on this page load; it bypasses plan and credit refusals for
+  // testing, never Pro availability, device or duplicate checks.
+  const ownerTest = proOwnerTestActive();
   const decision = route({
     capabilityId,
-    plan: proOwnerTestActive() ? "pro" : context.plan,
+    plan: ownerTest ? "pro" : context.plan,
     mode: context.mode,
     device: context.device,
-    credits: context.credits,
+    credits: ownerTest ? undefined : context.credits,
     proServer: context.proServer,
   });
 
