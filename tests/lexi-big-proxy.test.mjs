@@ -10,7 +10,9 @@ import net from "node:net";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
+import { readFile } from "node:fs/promises";
 import {
+  OWNER_TEST_MIN_LENGTH,
   PROXY_NOT_CONFIGURED_MESSAGE,
   PROXY_ROUTE,
   UPSTREAM_BAD_RESPONSE_MESSAGE,
@@ -18,9 +20,12 @@ import {
   UPSTREAM_UNAUTHORIZED_MESSAGE,
   UPSTREAM_UNREACHABLE_MESSAGE,
   handleProxy,
+  ownerTestProblemFor,
   readProxyConfig,
   validatePayload,
 } from "../server/lexiBigProxy.ts";
+import { createNodeHandler } from "../server/nodeProxy.ts";
+import { createHandler } from "../server/nodeAdapter.ts";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const ENV = {
@@ -105,6 +110,8 @@ test("unconfigured proxy: healthz says not configured, run/stream refuse without
     configured: false,
     ownerTestAvailable: false,
     ownerTestUnlocked: false,
+    ownerTestMinLength: 24,
+    ownerTestProblem: "missing",
   });
 
   for (const route of ["run", "stream"]) {
@@ -384,6 +391,8 @@ test("healthz: configured proxy forwards and reports only status/backend/modelPr
     modelProvider: "qwen",
     ownerTestAvailable: false,
     ownerTestUnlocked: false,
+    ownerTestMinLength: 24,
+    ownerTestProblem: "missing",
   });
 
   const down = await handleProxy(
@@ -560,6 +569,8 @@ test("contract: proxy + real mock server — healthz, chat stream, summarize, QA
     modelProvider: "mock",
     ownerTestAvailable: false,
     ownerTestUnlocked: false,
+    ownerTestMinLength: 24,
+    ownerTestProblem: "missing",
   });
 
   const pages = [
@@ -902,4 +913,117 @@ test("owner test: contract with real mock server — unlocked chat stream and PD
   const allLogs = JSON.stringify(logs);
   assert.equal(allLogs.includes(TEST_OWNER_TOKEN), false);
   assert.equal(allLogs.includes(upstreamToken), false);
+});
+
+test("owner test: healthz explains why it is off without echoing the token", async () => {
+  const fetchImpl = async () => jsonRes({ ok: true, status: "mock" });
+  const cases = [
+    [{}, "missing"],
+    [
+      { LEXI_BIG_OWNER_TEST_TOKEN: "{{vault.LEXI_BIG_OWNER_TEST_TOKEN}}" },
+      "placeholder",
+    ],
+    [
+      { LEXI_BIG_OWNER_TEST_TOKEN: "x".repeat(OWNER_TEST_MIN_LENGTH - 1) },
+      "too_short",
+    ],
+    [{ LEXI_BIG_OWNER_TEST_TOKEN: TEST_OWNER_TOKEN }, null],
+  ];
+  for (const [extra, expected] of cases) {
+    const env = { ...ENV, ...extra };
+    const body = await (
+      await handleProxy(new Request(`https://x.test${PROXY_ROUTE}/healthz`), {
+        env,
+        fetchImpl,
+      })
+    ).json();
+    assert.equal(body.ownerTestProblem, expected, JSON.stringify(extra));
+    assert.equal(body.ownerTestMinLength, OWNER_TEST_MIN_LENGTH);
+    assert.equal(body.ownerTestAvailable, expected === null);
+    assert.equal(
+      JSON.stringify(body).includes(TEST_OWNER_TOKEN),
+      false,
+      "healthz must never echo the token",
+    );
+  }
+  assert.equal(ownerTestProblemFor(""), "missing");
+  assert.equal(ownerTestProblemFor("x".repeat(OWNER_TEST_MIN_LENGTH)), null);
+});
+
+test("healthz: real HTTP handler always answers JSON 200 when unconfigured, dead or hung", async (t) => {
+  const silent = () => {};
+  const listen = async (handler) => {
+    const server = http.createServer((req, res) => handler(req, res));
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    t.after(() => server.close());
+    return `http://127.0.0.1:${server.address().port}`;
+  };
+  const callHealth = async (env) => {
+    const base = await listen(createNodeHandler(env, silent));
+    const res = await fetch(`${base}${PROXY_ROUTE}/healthz`);
+    assert.equal(res.status, 200);
+    assert.match(res.headers.get("content-type") ?? "", /^application\/json/);
+    return res.json();
+  };
+
+  const unconfigured = await callHealth({});
+  assert.equal(unconfigured.ok, false);
+  assert.equal(unconfigured.configured, false);
+
+  const dead = await callHealth({
+    LEXI_BIG_ENDPOINT_URL: "http://127.0.0.1:1",
+    LEXI_BIG_BEARER_TOKEN: "server-secret-token",
+  });
+  assert.equal(dead.configured, true);
+  assert.equal(dead.error.code, "upstream_unreachable");
+
+  const hole = net.createServer(() => {});
+  await new Promise((resolve) => hole.listen(0, "127.0.0.1", resolve));
+  t.after(() => hole.close());
+  const started = Date.now();
+  const hung = await callHealth({
+    LEXI_BIG_ENDPOINT_URL: `http://127.0.0.1:${hole.address().port}`,
+    LEXI_BIG_BEARER_TOKEN: "server-secret-token",
+  });
+  assert.equal(hung.error.code, "upstream_timeout");
+  assert.ok(Date.now() - started < 6000, "healthz must cap the upstream wait");
+
+  const boomBase = await listen(
+    createHandler(
+      {},
+      async () => {
+        throw new Error("boom on healthz");
+      },
+      silent,
+    ),
+  );
+  const boomRes = await fetch(`${boomBase}${PROXY_ROUTE}/healthz`);
+  assert.equal(boomRes.status, 200);
+  assert.match(boomRes.headers.get("content-type") ?? "", /^application\/json/);
+  const boom = await boomRes.json();
+  assert.equal(boom.ok, false);
+  assert.equal(boom.error.code, "proxy_error");
+});
+
+test("Vercel entry uses post-build .js specifiers through its import chain", async () => {
+  const files = [
+    "api/lexi-big/[...path].ts",
+    "server/vercelNodeProxy.ts",
+    "server/nodeAdapter.ts",
+  ];
+  for (const file of files) {
+    const source = await readFile(path.join(ROOT, file), "utf8");
+    const relative = [...source.matchAll(/from\s+"(\.[^"]+)"/g)].map(
+      (m) => m[1],
+    );
+    if (file !== "server/nodeAdapter.ts") {
+      assert.ok(relative.length > 0, `${file} should import its chain`);
+    }
+    for (const specifier of relative) {
+      assert.ok(
+        specifier.endsWith(".js"),
+        `${file} imports ${specifier} without the post-build .js extension`,
+      );
+    }
+  }
 });
