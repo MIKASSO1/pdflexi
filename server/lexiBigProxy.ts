@@ -27,6 +27,7 @@ export const CHAT_TAXONOMY_CODES = [
   "upstream_timeout",
 ];
 export const OWNER_TEST_MIN_LENGTH = 24;
+export const HEALTHZ_TIMEOUT_MS = 3000;
 
 // Why owner test mode is off, without ever echoing the configured value.
 export type OwnerTestProblem = "missing" | "placeholder" | "too_short" | null;
@@ -614,33 +615,50 @@ export async function handleProxy(
     if (!configured) {
       return done(healthJson({ ok: false, configured: false }));
     }
-    const upstream = await upstreamFetch(
-      fetchImpl,
-      `${config.endpoint}/healthz`,
-      { method: "GET" },
-      config.timeoutMs,
-      request.signal,
-    );
-    if ("error" in upstream) {
-      const message =
-        upstream.error === "timeout"
-          ? UPSTREAM_TIMEOUT_MESSAGE
-          : UPSTREAM_UNREACHABLE_MESSAGE;
-      return done(
+    const unreachable = () =>
+      done(
         healthJson({
           ok: false,
           configured: true,
           error: {
-            code:
-              upstream.error === "timeout"
-                ? "upstream_timeout"
-                : "upstream_unreachable",
-            message,
+            code: "upstream_unreachable",
+            message: UPSTREAM_UNREACHABLE_MESSAGE,
           },
         }),
       );
+    let upstream: Awaited<ReturnType<typeof upstreamFetch>>;
+    try {
+      upstream = await upstreamFetch(
+        fetchImpl,
+        `${config.endpoint}/healthz`,
+        { method: "GET" },
+        Math.min(config.timeoutMs, HEALTHZ_TIMEOUT_MS),
+        request.signal,
+      );
+    } catch {
+      return unreachable();
     }
-    const body = await readJsonSafe(upstream.response);
+    if ("error" in upstream) {
+      if (upstream.error === "timeout") {
+        return done(
+          healthJson({
+            ok: false,
+            configured: true,
+            error: {
+              code: "upstream_timeout",
+              message: UPSTREAM_TIMEOUT_MESSAGE,
+            },
+          }),
+        );
+      }
+      return unreachable();
+    }
+    let body: unknown;
+    try {
+      body = await readJsonSafe(upstream.response);
+    } catch {
+      body = null;
+    }
     if (!upstream.response.ok || !isPlainObject(body)) {
       return done(
         healthJson({
