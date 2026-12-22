@@ -20,7 +20,7 @@
 // from LEXI_BIG_BEARER_TOKEN and is never returned, logged or bundled.
 
 import { timingSafeEqual } from "node:crypto";
-
+export const config = { maxDuration: 60 };
 export const PROXY_ROUTE = "/api/lexi-big";
 export const OWNER_TEST_HEADER = "X-Lexi-Big-Owner-Test";
 export const CHAT_TAXONOMY_CODES = [
